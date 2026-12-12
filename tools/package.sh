@@ -104,7 +104,11 @@ else
   # this explicitly unsigned package.
   xattr -rc "$ROOT" 2>/dev/null || true
   mkdir -p "$HERE/dist"
-  pkgbuild --root "$ROOT" --identifier com.pulp.physmod --version "$VERSION" \
+  pkgbuild --root "$ROOT" \
+           --filter '(^|/)\._.*$' \
+           --filter '(^|/)\.DS_Store$' \
+           --filter '(^|/)(\.svn|CVS)(/|$)' \
+           --identifier com.pulp.physmod --version "$VERSION" \
            --install-location / "$HERE/dist/PulpPhysmod-$VERSION-unsigned.pkg"
   echo "wrote $HERE/dist/PulpPhysmod-$VERSION-unsigned.pkg"
 fi
