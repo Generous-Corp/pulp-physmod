@@ -7,7 +7,7 @@
 # factory derives from this target's name — renaming the target without
 # renaming the class breaks the factory symbol at load time, not at build time.
 
-set(MODAL_INSTRUMENT_FORMATS CLAP)
+set(MODAL_INSTRUMENT_FORMATS CLAP Standalone)
 if(PULP_HAS_VST3)
     list(APPEND MODAL_INSTRUMENT_FORMATS VST3)
 endif()
