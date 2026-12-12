@@ -101,9 +101,14 @@ TEST_CASE("all instruments stay finite across host sample-rate and block-size co
         static_cast<Factory>(create_bowed_string),
         static_cast<Factory>(create_gong)};
     constexpr std::array configs{
+        std::pair{44100.0, 32},
         std::pair{44100.0, 64},
         std::pair{48000.0, 128},
-        std::pair{96000.0, 256}};
+        std::pair{48000.0, 512},
+        std::pair{96000.0, 256},
+        std::pair{96000.0, 1024},
+        std::pair{176400.0, 512},
+        std::pair{192000.0, 1024}};
 
     for (const auto& config : configs) {
         for (std::size_t i = 0; i < factories.size(); ++i) {
