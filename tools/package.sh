@@ -78,6 +78,16 @@ for name in "${NAMES[@]}"; do
 done
 
 if [[ -n "$SIGN_APP" && -n "$SIGN_INST" && -n "${PULP_REPO:-}" ]]; then
+  # Finder/resource-fork sidecars can survive incremental bundle builds and
+  # become payload files when pkgbuild packages a signed component. Remove
+  # only named AppleDouble files before the canonical signing pass.
+  for bundle_root in "$HERE/build/AU" "$HERE/build/CLAP" "$HERE/build/VST3" \
+                     "$HERE/build/va-drum" "$HERE/build/pulp-kit" \
+                     "$HERE/build/modal-instrument" "$HERE/build/prepared-piano" \
+                     "$HERE/build/bowed-string" "$HERE/build/gong"; do
+    [[ -d "$bundle_root" ]] || continue
+    find "$bundle_root" -type f -name '._*' -delete
+  done
   args=(--name PulpPhysmod --version "$VERSION" --sign-identity "$SIGN_APP"
         --installer-identity "$SIGN_INST" --out "$HERE/dist" "${PLUGINS[@]}" "${APPS[@]}")
   [[ "$NOTARIZE" == 1 ]] || args+=(--no-notarize)
