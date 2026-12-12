@@ -444,6 +444,20 @@ TEST_CASE("BowedString sustains rather than decaying", "[instrument][bowed-strin
     REQUIRE(late > 0.5 * mid);
 }
 
+TEST_CASE("BowedString tone remains an effective brightness control",
+          "[instrument][bowed-string][controls]") {
+    using namespace pulp::examples;
+    constexpr std::array<float, 5> tones{0.0f, 25.0f, 50.0f, 75.0f, 100.0f};
+    std::array<double, tones.size()> brightness{};
+    for (std::size_t i = 0; i < tones.size(); ++i) {
+        brightness[i] = difference_brightness(
+            render(*create_bowed_string(), {{int(0.01 * kFs), 60, 110}}, 1.2,
+                   {{kBowTone, tones[i]}}));
+    }
+    REQUIRE(strictly_increasing(brightness));
+    REQUIRE(brightness.back() > brightness.front() * 1.05);
+}
+
 TEST_CASE("Gong rings and stays bounded", "[instrument][gong]") {
     auto p = create_gong();
     const auto y = render(*p, {{int(0.01 * kFs), 48, 120}}, 2.0);
