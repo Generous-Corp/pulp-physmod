@@ -152,7 +152,7 @@ public:
 
 private:
     static constexpr uint8_t kNoNote = 255;
-    static constexpr double kDampMin = 0.08;  // Tone 100% -> bright
+    static constexpr double kDampMin = 0.015; // Tone 100% -> bright
     static constexpr double kDampMax = 0.55;  // Tone 0%   -> dark
 
     void handle_event(const midi::MidiEvent& ev) {
