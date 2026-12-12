@@ -63,7 +63,7 @@ for fmt in "AU:component" "CLAP:clap" "VST3:vst3"; do
 done
 
 for name in "${NAMES[@]}"; do
-  require_bundle "$HERE/build/${APP_DIR[$name]}/$name.app" "Standalone $name"
+  require_bundle "$HERE/build/${APP_DIR["$name"]}/$name.app" "Standalone $name"
 done
 
 PLUGINS=()
@@ -72,7 +72,7 @@ for name in "${NAMES[@]}"; do
   PLUGINS+=(--plugin au "$HERE/build/AU/$name.component"
             --plugin clap "$HERE/build/CLAP/$name.clap"
             --plugin vst3 "$HERE/build/VST3/$name.vst3")
-  APPS+=(--app-for "$name" "$name standalone" "$HERE/build/${APP_DIR[$name]}/$name.app")
+  APPS+=(--app-for "$name" "$name standalone" "$HERE/build/${APP_DIR["$name"]}/$name.app")
 done
 
 if [[ -n "$SIGN_APP" && -n "$SIGN_INST" && -n "${PULP_REPO:-}" ]]; then
@@ -91,7 +91,7 @@ else
     cp -R "$HERE/build/CLAP/$name.clap"    "$ROOT/Library/Audio/Plug-Ins/CLAP/"
     cp -R "$HERE/build/VST3/$name.vst3"    "$ROOT/Library/Audio/Plug-Ins/VST3/"
     mkdir -p "$ROOT/Applications"
-    cp -R "$HERE/build/${APP_DIR[$name]}/$name.app" "$ROOT/Applications/"
+    cp -R "$HERE/build/${APP_DIR["$name"]}/$name.app" "$ROOT/Applications/"
   done
   mkdir -p "$HERE/dist"
   pkgbuild --root "$ROOT" --identifier com.pulp.physmod --version "$VERSION" \
