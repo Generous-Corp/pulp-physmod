@@ -90,12 +90,19 @@ else
   for name in "${NAMES[@]}"; do
     app_dir="$(app_dir_for "$name")"
     mkdir -p "$ROOT/Library/Audio/Plug-Ins/"{Components,CLAP,VST3}
-    cp -R "$HERE/build/AU/$name.component" "$ROOT/Library/Audio/Plug-Ins/Components/"
-    cp -R "$HERE/build/CLAP/$name.clap"    "$ROOT/Library/Audio/Plug-Ins/CLAP/"
-    cp -R "$HERE/build/VST3/$name.vst3"    "$ROOT/Library/Audio/Plug-Ins/VST3/"
+    # Keep bundle contents while dropping Finder/resource-fork sidecars.
+    # pkgbuild otherwise turns those xattrs into `._*` payload files.
+    ditto --norsrc "$HERE/build/AU/$name.component" "$ROOT/Library/Audio/Plug-Ins/Components/$name.component"
+    ditto --norsrc "$HERE/build/CLAP/$name.clap"    "$ROOT/Library/Audio/Plug-Ins/CLAP/$name.clap"
+    ditto --norsrc "$HERE/build/VST3/$name.vst3"    "$ROOT/Library/Audio/Plug-Ins/VST3/$name.vst3"
     mkdir -p "$ROOT/Applications"
-    cp -R "$HERE/build/$app_dir/$name.app" "$ROOT/Applications/"
+    ditto --norsrc "$HERE/build/$app_dir/$name.app" "$ROOT/Applications/$name.app"
   done
+  # macOS adds a provenance xattr to locally built files. pkgbuild serializes
+  # that xattr as AppleDouble `._*` entries unless the unsigned staging root is
+  # scrubbed. Code signatures are embedded in the bundle and are not needed in
+  # this explicitly unsigned package.
+  xattr -rc "$ROOT" 2>/dev/null || true
   mkdir -p "$HERE/dist"
   pkgbuild --root "$ROOT" --identifier com.pulp.physmod --version "$VERSION" \
            --install-location / "$HERE/dist/PulpPhysmod-$VERSION-unsigned.pkg"
