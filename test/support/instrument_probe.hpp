@@ -35,24 +35,28 @@ struct ParamValue {
 /// block by block through the Processor's real process() path.
 inline std::vector<float> render(pulp::format::Processor& proc,
                                  std::vector<Note> notes, double seconds,
-                                 std::vector<ParamValue> params = {}) {
+                                 std::vector<ParamValue> params = {},
+                                 double sample_rate = kFs,
+                                 int block_size = kBlock) {
     pulp::state::StateStore store;
     proc.set_state_store(&store);
     proc.define_parameters(store);
     for (const auto& param : params) store.set_value(param.id, param.value);
     pulp::format::PrepareContext ctx;
-    ctx.sample_rate = kFs;
-    ctx.max_buffer_size = kBlock;
+    ctx.sample_rate = sample_rate;
+    ctx.max_buffer_size = block_size;
     proc.prepare(ctx);
 
-    const int total = static_cast<int>(seconds * kFs);
+    const int total = static_cast<int>(seconds * sample_rate);
     std::vector<float> out(static_cast<std::size_t>(total), 0.0f);
-    std::vector<float> lbuf(kBlock, 0.0f), rbuf(kBlock, 0.0f), zero(kBlock, 0.0f);
+    std::vector<float> lbuf(static_cast<std::size_t>(block_size), 0.0f),
+        rbuf(static_cast<std::size_t>(block_size), 0.0f),
+        zero(static_cast<std::size_t>(block_size), 0.0f);
 
     int pos = 0;
     std::size_t ni = 0;
     while (pos < total) {
-        const int n = std::min(kBlock, total - pos);
+        const int n = std::min(block_size, total - pos);
         float* op[2] = {lbuf.data(), rbuf.data()};
         const float* ip[2] = {zero.data(), zero.data()};
         pulp::audio::BufferView<float> ov(op, 2, n);
@@ -67,7 +71,7 @@ inline std::vector<float> render(pulp::format::Processor& proc,
             ++ni;
         }
         pulp::format::ProcessContext pc;
-        pc.sample_rate = kFs;
+        pc.sample_rate = sample_rate;
         pc.num_samples = n;
         proc.process(ov, iv, min, mout, pc);
         for (int i = 0; i < n; ++i)
