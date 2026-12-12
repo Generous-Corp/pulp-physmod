@@ -1,4 +1,5 @@
 #pragma once
+#include "../physical_studio_view.hpp"
 
 // BowedString -- a polyphonic bowed-string instrument built on the MSW digital
 // waveguide voice (bowed_string.hpp). One Processor, a fixed pool of voices,
@@ -42,6 +43,8 @@ enum BowedStringParams {
 
 class BowedStringInstrument : public format::Processor {
 public:
+    std::unique_ptr<view::View> create_view() override;
+
     static constexpr int kNumVoices = 12;
     static constexpr uint8_t kCcSlide = 74;  ///< standard MPE timbre / "slide"
 
@@ -243,4 +246,13 @@ inline std::unique_ptr<format::Processor> create_bowed_string() {
     return std::make_unique<BowedStringInstrument>();
 }
 
+
+}  // namespace pulp::examples
+
+namespace pulp::examples {
+inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
+    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Bowed String", std::initializer_list<physical_studio_ui::Control>{
+        {kBowLevel, "Level"}, {kBowTune, "Tune"}, {kBowDecay, "Decay"}, {kBowTone, "Tone"}, {kBowForce, "Bow Force"}, {kBowPosition, "Bow Position"}
+    });
+}
 }  // namespace pulp::examples
