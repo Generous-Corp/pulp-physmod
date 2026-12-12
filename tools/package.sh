@@ -32,15 +32,15 @@ PULP_REPO="${PULP_REPO:-}"
 cmake -S "$HERE" -B "$HERE/build" -DCMAKE_BUILD_TYPE=Release -DPulp_DIR="$SDK/lib/cmake/Pulp"
 bash "$PULP_REPO/tools/ci/governed-build.sh" cmake --build "$HERE/build"
 
-declare -A APP_DIR=(
-  [VaDrum]=va-drum
-  [PulpKit]=pulp-kit
-  [ModalInstrument]=modal-instrument
-  [PreparedPiano]=prepared-piano
-  [BowedString]=bowed-string
-  [Gong]=gong
-)
 NAMES=(VaDrum PulpKit ModalInstrument PreparedPiano BowedString Gong)
+app_dir_for() {
+  case "$1" in
+    VaDrum) echo va-drum;; PulpKit) echo pulp-kit;;
+    ModalInstrument) echo modal-instrument;; PreparedPiano) echo prepared-piano;;
+    BowedString) echo bowed-string;; Gong) echo gong;;
+    *) echo "unknown instrument: $1" >&2; return 1;;
+  esac
+}
 
 require_bundle() {
   local path="$1" label="$2"
@@ -63,16 +63,18 @@ for fmt in "AU:component" "CLAP:clap" "VST3:vst3"; do
 done
 
 for name in "${NAMES[@]}"; do
-  require_bundle "$HERE/build/${APP_DIR["$name"]}/$name.app" "Standalone $name"
+  app_dir="$(app_dir_for "$name")"
+  require_bundle "$HERE/build/$app_dir/$name.app" "Standalone $name"
 done
 
 PLUGINS=()
 APPS=()
 for name in "${NAMES[@]}"; do
+  app_dir="$(app_dir_for "$name")"
   PLUGINS+=(--plugin au "$HERE/build/AU/$name.component"
             --plugin clap "$HERE/build/CLAP/$name.clap"
             --plugin vst3 "$HERE/build/VST3/$name.vst3")
-  APPS+=(--app-for "$name" "$name standalone" "$HERE/build/${APP_DIR["$name"]}/$name.app")
+  APPS+=(--app-for "$name" "$name standalone" "$HERE/build/$app_dir/$name.app")
 done
 
 if [[ -n "$SIGN_APP" && -n "$SIGN_INST" && -n "${PULP_REPO:-}" ]]; then
@@ -86,12 +88,13 @@ else
   ROOT="$HERE/build/pkgroot"
   [[ -e "$ROOT" ]] && trash "$ROOT"
   for name in "${NAMES[@]}"; do
+    app_dir="$(app_dir_for "$name")"
     mkdir -p "$ROOT/Library/Audio/Plug-Ins/"{Components,CLAP,VST3}
     cp -R "$HERE/build/AU/$name.component" "$ROOT/Library/Audio/Plug-Ins/Components/"
     cp -R "$HERE/build/CLAP/$name.clap"    "$ROOT/Library/Audio/Plug-Ins/CLAP/"
     cp -R "$HERE/build/VST3/$name.vst3"    "$ROOT/Library/Audio/Plug-Ins/VST3/"
     mkdir -p "$ROOT/Applications"
-    cp -R "$HERE/build/${APP_DIR["$name"]}/$name.app" "$ROOT/Applications/"
+    cp -R "$HERE/build/$app_dir/$name.app" "$ROOT/Applications/"
   done
   mkdir -p "$HERE/dist"
   pkgbuild --root "$ROOT" --identifier com.pulp.physmod --version "$VERSION" \
