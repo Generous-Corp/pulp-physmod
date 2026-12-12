@@ -29,7 +29,7 @@ pulp_add_plugin(ModalInstrument
 # The voice is a ModalBankT struck by a contact pulse, resolved from a
 # ModalSpec — both live in core/signal — so the shared Core target carries the
 # dependency.
-target_link_libraries(ModalInstrument_Core INTERFACE pulp::signal)
+target_link_libraries(ModalInstrument_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
 if(PULP_HAS_CLAP AND APPLE)
     add_test(

@@ -1,0 +1,104 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.modal_instrument",
+    "name": "ModalInstrument",
+    "family": "pitched-percussion",
+    "engine": "modal-instrument"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "strike_position",
+      "hostId": 0,
+      "name": "Strike Position",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalStrikePosition",
+      "status": "implemented"
+    },
+    {
+      "id": "pickup_position",
+      "hostId": 1,
+      "name": "Pickup Position",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalPickupPosition",
+      "status": "implemented"
+    },
+    {
+      "id": "level",
+      "hostId": 2,
+      "name": "Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 80,
+        "unit": "%"
+      },
+      "binding": "kModalLevel",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "strike_position",
+      "pickup_position",
+      "level"
+    ]
+  },
+  "stage": {
+    "kind": "modal.spectrum",
+    "gestures": [
+      {
+        "type": "strike",
+        "region": "modal-body",
+        "velocity": "note.velocity",
+        "position": "strike_position"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "A2",
+      "C7"
+    ]
+  }
+}
