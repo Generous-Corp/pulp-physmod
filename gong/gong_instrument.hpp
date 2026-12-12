@@ -1,4 +1,5 @@
 #pragma once
+#include "../physical_studio_view.hpp"
 
 // GongInstrument -- a polyphonic struck gong / tam-tam.
 //
@@ -51,6 +52,8 @@ enum GongParams {
 
 class GongInstrument : public format::Processor {
 public:
+    std::unique_ptr<view::View> create_view() override;
+
     static constexpr int kNumVoices = 8;
 
     /// The plate fundamental (2,0) is authored at 55 Hz = A1 = MIDI 33, so a
@@ -245,4 +248,13 @@ inline std::unique_ptr<format::Processor> create_gong() {
     return std::make_unique<GongInstrument>();
 }
 
+
+}  // namespace pulp::examples
+
+namespace pulp::examples {
+inline std::unique_ptr<view::View> GongInstrument::create_view() {
+    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Gong", std::initializer_list<physical_studio_ui::Control>{
+        {kGongLevel, "Level"}, {kGongTune, "Tune"}, {kGongDecay, "Decay"}, {kGongTone, "Tone"}, {kGongHardness, "Strike Hardness"}, {kGongBloom, "Bloom"}
+    });
+}
 }  // namespace pulp::examples

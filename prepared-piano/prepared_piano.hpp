@@ -1,4 +1,5 @@
 #pragma once
+#include "../physical_studio_view.hpp"
 
 // PreparedPiano -- a polyphonic prepared-string instrument.
 //
@@ -60,6 +61,8 @@ enum class PrepType { Buzz = 0, Mute = 1, Mass = 2 };
 
 class PreparedPiano : public format::Processor {
 public:
+    std::unique_ptr<view::View> create_view() override;
+
     static constexpr int kNumVoices = 16;
     static constexpr int kNumModes = 48;
 
@@ -324,4 +327,13 @@ inline std::unique_ptr<format::Processor> create_prepared_piano() {
     return std::make_unique<PreparedPiano>();
 }
 
+
+}  // namespace pulp::examples
+
+namespace pulp::examples {
+inline std::unique_ptr<view::View> PreparedPiano::create_view() {
+    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Prepared Piano", std::initializer_list<physical_studio_ui::Control>{
+        {kPrepLevel, "Level"}, {kPrepTune, "Tune"}, {kPrepDecay, "Decay"}, {kPrepTone, "Tone"}, {kPrepType, "Preparation"}, {kPrepPosition, "Position"}, {kPrepStrength, "Strength"}
+    });
+}
 }  // namespace pulp::examples
