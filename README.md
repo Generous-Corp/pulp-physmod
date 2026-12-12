@@ -65,7 +65,7 @@ checkout are supplied:
 
 ```bash
 # unsigned, local install:
-tools/package.sh --sdk /path/to/pulp-sdk
+PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk
 
 # signed + notarized (installs on any Mac):
 PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk \
