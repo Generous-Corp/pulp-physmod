@@ -69,7 +69,7 @@ public:
                              .range = {0.0f, 100.0f, 55.0f, 0.1f}});
         // The two physically-real bow controls.
         store.add_parameter({.id = kBowForce, .name = "Bow Force", .unit = "%",
-                             .range = {0.0f, 100.0f, 40.0f, 0.1f}});
+                             .range = {0.0f, 100.0f, 20.0f, 0.1f}});
         store.add_parameter({.id = kBowPosition, .name = "Bow Position", .unit = "%",
                              .range = {0.0f, 100.0f, 22.0f, 0.1f}});
     }
