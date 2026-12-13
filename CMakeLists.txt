@@ -51,7 +51,7 @@ if(PHYSMOD_BUILD_TESTS)
         ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
     target_link_libraries(physmod-instrument-tests PRIVATE
         ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET} ${PHYSMOD_VIEW_TARGET}
-        Catch2::Catch2WithMain)
+        Catch2::Catch2WithMain BowedStringAssets)
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
     include(Catch)
     catch_discover_tests(physmod-instrument-tests)
@@ -65,7 +65,7 @@ endif()
 # Diagnostic: A/B render each instrument at a low vs default Tone setting.
 add_executable(ab-tone tools/ab_tone.cpp)
 target_include_directories(ab-tone PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
-target_link_libraries(ab-tone PRIVATE ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET})
+target_link_libraries(ab-tone PRIVATE ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET} BowedStringAssets)
 
 add_executable(knob-sweep tools/knob_sweep.cpp)
 target_include_directories(knob-sweep PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
