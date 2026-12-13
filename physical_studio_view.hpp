@@ -183,11 +183,10 @@ public:
 
     void paint(canvas::Canvas& canvas) override {
         const auto bounds = local_bounds();
-        // Browser faithful-capture PNGs use a top-left origin while the native
-        // image path paints with the opposite vertical orientation. Keep this
-        // transform local to imported surfaces so authored images retain their
-        // normal orientation.
         if (data_) {
+            // Captured design images use a top-left origin. The native macOS
+            // canvas uses a bottom-left image origin, so keep this transform
+            // local to the imported surface.
             canvas.save();
             canvas.translate(0.0f, bounds.height);
             canvas.scale(1.0f, -1.0f);
@@ -245,7 +244,16 @@ public:
         if (has_imported_surface) {
             auto surface = std::make_unique<EmbeddedImageView>(
                 imported_asset_data, imported_asset_size);
-            surface->flex().flex_grow = 1.0f;
+            // The imported frame is a positioned canvas. Giving it an authored
+            // size up front prevents the standalone host's first Yoga pass
+            // from collapsing a flex-only child before the native viewport is
+            // published.
+            surface->set_position(view::View::Position::absolute);
+            surface->set_left(0.0f);
+            surface->set_top(0.0f);
+            surface->flex().preferred_width = 1280.0f;
+            surface->flex().preferred_height = 800.0f;
+            surface->set_bounds({0.0f, 0.0f, 1280.0f, 800.0f});
             imported_surface_ = surface.get();
             add_child(std::move(surface));
             // The faithful capture supplies the complete visual composition,
@@ -390,12 +398,21 @@ private:
     // share this mapping, so the keyboard, stage and knobs cannot drift apart.
     void layout_imported_surface() {
         if (!imported_surface_) return;
-        const auto area = local_bounds();
+        auto area = local_bounds();
+        // Some standalone hosts attach the editor before publishing the first
+        // viewport size. Keep the authored frame visible for that first paint,
+        // then replace it with the host's dimensions on the next layout pass.
+        if (area.width <= 0.0f || area.height <= 0.0f)
+            area = {0.0f, 0.0f, 1280.0f, 800.0f};
         constexpr float design_w = 1280.0f;
         constexpr float design_h = 800.0f;
         const float scale = std::max(0.01f, std::min(area.width / design_w, area.height / design_h));
         const float ox = (area.width - design_w * scale) * 0.5f;
         const float oy = (area.height - design_h * scale) * 0.5f;
+        imported_surface_->set_left(ox);
+        imported_surface_->set_top(oy);
+        imported_surface_->flex().preferred_width = design_w * scale;
+        imported_surface_->flex().preferred_height = design_h * scale;
         imported_surface_->set_position(view::View::Position::absolute);
         imported_surface_->set_bounds({ox, oy, design_w * scale, design_h * scale});
         const float knob_left[] = {178.0f, 368.0f, 558.0f, 748.0f, 938.0f, 1128.0f};
