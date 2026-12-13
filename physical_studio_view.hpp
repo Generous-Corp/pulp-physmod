@@ -293,6 +293,13 @@ public:
             return;
         }
 
+        add_imported_tab("Easy", 28.0f, [this] { set_mode("easy"); });
+        add_imported_tab("Pro Studio", 116.0f, [this] { set_mode("pro"); });
+        add_imported_tab("Performance", 248.0f,
+                         [this] { set_selected_page("performance"); });
+        add_imported_tab("Motion", 376.0f,
+                         [this] { set_selected_page("motion"); });
+
         auto heading = std::make_unique<view::Label>(std::move(title));
         heading->set_font_size(26.0f);
         heading->set_font_weight(700);
