@@ -104,6 +104,10 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     REQUIRE(authored_surface != nullptr);
     CHECK(authored_surface->bounds().width == Catch::Approx(1280.0f));
     CHECK(authored_surface->bounds().height == Catch::Approx(800.0f));
+    CHECK(find_view(*editor, "imported-preset-prev") != nullptr);
+    CHECK(find_view(*editor, "imported-preset-next") != nullptr);
+    CHECK(find_view(*editor, "imported-easy") != nullptr);
+    CHECK(find_view(*editor, "imported-pro") != nullptr);
     editor->set_bounds({0, 0, 1280, 800});
     editor->layout_children();
 
