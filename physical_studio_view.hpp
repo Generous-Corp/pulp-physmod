@@ -3,6 +3,7 @@
 #include <pulp/state/store.hpp>
 #include <pulp/view/parameter_binding.hpp>
 #include <pulp/view/widgets.hpp>
+#include <pulp/view/buttons.hpp>
 #include <pulp/view/midi_keyboard.hpp>
 #include <cmath>
 #include <cstdio>
@@ -328,6 +329,7 @@ public:
     }
     void set_selected_page(std::string page) {
         ui_state_.selected_page = std::move(page);
+        apply_page_state();
         notify_ui_state_changed();
     }
     void set_control_visible(std::string_view id, bool visible) {
@@ -371,6 +373,27 @@ private:
     void apply_visibility_state() {
         for (const auto& [name, control] : control_views_)
             control->set_visible(ui_state_.is_visible(name));
+        apply_page_state();
+    }
+
+    void apply_page_state() {
+        for (const auto& [name, control] : control_views_) {
+            if (name == "keyboard")
+                control->set_visible(ui_state_.selected_page == "performance");
+            if (name == "stage")
+                control->set_visible(ui_state_.selected_page != "settings");
+        }
+    }
+
+    void add_imported_tab(std::string label, float left, std::function<void()> action) {
+        auto button = std::make_unique<view::TextButton>(std::move(label));
+        button->set_style(view::TextButton::Style::ghost);
+        button->set_position(view::View::Position::absolute);
+        button->set_left(left);
+        button->set_top(22.0f);
+        button->set_bounds({0, 0, 116.0f, 34.0f});
+        button->on_click = std::move(action);
+        add_child(std::move(button));
     }
 
     void notify_ui_state_changed() {
