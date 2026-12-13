@@ -168,6 +168,42 @@ TEST_CASE("BowedString imported surface keeps authored geometry under resize",
     CHECK(resized_knob.height == Catch::Approx(source_knob.height * scale));
 }
 
+TEST_CASE("Physical Studio desktop typing keyboard maps QWERTY to notes",
+          "[instrument][editor][musical-typing]") {
+    pulp::view::MusicalTypingController typing;
+    std::vector<int> pressed;
+    std::vector<int> released;
+    typing.on_note_on = [&](int note, float) { pressed.push_back(note); };
+    typing.on_note_off = [&](int note) { released.push_back(note); };
+
+    pulp::view::KeyEvent down;
+    down.key = pulp::view::KeyCode::a;
+    down.is_down = true;
+    REQUIRE(typing.handle_key(down));
+    CHECK(pressed == std::vector<int>{60});
+
+    down.is_repeat = true;
+    CHECK(typing.handle_key(down));
+    CHECK(pressed == std::vector<int>{60});
+
+    pulp::view::KeyEvent up = down;
+    up.is_down = false;
+    up.is_repeat = false;
+    REQUIRE(typing.handle_key(up));
+    CHECK(released == std::vector<int>{60});
+
+    pulp::view::KeyEvent octave = down;
+    octave.key = pulp::view::KeyCode::x;
+    octave.is_repeat = false;
+    REQUIRE(typing.handle_key(octave));
+    octave.key = pulp::view::KeyCode::s;
+    octave.is_repeat = false;
+    REQUIRE(typing.handle_key(octave));
+    CHECK(pressed.back() == 74);
+    typing.all_notes_off();
+    CHECK(released.back() == 74);
+}
+
 TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][editor][state]") {
     using pulp::examples::physical_studio_ui::InstrumentUiState;
     InstrumentUiState original;
