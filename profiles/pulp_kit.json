@@ -1,0 +1,150 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.pulp_kit",
+    "name": "PulpKit",
+    "family": "percussion",
+    "engine": "pulp-kit"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "kick.level",
+      "hostId": 0,
+      "name": "Kick Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 200,
+        "default": 100,
+        "unit": "%"
+      },
+      "binding": "kPulpKitKickLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "kick.tune",
+      "hostId": 1,
+      "name": "Kick Tune",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": 0.5,
+        "max": 2,
+        "default": 1,
+        "unit": "x"
+      },
+      "binding": "kPulpKitKickTune",
+      "status": "implemented"
+    },
+    {
+      "id": "kick.decay",
+      "hostId": 2,
+      "name": "Kick Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kPulpKitKickDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "kick.tone",
+      "hostId": 3,
+      "name": "Kick Tone",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kPulpKitKickTone",
+      "status": "implemented"
+    },
+    {
+      "id": "snare.balance",
+      "hostId": 52,
+      "name": "Snare Balance",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kPulpKitSnareBalance",
+      "status": "implemented"
+    },
+    {
+      "id": "snare.snappy",
+      "hostId": 53,
+      "name": "Snare Snappy",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 100,
+        "unit": "%"
+      },
+      "binding": "kPulpKitSnareSnappy",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "kick.level",
+      "kick.tune",
+      "kick.decay",
+      "kick.tone",
+      "snare.balance"
+    ]
+  },
+  "stage": {
+    "kind": "membrane",
+    "gestures": [
+      {
+        "type": "strike",
+        "region": "kit-pads",
+        "velocity": "note.velocity"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "C1",
+      "C6"
+    ]
+  }
+}

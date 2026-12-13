@@ -1,0 +1,151 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.gong",
+    "name": "Gong",
+    "family": "percussion",
+    "engine": "gong"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "level",
+      "hostId": 0,
+      "name": "Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 80,
+        "unit": "%"
+      },
+      "binding": "kGongLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "tune",
+      "hostId": 1,
+      "name": "Tune",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": -12,
+        "max": 12,
+        "default": 0,
+        "unit": "st"
+      },
+      "binding": "kGongTune",
+      "status": "implemented"
+    },
+    {
+      "id": "decay",
+      "hostId": 2,
+      "name": "Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0.25,
+        "max": 4,
+        "default": 1,
+        "unit": "x"
+      },
+      "binding": "kGongDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "tone",
+      "hostId": 3,
+      "name": "Tone",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kGongTone",
+      "status": "implemented"
+    },
+    {
+      "id": "hardness",
+      "hostId": 4,
+      "name": "Strike Hardness",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.6,
+        "unit": ""
+      },
+      "binding": "kGongHardness",
+      "status": "implemented"
+    },
+    {
+      "id": "bloom",
+      "hostId": 5,
+      "name": "Bloom",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.7,
+        "unit": ""
+      },
+      "binding": "kGongBloom",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "level",
+      "tune",
+      "decay",
+      "tone",
+      "hardness"
+    ]
+  },
+  "stage": {
+    "kind": "plate.circular",
+    "gestures": [
+      {
+        "type": "strike",
+        "region": "plate",
+        "velocity": "note.velocity",
+        "shape": "hardness"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "A1",
+      "C6"
+    ]
+  }
+}

@@ -28,7 +28,7 @@ pulp_add_plugin(Gong
 
 # The plate is built from pulp::signal primitives (ModalBankT's coupled-form
 # core lives in core/signal), so the shared Core target carries the dependency.
-target_link_libraries(Gong_Core INTERFACE pulp::signal)
+target_link_libraries(Gong_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
 if(PULP_HAS_CLAP AND APPLE)
     add_test(

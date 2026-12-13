@@ -1,0 +1,151 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.bowed_string",
+    "name": "BowedString",
+    "family": "bowed-strings",
+    "engine": "bowed-string"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "level",
+      "hostId": 0,
+      "name": "Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 80,
+        "unit": "%"
+      },
+      "binding": "kBowLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "tune",
+      "hostId": 1,
+      "name": "Tune",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": -12,
+        "max": 12,
+        "default": 0,
+        "unit": "st"
+      },
+      "binding": "kBowTune",
+      "status": "implemented"
+    },
+    {
+      "id": "decay",
+      "hostId": 2,
+      "name": "Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 55,
+        "unit": "%"
+      },
+      "binding": "kBowDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "tone",
+      "hostId": 3,
+      "name": "Tone",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 55,
+        "unit": "%"
+      },
+      "binding": "kBowTone",
+      "status": "implemented"
+    },
+    {
+      "id": "bow_force",
+      "hostId": 4,
+      "name": "Bow Force",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 40,
+        "unit": "%"
+      },
+      "binding": "kBowForce",
+      "status": "implemented"
+    },
+    {
+      "id": "bow_position",
+      "hostId": 5,
+      "name": "Bow Position",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 22,
+        "unit": "%"
+      },
+      "binding": "kBowPosition",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "level",
+      "tune",
+      "decay",
+      "tone",
+      "bow_force"
+    ]
+  },
+  "stage": {
+    "kind": "string.bowed",
+    "gestures": [
+      {
+        "type": "bow",
+        "region": "strings",
+        "speed": "bow_force",
+        "along": "bow_position"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "C2",
+      "C6"
+    ]
+  }
+}

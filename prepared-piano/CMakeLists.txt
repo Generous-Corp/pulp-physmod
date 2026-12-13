@@ -28,7 +28,7 @@ pulp_add_plugin(PreparedPiano
 
 # The voice is built from pulp::signal primitives (the modal bank + denormal
 # snap live in core/signal), so the shared Core target carries the dependency.
-target_link_libraries(PreparedPiano_Core INTERFACE pulp::signal)
+target_link_libraries(PreparedPiano_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
 if(PULP_HAS_CLAP AND APPLE)
     add_test(

@@ -29,7 +29,7 @@ pulp_add_plugin(BowedString
 # The voice reads the delays with the stateless Lagrange helper and snaps
 # denormals — both live in core/signal — so the shared Core target carries the
 # dependency.
-target_link_libraries(BowedString_Core INTERFACE pulp::signal)
+target_link_libraries(BowedString_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
 if(PULP_HAS_CLAP AND APPLE)
     add_test(
