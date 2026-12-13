@@ -108,6 +108,13 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     CHECK(find_view(*editor, "imported-preset-next") != nullptr);
     CHECK(find_view(*editor, "imported-easy") != nullptr);
     CHECK(find_view(*editor, "imported-pro") != nullptr);
+    auto* typed_editor = dynamic_cast<pulp::examples::physical_studio_ui::InstrumentEditor*>(editor.get());
+    REQUIRE(typed_editor != nullptr);
+    auto* pro = dynamic_cast<pulp::view::TextButton*>(find_view(*editor, "imported-pro"));
+    REQUIRE(pro != nullptr);
+    REQUIRE(pro->on_click);
+    pro->on_click();
+    CHECK(typed_editor->ui_state().mode == "pro");
     editor->set_bounds({0, 0, 1280, 800});
     editor->layout_children();
 
