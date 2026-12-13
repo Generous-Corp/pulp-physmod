@@ -171,6 +171,20 @@ TEST_CASE("Cello UI state travels through plugin state hooks",
     CHECK_FALSE(restored->deserialize_plugin_state(malformed));
 }
 
+TEST_CASE("BowedString responds to MIDI pitch bend without instability",
+          "[instrument][bowed-string][midi]") {
+    auto p = create_bowed_string();
+    const auto centered = render(*p, {{0, 60, 110}, {int(0.3 * kFs), 60, 0}}, 0.6);
+    auto bent = create_bowed_string();
+    auto bend = pulp::midi::MidiEvent::pitch_bend(0, 12288);
+    bend.sample_offset = int(0.15 * kFs);
+    const auto shifted = render(*bent, {{0, 60, 110}}, 0.6, {}, kFs, kBlock, {bend});
+    REQUIRE(all_finite(centered));
+    REQUIRE(all_finite(shifted));
+    REQUIRE(peak(shifted) > 1.0e-5);
+    REQUIRE(peak(shifted) <= 1.0);
+}
+
 TEST_CASE("BowedString extreme bow force stays host-safe",
           "[instrument][bowed-string][audio]") {
     auto instrument = create_bowed_string();

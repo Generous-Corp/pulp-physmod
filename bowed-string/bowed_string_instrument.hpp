@@ -197,6 +197,14 @@ private:
             slide_ = ev.cc_value() / 127.0;
             for (int i = 0; i < kNumVoices; ++i)
                 if (notes_[i] != kNoNote) apply_voice_pitch_position(i);
+        } else if (ev.is_pitch_bend()) {
+            // Treat the MIDI bend range as two semitones, matching the default
+            // MPE setup. Applying it to every active voice keeps channel-wide
+            // bends continuous while preserving the existing polyphonic path.
+            const auto value = static_cast<double>(ev.message.getPitchWheelValue());
+            pitch_bend_semitones_ = (value - 8192.0) * (2.0 / 8192.0);
+            for (int i = 0; i < kNumVoices; ++i)
+                if (notes_[i] != kNoNote) apply_voice_pitch_position(i);
         }
     }
 
@@ -224,7 +232,8 @@ private:
         const uint8_t note = notes_[idx] == kNoNote ? last_note_[idx] : notes_[idx];
         last_note_[idx] = note;
         const double f0 = 440.0 *
-            std::pow(2.0, (static_cast<double>(note) - 69.0 + tune_semitones_) / 12.0);
+            std::pow(2.0, (static_cast<double>(note) - 69.0 + tune_semitones_ +
+                            pitch_bend_semitones_) / 12.0);
         voices_[idx].set_frequency(f0);
         // Bow position knob and the slide gesture combine; slide biases toward
         // the bridge (brighter). beta in [0.02, 0.5].
@@ -268,6 +277,7 @@ private:
 
     double sample_rate_ = 48000.0;
     double tune_semitones_ = 0.0;
+    double pitch_bend_semitones_ = 0.0;
     double position_ = 0.22;
     double slide_ = 0.0;
     int prepared_block_ = 512;
