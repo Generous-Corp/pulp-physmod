@@ -18,9 +18,7 @@ int main() {
     config.output_channels = 2;
     config.input_channels = 0;
     app.set_config(config);
-    if (!app.start()) { pulp::runtime::log_error("Failed to start standalone app"); return 1; }
-    std::cout << "Pulp Physical Modeling standalone running. Press Ctrl+C to quit.\n" << std::flush;
-    while (!quit.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    app.stop();
-    return 0;
+    config.supports_audio_input = false;
+    config.enable_musical_typing_keyboard = true;
+    return app.run_with_editor(false) ? 0 : 1;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "../physical_studio_view.hpp"
 
 // VaDrum -- a circuit-faithful analog bass drum.
 //
@@ -39,6 +40,8 @@ enum VaDrumParams {
 
 class VaDrum : public format::Processor {
 public:
+    std::unique_ptr<view::View> create_view() override;
+
     format::PluginDescriptor descriptor() const override {
         return {
             .name = "VaDrum",
@@ -192,4 +195,13 @@ inline std::unique_ptr<format::Processor> create_va_drum() {
     return std::make_unique<VaDrum>();
 }
 
+
+}  // namespace pulp::examples
+
+namespace pulp::examples {
+inline std::unique_ptr<view::View> VaDrum::create_view() {
+    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Va Drum", std::initializer_list<physical_studio_ui::Control>{
+        {kVaDrumTune, "Tune"}, {kVaDrumDecay, "Decay"}, {kVaDrumTone, "Tone"}, {kVaDrumLevel, "Level"}, {kVaDrumPulseWidth, "Pulse Width"}, {kVaDrumAttackGate, "Attack Gate"}, {kVaDrumSigh, "Sigh"}
+    });
+}
 }  // namespace pulp::examples
