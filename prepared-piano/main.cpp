@@ -17,8 +17,8 @@ int main() {
     config.buffer_size = 256;
     config.output_channels = 2;
     config.input_channels = 0;
-    app.set_config(config);
     config.supports_audio_input = false;
     config.enable_musical_typing_keyboard = true;
+    app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }

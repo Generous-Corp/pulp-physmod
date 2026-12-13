@@ -7,16 +7,34 @@
     "velocity": 100,
     "hold_ms": 4500
   },
-  "formats": ["au", "clap", "vst3"],
-  "sample_rates": [44100, 48000, 96000, 176400, 192000],
-  "block_sizes": [32, 64, 128, 256, 512, 1024],
+  "formats": [
+    "au",
+    "clap",
+    "vst3"
+  ],
+  "sample_rates": [
+    44100,
+    48000,
+    96000,
+    176400,
+    192000
+  ],
+  "block_sizes": [
+    32,
+    64,
+    128,
+    256,
+    512,
+    1024
+  ],
   "pairs": [
     {
       "instrument_id": "cello",
       "candidate_plugin": "${PHYS_MOD_CELLO_PLUGIN}",
       "reference_plugin": "${PHYS_MOD_CELLO_REFERENCE_PLUGIN}",
       "reference_license": "private-installed-reference",
-      "status": "pending-activation"
+      "status": "pending-activation",
+      "reference_unique_id": "aumu:ClSc:AuMo"
     }
   ]
 }

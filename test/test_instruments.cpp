@@ -100,6 +100,21 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
 
     auto editor = instrument.create_view();
     REQUIRE(editor != nullptr);
+    const auto authored_surface = find_view(*editor, "imported-surface");
+    REQUIRE(authored_surface != nullptr);
+    CHECK(authored_surface->bounds().width == Catch::Approx(1280.0f));
+    CHECK(authored_surface->bounds().height == Catch::Approx(800.0f));
+    CHECK(find_view(*editor, "imported-preset-prev") != nullptr);
+    CHECK(find_view(*editor, "imported-preset-next") != nullptr);
+    CHECK(find_view(*editor, "imported-easy") != nullptr);
+    CHECK(find_view(*editor, "imported-pro") != nullptr);
+    auto* typed_editor = dynamic_cast<pulp::examples::physical_studio_ui::InstrumentEditor*>(editor.get());
+    REQUIRE(typed_editor != nullptr);
+    auto* pro = dynamic_cast<pulp::view::TextButton*>(find_view(*editor, "imported-pro"));
+    REQUIRE(pro != nullptr);
+    REQUIRE(pro->on_click);
+    pro->on_click();
+    CHECK(typed_editor->ui_state().mode == "pro");
     editor->set_bounds({0, 0, 1280, 800});
     editor->layout_children();
 
@@ -108,6 +123,17 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     for (int id = 0; id < 5; ++id)
         REQUIRE(find_view(*editor, "imported-control:" + std::to_string(id)) != nullptr);
     REQUIRE(count_knobs(*editor) == 6);
+    auto* level_knob = dynamic_cast<pulp::view::Knob*>(
+        find_view(*editor, "imported-control:0"));
+    REQUIRE(level_knob != nullptr);
+    const float level_before = store.get_normalized(kBowLevel);
+    level_knob->on_mouse_down({level_knob->bounds().width * 0.5f,
+                               level_knob->bounds().height * 0.5f});
+    level_knob->on_mouse_drag({level_knob->bounds().width * 0.5f,
+                               level_knob->bounds().height * 0.1f});
+    level_knob->on_mouse_up({level_knob->bounds().width * 0.5f,
+                             level_knob->bounds().height * 0.1f});
+    CHECK(store.get_normalized(kBowLevel) > level_before);
     auto* keyboard = dynamic_cast<pulp::view::MidiKeyboard*>(
         find_view(*editor, "performance-keyboard"));
     REQUIRE(keyboard != nullptr);
@@ -128,6 +154,82 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     REQUIRE(store.get_normalized(pulp::examples::kBowForce) > 0.7f);
 }
 
+TEST_CASE("BowedString imported surface keeps authored geometry under resize",
+          "[instrument][bowed-string][editor][resize]") {
+    using namespace pulp::examples;
+    BowedStringInstrument instrument;
+    pulp::state::StateStore store;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+
+    // The imported canvas is authored at 1280x800. Native interaction must
+    // use the same transform as the artwork, so shrinking the editor scales
+    // both paint and hit regions together rather than leaving fixed overlays.
+    editor->set_bounds({0, 0, 1280, 800});
+    editor->layout_children();
+    const auto source_keyboard = find_view(*editor, "performance-keyboard")->bounds();
+    const auto source_stage = find_view(*editor, "stage-gesture")->bounds();
+    const auto source_knob = find_view(*editor, "imported-control:0")->bounds();
+
+    editor->set_bounds({0, 0, 640, 400});
+    editor->layout_children();
+    const auto resized_keyboard = find_view(*editor, "performance-keyboard")->bounds();
+    const auto resized_stage = find_view(*editor, "stage-gesture")->bounds();
+    const auto resized_knob = find_view(*editor, "imported-control:0")->bounds();
+
+    constexpr float scale = 0.5f;
+    CHECK(resized_keyboard.x == Catch::Approx(source_keyboard.x * scale));
+    CHECK(resized_keyboard.y == Catch::Approx(source_keyboard.y * scale));
+    CHECK(resized_keyboard.width == Catch::Approx(source_keyboard.width * scale));
+    CHECK(resized_keyboard.height == Catch::Approx(source_keyboard.height * scale));
+    CHECK(resized_stage.x == Catch::Approx(source_stage.x * scale));
+    CHECK(resized_stage.y == Catch::Approx(source_stage.y * scale));
+    CHECK(resized_stage.width == Catch::Approx(source_stage.width * scale));
+    CHECK(resized_stage.height == Catch::Approx(source_stage.height * scale));
+    CHECK(resized_knob.x == Catch::Approx(source_knob.x * scale));
+    CHECK(resized_knob.y == Catch::Approx(source_knob.y * scale));
+    CHECK(resized_knob.width == Catch::Approx(source_knob.width * scale));
+    CHECK(resized_knob.height == Catch::Approx(source_knob.height * scale));
+}
+
+TEST_CASE("Physical Studio desktop typing keyboard maps QWERTY to notes",
+          "[instrument][editor][musical-typing]") {
+    pulp::view::MusicalTypingController typing;
+    std::vector<int> pressed;
+    std::vector<int> released;
+    typing.on_note_on = [&](int note, float) { pressed.push_back(note); };
+    typing.on_note_off = [&](int note) { released.push_back(note); };
+
+    pulp::view::KeyEvent down;
+    down.key = pulp::view::KeyCode::a;
+    down.is_down = true;
+    REQUIRE(typing.handle_key(down));
+    CHECK(pressed == std::vector<int>{60});
+
+    down.is_repeat = true;
+    CHECK(typing.handle_key(down));
+    CHECK(pressed == std::vector<int>{60});
+
+    pulp::view::KeyEvent up = down;
+    up.is_down = false;
+    up.is_repeat = false;
+    REQUIRE(typing.handle_key(up));
+    CHECK(released == std::vector<int>{60});
+
+    pulp::view::KeyEvent octave = down;
+    octave.key = pulp::view::KeyCode::x;
+    octave.is_repeat = false;
+    REQUIRE(typing.handle_key(octave));
+    octave.key = pulp::view::KeyCode::s;
+    octave.is_repeat = false;
+    REQUIRE(typing.handle_key(octave));
+    CHECK(pressed.back() == 74);
+    typing.all_notes_off();
+    CHECK(released.back() == 74);
+}
+
 TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][editor][state]") {
     using pulp::examples::physical_studio_ui::InstrumentUiState;
     InstrumentUiState original;
@@ -145,6 +247,51 @@ TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][e
     CHECK_FALSE(decoded->is_visible("bow-force"));
     CHECK(decoded->is_visible("vibrato"));
     CHECK_FALSE(InstrumentUiState::deserialize("invalid").has_value());
+}
+
+TEST_CASE("Cello UI state travels through plugin state hooks",
+          "[instrument][editor][state]") {
+    auto source = create_bowed_string();
+    pulp::state::StateStore source_store;
+    source->set_state_store(&source_store);
+    source->define_parameters(source_store);
+    const auto initial = source->serialize_plugin_state();
+    auto editor = source->create_view();
+    auto* typed = dynamic_cast<pulp::examples::physical_studio_ui::InstrumentEditor*>(editor.get());
+    REQUIRE(typed != nullptr);
+    typed->set_mode("pro");
+    typed->set_selected_page("motion");
+    typed->set_control_visible("vibrato", false);
+    typed->set_selected_page("motion");
+    CHECK(typed->is_control_visible("stage"));
+    CHECK_FALSE(typed->is_control_visible("keyboard"));
+    typed->set_selected_page("performance");
+    CHECK(typed->is_control_visible("keyboard"));
+    CHECK_FALSE(typed->ui_state().is_visible("vibrato"));
+    CHECK_FALSE(typed->is_control_visible("vibrato"));
+    const auto saved = source->serialize_plugin_state();
+    REQUIRE(saved != initial);
+
+    auto restored = create_bowed_string();
+    REQUIRE(restored->deserialize_plugin_state(saved));
+    const auto round_trip = restored->serialize_plugin_state();
+    CHECK(round_trip == saved);
+    std::vector<uint8_t> malformed{'p', 'u', 'l', 'p'};
+    CHECK_FALSE(restored->deserialize_plugin_state(malformed));
+}
+
+TEST_CASE("BowedString responds to MIDI pitch bend without instability",
+          "[instrument][bowed-string][midi]") {
+    auto p = create_bowed_string();
+    const auto centered = render(*p, {{0, 60, 110}, {int(0.3 * kFs), 60, 0}}, 0.6);
+    auto bent = create_bowed_string();
+    auto bend = pulp::midi::MidiEvent::pitch_bend(0, 12288);
+    bend.sample_offset = int(0.15 * kFs);
+    const auto shifted = render(*bent, {{0, 60, 110}}, 0.6, {}, kFs, kBlock, {bend});
+    REQUIRE(all_finite(centered));
+    REQUIRE(all_finite(shifted));
+    REQUIRE(peak(shifted) > 1.0e-5);
+    REQUIRE(peak(shifted) <= 1.0);
 }
 
 TEST_CASE("BowedString extreme bow force stays host-safe",

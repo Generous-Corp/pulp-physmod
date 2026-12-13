@@ -1,5 +1,20 @@
 # Physical Studio UI contract
 
+## QA status — 2026-12-13
+
+The Cello slice currently has a verified imported 1280×800 surface, responsive
+letterboxed geometry, native knob drag, keyboard and musical-typing note input,
+stage gesture input, active-note string motion, and native header hit targets.
+The standalone surface has been checked live for artwork presence and upright
+orientation. AU validation and CLAP validation pass. Candidate offline renders
+are audible at the tested sample-rate and block-size combinations.
+
+Remaining release gates are the full imported-state interaction receipt across
+all authored controls and pages, additional instrument surfaces, signed and
+notarized artifacts, and an audible installed-reference render for private A/B
+quality comparison. A silent reference remains an unverified comparison and
+does not become a quality verdict.
+
 The instrument UI is schema-driven. Each file in `profiles/` describes the
 controls, ranges, gestures, and host parameter bindings for one processor. The
 profile is a product contract and is kept separate from the DSP implementation
@@ -141,6 +156,24 @@ The private comparison harness stores renders, frequency-response and spectral
 metrics, null/alignment results, parameter sweeps, and host receipts separately
 from public source and release notes. Reference names never become product
 runtime dependencies.
+
+## PMS bowed-string learnings
+
+The PMS bowed-string implementation provides several independently useful model
+patterns for later calibration. Its string loss is expressed per period, which
+keeps decay behavior consistent across registers. Its bridge path combines a
+frequency-shaped termination with passive body admittance, and its nut path uses
+stiff-string dispersion filters. The bow junction runs oversampled with a
+hysteretic stick-slip state, then decimates to the output rate. Release behavior
+separates hair-on-string damping from a lifted bow, so note-off character stays
+expressive.
+
+These are implementation candidates for the shared bowed engine. They require a
+measured regression at each change across sample rates, block sizes, onset,
+sustain, release, and pitch stability. The current Cello engine already has
+per-period decay mapping and bounded friction. Bridge admittance, dispersion,
+and oversampled junction behavior remain unimplemented candidates. PMS source
+and artwork stay under their recorded license and provenance notices.
 
 ## Host A/B quality matrix
 

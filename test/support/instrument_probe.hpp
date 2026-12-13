@@ -37,7 +37,8 @@ inline std::vector<float> render(pulp::format::Processor& proc,
                                  std::vector<Note> notes, double seconds,
                                  std::vector<ParamValue> params = {},
                                  double sample_rate = kFs,
-                                 int block_size = kBlock) {
+                                 int block_size = kBlock,
+                                 std::vector<pulp::midi::MidiEvent> extra_events = {}) {
     pulp::state::StateStore store;
     proc.set_state_store(&store);
     proc.define_parameters(store);
@@ -62,6 +63,12 @@ inline std::vector<float> render(pulp::format::Processor& proc,
         pulp::audio::BufferView<float> ov(op, 2, n);
         pulp::audio::BufferView<const float> iv(ip, 2, n);
         pulp::midi::MidiBuffer min, mout;
+        for (auto event : extra_events) {
+            if (event.sample_offset >= pos && event.sample_offset < pos + n) {
+                event.sample_offset -= pos;
+                min.add(event);
+            }
+        }
         while (ni < notes.size() && notes[ni].sample < pos + n) {
             auto e = pulp::midi::MidiEvent::note_on(
                 0, static_cast<uint8_t>(notes[ni].note),

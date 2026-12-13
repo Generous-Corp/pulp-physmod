@@ -63,6 +63,24 @@ public:
         };
     }
 
+    std::vector<uint8_t> serialize_plugin_state() const override {
+        const auto encoded = ui_state_.serialize();
+        return std::vector<uint8_t>(encoded.begin(), encoded.end());
+    }
+
+    bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
+        if (bytes.empty()) {
+            ui_state_ = physical_studio_ui::InstrumentUiState{};
+            ui_state_.instrument_id = "cello";
+            return true;
+        }
+        const std::string encoded(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        const auto restored = physical_studio_ui::InstrumentUiState::deserialize(encoded);
+        if (!restored || restored->instrument_id != "cello") return false;
+        ui_state_ = *restored;
+        return true;
+    }
+
     void define_parameters(state::StateStore& store) override {
         store.add_parameter({.id = kBowLevel, .name = "Level", .unit = "%",
                              .range = {0.0f, 100.0f, 80.0f, 0.1f}});
@@ -179,6 +197,14 @@ private:
             slide_ = ev.cc_value() / 127.0;
             for (int i = 0; i < kNumVoices; ++i)
                 if (notes_[i] != kNoNote) apply_voice_pitch_position(i);
+        } else if (ev.is_pitch_bend()) {
+            // Treat the MIDI bend range as two semitones, matching the default
+            // MPE setup. Applying it to every active voice keeps channel-wide
+            // bends continuous while preserving the existing polyphonic path.
+            const auto value = static_cast<double>(ev.message.getPitchWheelValue());
+            pitch_bend_semitones_ = (value - 8192.0) * (2.0 / 8192.0);
+            for (int i = 0; i < kNumVoices; ++i)
+                if (notes_[i] != kNoNote) apply_voice_pitch_position(i);
         }
     }
 
@@ -206,7 +232,8 @@ private:
         const uint8_t note = notes_[idx] == kNoNote ? last_note_[idx] : notes_[idx];
         last_note_[idx] = note;
         const double f0 = 440.0 *
-            std::pow(2.0, (static_cast<double>(note) - 69.0 + tune_semitones_) / 12.0);
+            std::pow(2.0, (static_cast<double>(note) - 69.0 + tune_semitones_ +
+                            pitch_bend_semitones_) / 12.0);
         voices_[idx].set_frequency(f0);
         // Bow position knob and the slide gesture combine; slide biases toward
         // the bridge (brighter). beta in [0.02, 0.5].
@@ -244,11 +271,13 @@ private:
     std::vector<uint64_t> ages_;
     uint8_t last_note_[kNumVoices] = {};  ///< last note a voice held (for retune of a releasing tail)
     std::vector<float> mix_;
+    physical_studio_ui::InstrumentUiState ui_state_{.instrument_id = "cello"};
     midi::MidiMessageCollector<> ui_midi_;
     double process_time_seconds_ = 0.0;
 
     double sample_rate_ = 48000.0;
     double tune_semitones_ = 0.0;
+    double pitch_bend_semitones_ = 0.0;
     double position_ = 0.22;
     double slide_ = 0.0;
     int prepared_block_ = 512;
@@ -275,6 +304,9 @@ inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
        [this](int note) {
            ui_midi_.push_now(midi::MidiEvent::note_off(0, static_cast<uint8_t>(note), 0));
        },
-       "cello");
+       "cello", ui_state_,
+       [this](const physical_studio_ui::InstrumentUiState& state) {
+           ui_state_ = state;
+       });
 }
 }  // namespace pulp::examples
