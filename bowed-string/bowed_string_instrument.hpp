@@ -63,6 +63,24 @@ public:
         };
     }
 
+    std::vector<uint8_t> serialize_plugin_state() const override {
+        const auto encoded = ui_state_.serialize();
+        return std::vector<uint8_t>(encoded.begin(), encoded.end());
+    }
+
+    bool deserialize_plugin_state(std::span<const uint8_t> bytes) override {
+        if (bytes.empty()) {
+            ui_state_ = physical_studio_ui::InstrumentUiState{};
+            ui_state_.instrument_id = "cello";
+            return true;
+        }
+        const std::string encoded(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        const auto restored = physical_studio_ui::InstrumentUiState::deserialize(encoded);
+        if (!restored || restored->instrument_id != "cello") return false;
+        ui_state_ = *restored;
+        return true;
+    }
+
     void define_parameters(state::StateStore& store) override {
         store.add_parameter({.id = kBowLevel, .name = "Level", .unit = "%",
                              .range = {0.0f, 100.0f, 80.0f, 0.1f}});
@@ -244,6 +262,7 @@ private:
     std::vector<uint64_t> ages_;
     uint8_t last_note_[kNumVoices] = {};  ///< last note a voice held (for retune of a releasing tail)
     std::vector<float> mix_;
+    physical_studio_ui::InstrumentUiState ui_state_{.instrument_id = "cello"};
     midi::MidiMessageCollector<> ui_midi_;
     double process_time_seconds_ = 0.0;
 
@@ -275,6 +294,9 @@ inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
        [this](int note) {
            ui_midi_.push_now(midi::MidiEvent::note_off(0, static_cast<uint8_t>(note), 0));
        },
-       "cello");
+       "cello", ui_state_,
+       [this](const physical_studio_ui::InstrumentUiState& state) {
+           ui_state_ = state;
+       });
 }
 }  // namespace pulp::examples

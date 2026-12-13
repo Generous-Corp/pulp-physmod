@@ -147,6 +147,30 @@ TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][e
     CHECK_FALSE(InstrumentUiState::deserialize("invalid").has_value());
 }
 
+TEST_CASE("Cello UI state travels through plugin state hooks",
+          "[instrument][editor][state]") {
+    auto source = create_bowed_string();
+    pulp::state::StateStore source_store;
+    source->set_state_store(&source_store);
+    source->define_parameters(source_store);
+    const auto initial = source->serialize_plugin_state();
+    auto editor = source->create_view();
+    auto* typed = dynamic_cast<pulp::examples::physical_studio_ui::InstrumentEditor*>(editor.get());
+    REQUIRE(typed != nullptr);
+    typed->set_mode("pro");
+    typed->set_selected_page("motion");
+    typed->set_control_visible("vibrato", false);
+    const auto saved = source->serialize_plugin_state();
+    REQUIRE(saved != initial);
+
+    auto restored = create_bowed_string();
+    REQUIRE(restored->deserialize_plugin_state(saved));
+    const auto round_trip = restored->serialize_plugin_state();
+    CHECK(round_trip == saved);
+    std::vector<uint8_t> malformed{'p', 'u', 'l', 'p'};
+    CHECK_FALSE(restored->deserialize_plugin_state(malformed));
+}
+
 TEST_CASE("BowedString extreme bow force stays host-safe",
           "[instrument][bowed-string][audio]") {
     auto instrument = create_bowed_string();

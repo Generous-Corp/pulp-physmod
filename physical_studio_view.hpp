@@ -212,9 +212,15 @@ public:
                      std::size_t imported_asset_size = 0,
                      std::function<void(int, float)> on_note_on = {},
                      std::function<void(int)> on_note_off = {},
-                     std::string instrument_id = {})
+                     std::string instrument_id = {},
+                     InstrumentUiState initial_ui_state = {},
+                     std::function<void(const InstrumentUiState&)> on_ui_state_changed = {})
         : store_(store) {
         ui_state_.instrument_id = instrument_id.empty() ? title : std::move(instrument_id);
+        if (!initial_ui_state.instrument_id.empty() &&
+            initial_ui_state.instrument_id == ui_state_.instrument_id)
+            ui_state_ = std::move(initial_ui_state);
+        on_ui_state_changed_ = std::move(on_ui_state_changed);
         const bool has_imported_surface = imported_asset_data != nullptr &&
                                            imported_asset_size != 0;
         set_bounds(has_imported_surface ? view::Rect{0, 0, 1280, 800}
@@ -304,9 +310,22 @@ public:
     }
 
     const InstrumentUiState& ui_state() const { return ui_state_; }
+    void set_mode(std::string mode) {
+        ui_state_.mode = std::move(mode);
+        notify_ui_state_changed();
+    }
+    void set_selected_page(std::string page) {
+        ui_state_.selected_page = std::move(page);
+        notify_ui_state_changed();
+    }
+    void set_control_visible(std::string_view id, bool visible) {
+        ui_state_.set_visible(id, visible);
+        notify_ui_state_changed();
+    }
     void restore_ui_state(const InstrumentUiState& state) {
         if (state.instrument_id != ui_state_.instrument_id) return;
         ui_state_ = state;
+        notify_ui_state_changed();
     }
 
 private:
@@ -332,9 +351,14 @@ private:
         parent.add_child(std::move(knob));
     }
 
+    void notify_ui_state_changed() {
+        if (on_ui_state_changed_) on_ui_state_changed_(ui_state_);
+    }
+
     state::StateStore& store_;
     std::vector<view::ParameterBinding> bindings_;
     InstrumentUiState ui_state_;
+    std::function<void(const InstrumentUiState&)> on_ui_state_changed_;
 };
 
 }  // namespace pulp::examples::physical_studio_ui
