@@ -12,6 +12,24 @@ add_compile_definitions(PULP_PHYSMOD_VERSION="${PROJECT_VERSION}")
 # the instruments only.
 find_package(Pulp REQUIRED)
 
+# Installed SDKs have used both the historical lowercase target names and the
+# namespaced ``Pulp::`` exports. Resolve each dependency once so the instrument
+# sources remain portable across SDK generations and a stale package fails with
+# a useful configure error.
+function(physmod_pick_target out_var)
+    foreach(candidate IN LISTS ARGN)
+        if(TARGET "${candidate}")
+            set(${out_var} "${candidate}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    message(FATAL_ERROR "Pulp SDK is missing a required target (${ARGN})")
+endfunction()
+
+physmod_pick_target(PHYSMOD_FORMAT_TARGET Pulp::format pulp::format)
+physmod_pick_target(PHYSMOD_SIGNAL_TARGET Pulp::signal pulp::signal)
+physmod_pick_target(PHYSMOD_VIEW_TARGET Pulp::view pulp::view)
+
 add_subdirectory(va-drum)          # bass drum (shared voice header for the kit)
 add_subdirectory(pulp-kit)         # 13-voice drum machine
 add_subdirectory(modal-instrument) # mallets + strings
@@ -21,6 +39,7 @@ add_subdirectory(gong)             # inharmonic plate + nonlinear bloom
 
 option(PHYSMOD_BUILD_TESTS "Build instrument smoke tests" ON)
 if(PHYSMOD_BUILD_TESTS)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     include(FetchContent)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
@@ -31,20 +50,26 @@ if(PHYSMOD_BUILD_TESTS)
     target_include_directories(physmod-instrument-tests PRIVATE
         ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
     target_link_libraries(physmod-instrument-tests PRIVATE
-        pulp::format pulp::signal pulp::view Catch2::Catch2WithMain)
+        ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET} ${PHYSMOD_VIEW_TARGET}
+        Catch2::Catch2WithMain)
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
     include(Catch)
     catch_discover_tests(physmod-instrument-tests)
+    add_test(
+        NAME physmod-profile-schema
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/validate_profiles.py
+                ${CMAKE_SOURCE_DIR}/profiles)
+    set_tests_properties(physmod-profile-schema PROPERTIES LABELS "validation;ui")
 endif()
 
 # Diagnostic: A/B render each instrument at a low vs default Tone setting.
 add_executable(ab-tone tools/ab_tone.cpp)
 target_include_directories(ab-tone PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
-target_link_libraries(ab-tone PRIVATE pulp::format pulp::signal)
+target_link_libraries(ab-tone PRIVATE ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET})
 
 add_executable(knob-sweep tools/knob_sweep.cpp)
 target_include_directories(knob-sweep PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
-target_link_libraries(knob-sweep PRIVATE pulp::format pulp::signal)
+target_link_libraries(knob-sweep PRIVATE ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET})
 
 # Sample-free diagnostic for PulpKit's Classic bass-drum control response. It
 # renders the Processor directly and prints numeric metrics at the same five
@@ -52,4 +77,4 @@ target_link_libraries(knob-sweep PRIVATE pulp::format pulp::signal)
 add_executable(pulpkit-parity tools/pulpkit_parity.cpp)
 target_include_directories(pulpkit-parity PRIVATE
     ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
-target_link_libraries(pulpkit-parity PRIVATE pulp::format pulp::signal)
+target_link_libraries(pulpkit-parity PRIVATE ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET})

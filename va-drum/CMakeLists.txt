@@ -27,7 +27,7 @@ pulp_add_plugin(VaDrum
 
 # The voice is built from pulp::signal primitives (the bridged-T core lives in
 # core/signal), so the shared Core target carries the dependency.
-target_link_libraries(VaDrum_Core INTERFACE pulp::signal)
+target_link_libraries(VaDrum_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
 if(PULP_HAS_CLAP AND APPLE)
     add_test(
