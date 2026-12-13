@@ -5,6 +5,7 @@
 #include <pulp/view/widgets.hpp>
 #include <pulp/view/buttons.hpp>
 #include <pulp/view/midi_keyboard.hpp>
+#include <pulp/view/musical_typing.hpp>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
@@ -217,6 +218,15 @@ public:
                      InstrumentUiState initial_ui_state = {},
                      std::function<void(const InstrumentUiState&)> on_ui_state_changed = {})
         : store_(store) {
+        set_focusable(true);
+        typing_.on_note_on = [this](int note, float velocity) {
+            if (on_note_on_) on_note_on_(note, velocity);
+        };
+        typing_.on_note_off = [this](int note) {
+            if (on_note_off_) on_note_off_(note);
+        };
+        on_note_on_ = on_note_on;
+        on_note_off_ = on_note_off;
         ui_state_.instrument_id = instrument_id.empty() ? title : std::move(instrument_id);
         if (!initial_ui_state.instrument_id.empty() &&
             initial_ui_state.instrument_id == ui_state_.instrument_id)
@@ -274,8 +284,8 @@ public:
             // Keep the authored keyboard artwork visible while making the
             // native pressed-key highlight unambiguous.
             keyboard->set_opacity(0.32f);
-            keyboard->on_note_on = std::move(on_note_on);
-            keyboard->on_note_off = std::move(on_note_off);
+            keyboard->on_note_on = on_note_on_;
+            keyboard->on_note_off = on_note_off_;
             auto* keyboard_view = keyboard.get();
             imported_keyboard_ = keyboard_view;
             add_child(std::move(keyboard));
@@ -327,6 +337,14 @@ public:
 
         for (const auto& [id, label] : controls) add_knob(*surface, id, label);
         add_child(std::move(surface));
+    }
+
+    bool on_key_event(const view::KeyEvent& event) override {
+        return typing_.handle_key(event);
+    }
+
+    void on_focus_changed(bool gained) override {
+        if (!gained) typing_.all_notes_off();
     }
 
     const InstrumentUiState& ui_state() const { return ui_state_; }
@@ -448,6 +466,9 @@ private:
     std::vector<ImportedKnob*> imported_knobs_;
     view::MidiKeyboard* imported_keyboard_ = nullptr;
     StageGestureView* imported_stage_ = nullptr;
+    view::MusicalTypingController typing_;
+    std::function<void(int, float)> on_note_on_;
+    std::function<void(int)> on_note_off_;
 
     state::StateStore& store_;
     std::vector<view::ParameterBinding> bindings_;
