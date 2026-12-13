@@ -109,6 +109,17 @@ public:
 
     bool wants_mouse_input() const override { return true; }
 
+    void set_note_active(bool active) {
+        note_active_ = active;
+        request_repaint();
+    }
+
+    void advance_animations(float dt) override {
+        phase_ += std::max(0.0f, dt) * 18.0f;
+        if (phase_ > 6.2831853f) phase_ -= 6.2831853f;
+        if (note_active_) request_repaint();
+    }
+
     void paint(canvas::Canvas& canvas) override {
         const auto bounds = local_bounds();
         const float position = store_.get_normalized(position_);
@@ -119,6 +130,24 @@ public:
         canvas.set_stroke_color(canvas::Color::rgba8(0xF0, 0x9A, 0x5B));
         canvas.stroke_line(x, bounds.height * 0.5f - half,
                            x, bounds.height * 0.5f + half);
+        if (note_active_) {
+            const float amplitude = 1.5f + 4.0f * force;
+            canvas.set_line_width(1.5f);
+            canvas.set_stroke_color(canvas::Color::rgba8(0xF0, 0xB4, 0x7A));
+            for (int string_index = 0; string_index < 4; ++string_index) {
+                const float y = bounds.height * (0.40f + string_index * 0.055f);
+                std::vector<canvas::Canvas::Point2D> points;
+                points.reserve(25);
+                canvas.begin_path();
+                for (int sample = 0; sample <= 24; ++sample) {
+                    const float t = static_cast<float>(sample) / 24.0f;
+                    const float xx = bounds.width * (0.12f + 0.72f * t);
+                    const float yy = y + std::sin(phase_ + t * 12.0f + string_index) * amplitude;
+                    points.push_back({xx, yy});
+                }
+                canvas.stroke_path(points.data(), points.size());
+            }
+        }
     }
 
     void on_mouse_event(const view::MouseEvent& event) override {
@@ -153,6 +182,8 @@ private:
     state::ParamID position_;
     state::ParamID force_;
     bool dragging_ = false;
+    bool note_active_ = false;
+    float phase_ = 0.0f;
 };
 
 class ImportedKnob final : public view::Knob {
@@ -224,8 +255,14 @@ public:
         typing_.on_note_off = [this](int note) {
             if (on_note_off_) on_note_off_(note);
         };
-        on_note_on_ = on_note_on;
-        on_note_off_ = on_note_off;
+        on_note_on_ = [this, callback = std::move(on_note_on)](int note, float velocity) {
+            if (imported_stage_) imported_stage_->set_note_active(true);
+            if (callback) callback(note, velocity);
+        };
+        on_note_off_ = [this, callback = std::move(on_note_off)](int note) {
+            if (imported_stage_) imported_stage_->set_note_active(false);
+            if (callback) callback(note);
+        };
         ui_state_.instrument_id = instrument_id.empty() ? title : std::move(instrument_id);
         if (!initial_ui_state.instrument_id.empty() &&
             initial_ui_state.instrument_id == ui_state_.instrument_id)
