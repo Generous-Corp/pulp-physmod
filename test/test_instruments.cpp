@@ -160,6 +160,11 @@ TEST_CASE("Cello UI state travels through plugin state hooks",
     typed->set_mode("pro");
     typed->set_selected_page("motion");
     typed->set_control_visible("vibrato", false);
+    typed->set_selected_page("motion");
+    CHECK(typed->is_control_visible("stage"));
+    CHECK_FALSE(typed->is_control_visible("keyboard"));
+    typed->set_selected_page("performance");
+    CHECK(typed->is_control_visible("keyboard"));
     CHECK_FALSE(typed->ui_state().is_visible("vibrato"));
     CHECK_FALSE(typed->is_control_visible("vibrato"));
     const auto saved = source->serialize_plugin_state();
