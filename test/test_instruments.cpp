@@ -128,6 +128,46 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     REQUIRE(store.get_normalized(pulp::examples::kBowForce) > 0.7f);
 }
 
+TEST_CASE("BowedString imported surface keeps authored geometry under resize",
+          "[instrument][bowed-string][editor][resize]") {
+    using namespace pulp::examples;
+    BowedStringInstrument instrument;
+    pulp::state::StateStore store;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+
+    // The imported canvas is authored at 1280x800. Native interaction must
+    // use the same transform as the artwork, so shrinking the editor scales
+    // both paint and hit regions together rather than leaving fixed overlays.
+    editor->set_bounds({0, 0, 1280, 800});
+    editor->layout_children();
+    const auto source_keyboard = find_view(*editor, "performance-keyboard")->bounds();
+    const auto source_stage = find_view(*editor, "stage-gesture")->bounds();
+    const auto source_knob = find_view(*editor, "imported-control:0")->bounds();
+
+    editor->set_bounds({0, 0, 640, 400});
+    editor->layout_children();
+    const auto resized_keyboard = find_view(*editor, "performance-keyboard")->bounds();
+    const auto resized_stage = find_view(*editor, "stage-gesture")->bounds();
+    const auto resized_knob = find_view(*editor, "imported-control:0")->bounds();
+
+    constexpr float scale = 0.5f;
+    CHECK(resized_keyboard.x == Catch::Approx(source_keyboard.x * scale));
+    CHECK(resized_keyboard.y == Catch::Approx(source_keyboard.y * scale));
+    CHECK(resized_keyboard.width == Catch::Approx(source_keyboard.width * scale));
+    CHECK(resized_keyboard.height == Catch::Approx(source_keyboard.height * scale));
+    CHECK(resized_stage.x == Catch::Approx(source_stage.x * scale));
+    CHECK(resized_stage.y == Catch::Approx(source_stage.y * scale));
+    CHECK(resized_stage.width == Catch::Approx(source_stage.width * scale));
+    CHECK(resized_stage.height == Catch::Approx(source_stage.height * scale));
+    CHECK(resized_knob.x == Catch::Approx(source_knob.x * scale));
+    CHECK(resized_knob.y == Catch::Approx(source_knob.y * scale));
+    CHECK(resized_knob.width == Catch::Approx(source_knob.width * scale));
+    CHECK(resized_knob.height == Catch::Approx(source_knob.height * scale));
+}
+
 TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][editor][state]") {
     using pulp::examples::physical_studio_ui::InstrumentUiState;
     InstrumentUiState original;
