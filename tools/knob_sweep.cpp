@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 using namespace physmod::test;
@@ -60,6 +61,13 @@ static std::vector<float> render4(float tune, float decay, float tone, float lev
 
 int main(int argc, char** argv) {
     const std::string out = argc > 1 ? argv[1] : "/tmp/knob-parity/ours-fine";
+    std::error_code error;
+    std::filesystem::create_directories(out, error);
+    if (error) {
+        std::fprintf(stderr, "could not create sweep output directory %s: %s\n",
+                     out.c_str(), error.message().c_str());
+        return 1;
+    }
     // Holds match the reference sweep: Decay 50%, Tone 50%, Level ~78%, Tune 50%.
     const float HOLD_TUNE = 0.5f + 0.5f * 1.5f;  // knob 50% -> ratio 1.25? no: map below
     (void)HOLD_TUNE;

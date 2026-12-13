@@ -26,6 +26,14 @@ pulp_add_plugin(BowedString
     MANUFACTURER_CODE "Pulp"
 )
 
+# The accepted Claude Design cello surface is embedded into every format
+# target so the standalone and plug-in editors never depend on a build-tree
+# path or the authoring project at runtime.
+pulp_add_binary_data(BowedStringAssets
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/cello-physical-studio.png"
+    NAMESPACE bowed_string_assets)
+target_link_libraries(BowedString_Core INTERFACE BowedStringAssets)
+
 # The voice reads the delays with the stateless Lagrange helper and snaps
 # denormals — both live in core/signal — so the shared Core target carries the
 # dependency.
