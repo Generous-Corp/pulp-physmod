@@ -1,5 +1,6 @@
 #pragma once
 #include "../physical_studio_view.hpp"
+#include "assets/cello_asset.hpp"
 
 // BowedString -- a polyphonic bowed-string instrument built on the MSW digital
 // waveguide voice (bowed_string.hpp). One Processor, a fixed pool of voices,
@@ -22,6 +23,7 @@
 #include <pulp/audio/buffer.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/midi/buffer.hpp>
+#include <pulp/midi/message_collector.hpp>
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
@@ -50,7 +52,7 @@ public:
 
     format::PluginDescriptor descriptor() const override {
         return {
-            .name = "BowedString",
+            .name = "Cello",
             .manufacturer = "Pulp",
             .bundle_id = "com.pulp.bowed-string",
             .version = PULP_PHYSMOD_VERSION,
@@ -83,6 +85,7 @@ public:
         voices_.resize(kNumVoices);
         notes_.assign(kNumVoices, kNoNote);
         ages_.assign(kNumVoices, 0);
+        process_time_seconds_ = 0.0;
         for (auto& v : voices_) v.prepare(sample_rate_);
         mix_.assign(static_cast<std::size_t>(prepared_block_), 0.0f);
     }
@@ -94,6 +97,10 @@ public:
                  const format::ProcessContext& ctx) override {
         const int n_samples = static_cast<int>(output.num_samples());
         if (n_samples <= 0) return;
+
+        ui_midi_.drain_into(midi_in, process_time_seconds_, n_samples,
+                            ctx.sample_rate);
+        process_time_seconds_ += n_samples / std::max(ctx.sample_rate, 1.0);
 
         if (ctx.should_reset_dsp_state()) {
             for (auto& v : voices_) v.reset();
@@ -134,7 +141,11 @@ public:
         const bool stereo = output.num_channels() > 1;
         auto right = output.channel(stereo ? 1 : 0);
         for (int i = 0; i < block; ++i) {
-            const float s = mix_[static_cast<std::size_t>(i)] * level;
+            const float raw = mix_[static_cast<std::size_t>(i)] * level;
+            // The physical loop can produce a useful, high-energy bow attack
+            // at extreme force settings. Keep that expressiveness while
+            // guaranteeing a host-safe output envelope.
+            const float s = std::tanh(raw);
             left[static_cast<std::size_t>(i)] = s;
             if (stereo) right[static_cast<std::size_t>(i)] = s;
         }
@@ -233,6 +244,8 @@ private:
     std::vector<uint64_t> ages_;
     uint8_t last_note_[kNumVoices] = {};  ///< last note a voice held (for retune of a releasing tail)
     std::vector<float> mix_;
+    midi::MidiMessageCollector<> ui_midi_;
+    double process_time_seconds_ = 0.0;
 
     double sample_rate_ = 48000.0;
     double tune_semitones_ = 0.0;
@@ -251,8 +264,17 @@ inline std::unique_ptr<format::Processor> create_bowed_string() {
 
 namespace pulp::examples {
 inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
-    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Bowed String", std::initializer_list<physical_studio_ui::Control>{
+    return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Cello", std::initializer_list<physical_studio_ui::Control>{
         {kBowLevel, "Level"}, {kBowTune, "Tune"}, {kBowDecay, "Decay"}, {kBowTone, "Tone"}, {kBowForce, "Bow Force"}, {kBowPosition, "Bow Position"}
-    });
+    }, bowed_string_assets::cello_physical_studio_png,
+       bowed_string_assets::cello_physical_studio_png_size,
+       [this](int note, float velocity) {
+           ui_midi_.push_now(midi::MidiEvent::note_on(0, static_cast<uint8_t>(note),
+                                                     static_cast<uint8_t>(velocity * 127.0f)));
+       },
+       [this](int note) {
+           ui_midi_.push_now(midi::MidiEvent::note_off(0, static_cast<uint8_t>(note), 0));
+       },
+       "cello");
 }
 }  // namespace pulp::examples

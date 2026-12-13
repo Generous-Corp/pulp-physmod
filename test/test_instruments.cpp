@@ -90,6 +90,77 @@ TEST_CASE("all processor descriptors carry the release version", "[release][vers
         CHECK(processor->descriptor().version == PULP_PHYSMOD_VERSION);
 }
 
+TEST_CASE("BowedString imported surface has native parameter hit targets",
+          "[instrument][bowed-string][editor]") {
+    using namespace pulp::examples;
+    BowedStringInstrument instrument;
+    pulp::state::StateStore store;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+    editor->set_bounds({0, 0, 1280, 800});
+    editor->layout_children();
+
+    // The browser-faithful surface supplies the artwork. Five transparent
+    // native knobs own the authored control positions and the DSP bindings.
+    for (int id = 0; id < 5; ++id)
+        REQUIRE(find_view(*editor, "imported-control:" + std::to_string(id)) != nullptr);
+    REQUIRE(count_knobs(*editor) == 6);
+    auto* keyboard = dynamic_cast<pulp::view::MidiKeyboard*>(
+        find_view(*editor, "performance-keyboard"));
+    REQUIRE(keyboard != nullptr);
+    keyboard->note_on(60, 0.8f);
+    REQUIRE(keyboard->is_note_on(60));
+    keyboard->note_off(60);
+    REQUIRE_FALSE(keyboard->is_note_on(60));
+
+    auto* stage = find_view(*editor, "stage-gesture");
+    REQUIRE(stage != nullptr);
+    stage->set_bounds({0, 0, 900, 460});
+    pulp::view::MouseEvent press;
+    press.phase = pulp::view::MousePhase::press;
+    press.is_down = true;
+    press.position = {720, 80};
+    stage->on_mouse_event(press);
+    REQUIRE(store.get_normalized(pulp::examples::kBowPosition) > 0.7f);
+    REQUIRE(store.get_normalized(pulp::examples::kBowForce) > 0.7f);
+}
+
+TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][editor][state]") {
+    using pulp::examples::physical_studio_ui::InstrumentUiState;
+    InstrumentUiState original;
+    original.instrument_id = "cello";
+    original.mode = "pro";
+    original.selected_page = "performance";
+    original.set_visible("bow-force", false);
+    original.set_visible("vibrato", true);
+
+    const auto encoded = original.serialize();
+    const auto decoded = InstrumentUiState::deserialize(encoded);
+    REQUIRE(decoded.has_value());
+    CHECK(decoded->instrument_id == "cello");
+    CHECK(decoded->mode == "pro");
+    CHECK_FALSE(decoded->is_visible("bow-force"));
+    CHECK(decoded->is_visible("vibrato"));
+    CHECK_FALSE(InstrumentUiState::deserialize("invalid").has_value());
+}
+
+TEST_CASE("BowedString extreme bow force stays host-safe",
+          "[instrument][bowed-string][audio]") {
+    auto instrument = create_bowed_string();
+    pulp::state::StateStore store;
+    instrument->set_state_store(&store);
+    instrument->define_parameters(store);
+    store.set_value(pulp::examples::kBowLevel, 100.0f);
+    store.set_value(pulp::examples::kBowForce, 100.0f);
+    const auto rendered = render(*instrument, {{0, 60, 127}}, 5.0);
+    REQUIRE(all_finite(rendered));
+    REQUIRE(peak(rendered) > 0.1);
+    REQUIRE(peak(rendered) <= 1.0);
+}
+
 TEST_CASE("all instruments stay finite across host sample-rate and block-size contracts",
           "[instrument][host-matrix]") {
     using Factory = std::unique_ptr<pulp::format::Processor> (*)();
