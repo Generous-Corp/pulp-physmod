@@ -112,6 +112,17 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     for (int id = 0; id < 5; ++id)
         REQUIRE(find_view(*editor, "imported-control:" + std::to_string(id)) != nullptr);
     REQUIRE(count_knobs(*editor) == 6);
+    auto* level_knob = dynamic_cast<pulp::view::Knob*>(
+        find_view(*editor, "imported-control:0"));
+    REQUIRE(level_knob != nullptr);
+    const float level_before = store.get_normalized(kBowLevel);
+    level_knob->on_mouse_down({level_knob->bounds().width * 0.5f,
+                               level_knob->bounds().height * 0.5f});
+    level_knob->on_mouse_drag({level_knob->bounds().width * 0.5f,
+                               level_knob->bounds().height * 0.1f});
+    level_knob->on_mouse_up({level_knob->bounds().width * 0.5f,
+                             level_knob->bounds().height * 0.1f});
+    CHECK(store.get_normalized(kBowLevel) > level_before);
     auto* keyboard = dynamic_cast<pulp::view::MidiKeyboard*>(
         find_view(*editor, "performance-keyboard"));
     REQUIRE(keyboard != nullptr);
