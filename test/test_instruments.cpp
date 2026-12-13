@@ -90,6 +90,40 @@ TEST_CASE("all processor descriptors carry the release version", "[release][vers
         CHECK(processor->descriptor().version == PULP_PHYSMOD_VERSION);
 }
 
+TEST_CASE("all instruments stay finite across host sample-rate and block-size contracts",
+          "[instrument][host-matrix]") {
+    using Factory = std::unique_ptr<pulp::format::Processor> (*)();
+    constexpr std::array factories{
+        static_cast<Factory>(create_va_drum),
+        static_cast<Factory>(create_pulp_kit),
+        static_cast<Factory>(create_modal_instrument),
+        static_cast<Factory>(create_prepared_piano),
+        static_cast<Factory>(create_bowed_string),
+        static_cast<Factory>(create_gong)};
+    constexpr std::array configs{
+        std::pair{44100.0, 32},
+        std::pair{44100.0, 64},
+        std::pair{48000.0, 128},
+        std::pair{48000.0, 512},
+        std::pair{96000.0, 256},
+        std::pair{96000.0, 1024},
+        std::pair{176400.0, 512},
+        std::pair{192000.0, 1024}};
+
+    for (const auto& config : configs) {
+        for (std::size_t i = 0; i < factories.size(); ++i) {
+            auto processor = factories[i]();
+            const auto y = render(*processor, {{0, 36, 110}}, 0.4, {},
+                                  config.first, config.second);
+            INFO("factory index " << i << ", sample rate " << config.first
+                                   << ", block size " << config.second);
+            REQUIRE(all_finite(y));
+            REQUIRE(peak(y) > 1.0e-5);
+            REQUIRE(peak(y) <= 2.0);
+        }
+    }
+}
+
 TEST_CASE("PulpKit routes notes to voices and stays bounded", "[instrument][pulp-kit]") {
     auto p = create_pulp_kit();
     // kick, snare, closed hat at different times

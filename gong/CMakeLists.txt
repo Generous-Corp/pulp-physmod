@@ -7,7 +7,7 @@
 # from this target's name — renaming the target without renaming the class breaks
 # the factory symbol at load time, not at build time.
 
-set(GONG_FORMATS CLAP)
+set(GONG_FORMATS CLAP Standalone)
 if(PULP_HAS_VST3)
     list(APPEND GONG_FORMATS VST3)
 endif()
