@@ -142,6 +142,24 @@ metrics, null/alignment results, parameter sweeps, and host receipts separately
 from public source and release notes. Reference names never become product
 runtime dependencies.
 
+## PMS bowed-string learnings
+
+The PMS bowed-string implementation provides several independently useful model
+patterns for later calibration. Its string loss is expressed per period, which
+keeps decay behavior consistent across registers. Its bridge path combines a
+frequency-shaped termination with passive body admittance, and its nut path uses
+stiff-string dispersion filters. The bow junction runs oversampled with a
+hysteretic stick-slip state, then decimates to the output rate. Release behavior
+separates hair-on-string damping from a lifted bow, so note-off character stays
+expressive.
+
+These are implementation candidates for the shared bowed engine. They require a
+measured regression at each change across sample rates, block sizes, onset,
+sustain, release, and pitch stability. The current Cello engine already has
+per-period decay mapping and bounded friction. Bridge admittance, dispersion,
+and oversampled junction behavior remain unimplemented candidates. PMS source
+and artwork stay under their recorded license and provenance notices.
+
 ## Host A/B quality matrix
 
 The private host render is the source of truth for plugin audio comparisons.
