@@ -236,6 +236,7 @@ public:
             auto surface = std::make_unique<EmbeddedImageView>(
                 imported_asset_data, imported_asset_size);
             surface->flex().flex_grow = 1.0f;
+            imported_surface_ = surface.get();
             add_child(std::move(surface));
             // The faithful capture supplies the complete visual composition,
             // while these transparent native knobs provide the real parameter
@@ -257,6 +258,7 @@ public:
                 knob->set_bounds({0, 0, knob_size, knob_size});
                 bindings_.push_back(view::bind_parameter(*knob, store_, id));
                 auto* control_view = knob.get();
+                imported_knobs_.push_back(control_view);
                 add_child(std::move(knob));
                 control_views_.emplace_back(std::string(label), control_view);
                 ++index;
@@ -275,6 +277,7 @@ public:
             keyboard->on_note_on = std::move(on_note_on);
             keyboard->on_note_off = std::move(on_note_off);
             auto* keyboard_view = keyboard.get();
+            imported_keyboard_ = keyboard_view;
             add_child(std::move(keyboard));
             control_views_.emplace_back("keyboard", keyboard_view);
             auto stage = std::make_unique<StageGestureView>(
@@ -287,9 +290,11 @@ public:
             stage->set_bounds({0, 0, 900.0f, 460.0f});
             stage->set_opacity(0.9f);
             auto* stage_view = stage.get();
+            imported_stage_ = stage_view;
             add_child(std::move(stage));
             control_views_.emplace_back("stage", stage_view);
             apply_visibility_state();
+            layout_imported_surface();
             return;
         }
 
@@ -353,6 +358,38 @@ public:
     }
 
 private:
+    void on_resized() override {
+        if (imported_surface_) layout_imported_surface();
+    }
+
+    void layout_children() override {
+        view::View::layout_children();
+        if (imported_surface_) layout_imported_surface();
+    }
+
+    // All interactive bounds use the same authored 1280x800 coordinate system
+    // as the imported design. Paint, hit testing, automation and resize now
+    // share this mapping, so the keyboard, stage and knobs cannot drift apart.
+    void layout_imported_surface() {
+        if (!imported_surface_) return;
+        const auto area = local_bounds();
+        constexpr float design_w = 1280.0f;
+        constexpr float design_h = 800.0f;
+        const float scale = std::max(0.01f, std::min(area.width / design_w, area.height / design_h));
+        const float ox = (area.width - design_w * scale) * 0.5f;
+        const float oy = (area.height - design_h * scale) * 0.5f;
+        imported_surface_->set_position(view::View::Position::absolute);
+        imported_surface_->set_bounds({ox, oy, design_w * scale, design_h * scale});
+        const float knob_left[] = {178.0f, 368.0f, 558.0f, 748.0f, 938.0f, 1128.0f};
+        const float knob_size = 82.0f * scale;
+        for (std::size_t i = 0; i < imported_knobs_.size() && i < std::size(knob_left); ++i)
+            imported_knobs_[i]->set_bounds({ox + knob_left[i] * scale, oy + 625.0f * scale, knob_size, knob_size});
+        if (imported_keyboard_)
+            imported_keyboard_->set_bounds({ox + 145.0f * scale, oy + 702.0f * scale, 1110.0f * scale, 94.0f * scale});
+        if (imported_stage_)
+            imported_stage_->set_bounds({ox + 180.0f * scale, oy + 120.0f * scale, 900.0f * scale, 460.0f * scale});
+    }
+
     std::string format_value(state::ParamID id, float normalized) const {
         const auto* info = store_.info(id);
         if (!info) return {};
@@ -406,6 +443,11 @@ private:
     void notify_ui_state_changed() {
         if (on_ui_state_changed_) on_ui_state_changed_(ui_state_);
     }
+
+    EmbeddedImageView* imported_surface_ = nullptr;
+    std::vector<ImportedKnob*> imported_knobs_;
+    view::MidiKeyboard* imported_keyboard_ = nullptr;
+    StageGestureView* imported_stage_ = nullptr;
 
     state::StateStore& store_;
     std::vector<view::ParameterBinding> bindings_;
