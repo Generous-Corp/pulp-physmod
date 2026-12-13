@@ -255,7 +255,9 @@ public:
                 knob->set_top(knob_top);
                 knob->set_bounds({0, 0, knob_size, knob_size});
                 bindings_.push_back(view::bind_parameter(*knob, store_, id));
+                auto* control_view = knob.get();
                 add_child(std::move(knob));
+                control_views_.emplace_back(std::string(label), control_view);
                 ++index;
             }
             auto keyboard = std::make_unique<view::MidiKeyboard>();
@@ -271,7 +273,9 @@ public:
             keyboard->set_opacity(0.32f);
             keyboard->on_note_on = std::move(on_note_on);
             keyboard->on_note_off = std::move(on_note_off);
+            auto* keyboard_view = keyboard.get();
             add_child(std::move(keyboard));
+            control_views_.emplace_back("keyboard", keyboard_view);
             auto stage = std::make_unique<StageGestureView>(
                 store_, controls.size() > 5 ? controls.begin()[5].first : 0,
                 controls.size() > 4 ? controls.begin()[4].first : 0);
@@ -281,7 +285,10 @@ public:
             stage->set_top(120.0f);
             stage->set_bounds({0, 0, 900.0f, 460.0f});
             stage->set_opacity(0.9f);
+            auto* stage_view = stage.get();
             add_child(std::move(stage));
+            control_views_.emplace_back("stage", stage_view);
+            apply_visibility_state();
             return;
         }
 
@@ -310,6 +317,11 @@ public:
     }
 
     const InstrumentUiState& ui_state() const { return ui_state_; }
+    bool is_control_visible(std::string_view id) const {
+        for (const auto& [name, control] : control_views_)
+            if (name == id) return control->visible();
+        return false;
+    }
     void set_mode(std::string mode) {
         ui_state_.mode = std::move(mode);
         notify_ui_state_changed();
@@ -320,11 +332,14 @@ public:
     }
     void set_control_visible(std::string_view id, bool visible) {
         ui_state_.set_visible(id, visible);
+        for (const auto& [name, control] : control_views_)
+            if (name == id) control->set_visible(visible);
         notify_ui_state_changed();
     }
     void restore_ui_state(const InstrumentUiState& state) {
         if (state.instrument_id != ui_state_.instrument_id) return;
         ui_state_ = state;
+        apply_visibility_state();
         notify_ui_state_changed();
     }
 
@@ -348,7 +363,14 @@ private:
         knob->flex().preferred_height = 120.0f;
         knob->flex().flex_grow = 1.0f;
         bindings_.push_back(view::bind_parameter(*knob, store_, id));
+        auto* control_view = knob.get();
         parent.add_child(std::move(knob));
+        control_views_.emplace_back(std::string(label), control_view);
+    }
+
+    void apply_visibility_state() {
+        for (const auto& [name, control] : control_views_)
+            control->set_visible(ui_state_.is_visible(name));
     }
 
     void notify_ui_state_changed() {
@@ -359,6 +381,7 @@ private:
     std::vector<view::ParameterBinding> bindings_;
     InstrumentUiState ui_state_;
     std::function<void(const InstrumentUiState&)> on_ui_state_changed_;
+    std::vector<std::pair<std::string, view::View*>> control_views_;
 };
 
 }  // namespace pulp::examples::physical_studio_ui
