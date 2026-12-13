@@ -1,5 +1,20 @@
 # Physical Studio UI contract
 
+## QA status — 2026-12-13
+
+The Cello slice currently has a verified imported 1280×800 surface, responsive
+letterboxed geometry, native knob drag, keyboard and musical-typing note input,
+stage gesture input, active-note string motion, and native header hit targets.
+The standalone surface has been checked live for artwork presence and upright
+orientation. AU validation and CLAP validation pass. Candidate offline renders
+are audible at the tested sample-rate and block-size combinations.
+
+Remaining release gates are the full imported-state interaction receipt across
+all authored controls and pages, additional instrument surfaces, signed and
+notarized artifacts, and an audible installed-reference render for private A/B
+quality comparison. A silent reference remains an unverified comparison and
+does not become a quality verdict.
+
 The instrument UI is schema-driven. Each file in `profiles/` describes the
 controls, ranges, gestures, and host parameter bindings for one processor. The
 profile is a product contract and is kept separate from the DSP implementation
