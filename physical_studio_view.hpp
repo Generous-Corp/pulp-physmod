@@ -244,6 +244,7 @@ public:
         if (has_imported_surface) {
             auto surface = std::make_unique<EmbeddedImageView>(
                 imported_asset_data, imported_asset_size);
+            surface->set_id("imported-surface");
             // The imported frame is a positioned canvas. Giving it an authored
             // size up front prevents the standalone host's first Yoga pass
             // from collapsing a flex-only child before the native viewport is

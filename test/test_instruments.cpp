@@ -100,6 +100,10 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
 
     auto editor = instrument.create_view();
     REQUIRE(editor != nullptr);
+    const auto authored_surface = find_view(*editor, "imported-surface");
+    REQUIRE(authored_surface != nullptr);
+    CHECK(authored_surface->bounds().width == Catch::Approx(1280.0f));
+    CHECK(authored_surface->bounds().height == Catch::Approx(800.0f));
     editor->set_bounds({0, 0, 1280, 800});
     editor->layout_children();
 
