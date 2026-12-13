@@ -257,6 +257,16 @@ public:
             surface->set_bounds({0.0f, 0.0f, 1280.0f, 800.0f});
             imported_surface_ = surface.get();
             add_child(std::move(surface));
+            // These hit targets keep the authored header controls interactive
+            // while the captured artwork remains the visual source of truth.
+            add_imported_hit_target("imported-preset-prev", 485.0f, 42.0f,
+                                    [this] { notify_ui_state_changed(); });
+            add_imported_hit_target("imported-preset-next", 753.0f, 42.0f,
+                                    [this] { notify_ui_state_changed(); });
+            add_imported_hit_target("imported-easy", 1102.0f, 78.0f,
+                                    [this] { set_mode("easy"); });
+            add_imported_hit_target("imported-pro", 1181.0f, 79.0f,
+                                    [this] { set_mode("pro"); });
             // The faithful capture supplies the complete visual composition,
             // while these transparent native knobs provide the real parameter
             // interaction at the coordinates authored by the design. Keeping
@@ -472,6 +482,20 @@ private:
         button->set_left(left);
         button->set_top(22.0f);
         button->set_bounds({0, 0, 116.0f, 34.0f});
+        button->on_click = std::move(action);
+        add_child(std::move(button));
+    }
+
+    void add_imported_hit_target(std::string id, float left, float width,
+                                 std::function<void()> action) {
+        auto button = std::make_unique<view::TextButton>("");
+        button->set_id(std::move(id));
+        button->set_style(view::TextButton::Style::ghost);
+        button->set_opacity(0.0f);
+        button->set_position(view::View::Position::absolute);
+        button->set_left(left);
+        button->set_top(20.0f);
+        button->set_bounds({0, 0, width, 38.0f});
         button->on_click = std::move(action);
         add_child(std::move(button));
     }
