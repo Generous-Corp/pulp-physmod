@@ -105,11 +105,44 @@ def run_trace(args: argparse.Namespace, root: pathlib.Path) -> dict[str, Any]:
     }
 
 
+def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathlib.Path) -> dict[str, Any]:
+    source = pathlib.Path(args.design_file).expanduser()
+    if not source.is_file():
+        return {"name": "design-import", "status": "fail",
+                "reason": f"design file missing: {source}"}
+    importer = shutil.which(args.importer) or (pathlib.Path(args.importer).expanduser()
+                                               if pathlib.Path(args.importer).expanduser().is_file() else None)
+    if importer is None:
+        return {"name": "design-import", "status": "fail",
+                "reason": f"importer not found: {args.importer}"}
+    destination = build / "design-import"
+    destination.mkdir(parents=True, exist_ok=True)
+    stem = source.stem
+    command = [str(importer), "--file", str(source), "--emit", "ir-json",
+               "--output", str(destination / f"{stem}.ir.json"), "--validate",
+               "--screenshot-backend", "skia", "--dump-layout",
+               str(destination / f"{stem}.layout.json"), "--import-report",
+               str(destination / f"{stem}.report.json"), "--strict-fidelity",
+               "--fail-on-unresolved", "--fail-on-unvalidated"]
+    result = run_gate("design-import", command, root)
+    result["source"] = str(source)
+    result["artifacts"] = {
+        "ir": str(destination / f"{stem}.ir.json"),
+        "layout": str(destination / f"{stem}.layout.json"),
+        "report": str(destination / f"{stem}.report.json"),
+    }
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
     parser.add_argument("--build-dir", type=pathlib.Path, default=None)
     parser.add_argument("--profiles", type=pathlib.Path, default=None)
+    parser.add_argument("--design-file", type=str, default=None,
+                        help="run strict Chromium/Skia DesignIR import for this authoring file")
+    parser.add_argument("--importer", default="pulp-import-design",
+                        help="DesignIR importer executable (default: pulp-import-design)")
     parser.add_argument("--report", type=pathlib.Path, default=None)
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--trace-config", type=str)
@@ -132,6 +165,8 @@ def main() -> int:
         else:
             gates.append(run_gate("instrument-tests", ["ctest", "--test-dir", str(build), "--output-on-failure"], root))
     gates.append(artifact_gate(root, build))
+    if args.design_file:
+        gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:
         gates.append(run_trace(args, root))
 

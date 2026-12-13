@@ -271,6 +271,17 @@ python3 tools/qa/physical_studio_qa.py \
   --report build/qa/physical-studio-qa.json
 ```
 
+Pass an authoring export to run the strict browser-backed DesignIR gate in the
+same receipt. The importer must resolve all local resources and templates and
+must produce validated IR, layout, and import-report artifacts.
+
+```sh
+python3 tools/qa/physical_studio_qa.py \
+  --build-dir build \
+  --design-file /path/to/Instrument.dc.html \
+  --importer pulp-import-design
+```
+
 When a concrete performance question exists, provide a checked-in Perfetto
 configuration and request a trace explicitly. A missing or invalid trace
 configuration fails a required trace run and is recorded separately from the
