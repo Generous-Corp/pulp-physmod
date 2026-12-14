@@ -257,3 +257,44 @@ reports outside the product repository. Each receipt must include the exact
 bundle path, inode and SHA-256, format, sample rate, block size, MIDI stimulus,
 and whether the reference produced audible output. A silent or unavailable
 reference remains `unverified`, and never becomes a quality verdict.
+
+## Automated QA receipt
+
+The repository includes one fail-closed orchestration entry point for the
+repeatable local gates. It validates profiles, runs the configured CTest suite,
+checks every AU, CLAP, VST3, and standalone bundle, and writes a JSON receipt.
+It does not convert missing artifacts or skipped profiling into a pass.
+
+```sh
+python3 tools/qa/physical_studio_qa.py \
+  --build-dir build \
+  --report build/qa/physical-studio-qa.json
+```
+
+Pass an authoring export to run the strict browser-backed DesignIR gate in the
+same receipt. The importer must resolve all local resources and templates and
+must produce validated IR, layout, and import-report artifacts.
+
+```sh
+python3 tools/qa/physical_studio_qa.py \
+  --build-dir build \
+  --design-file /path/to/Instrument.dc.html \
+  --importer pulp-import-design
+```
+
+Add `--allow-browser-network` only for exports that intentionally reference
+public resources such as hosted fonts. The strict unresolved-resource gate still
+rejects missing local components and runtime failures.
+
+When a concrete performance question exists, provide a checked-in Perfetto
+configuration and request a trace explicitly. A missing or invalid trace
+configuration fails a required trace run and is recorded separately from the
+audio and interaction gates.
+
+```sh
+python3 tools/qa/physical_studio_qa.py \
+  --build-dir build \
+  --trace-config path/to/trace-config.pbtxt \
+  --trace-output build/qa/physical-studio.pftrace \
+  --require-perfetto
+```
