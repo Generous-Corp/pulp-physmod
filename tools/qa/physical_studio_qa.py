@@ -15,6 +15,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -115,9 +116,10 @@ def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathl
     if importer is None:
         return {"name": "design-import", "status": "fail",
                 "reason": f"importer not found: {args.importer}"}
-    destination = build / "design-import"
-    destination.mkdir(parents=True, exist_ok=True)
     stem = source.stem
+    import_root = build / "design-import"
+    import_root.mkdir(parents=True, exist_ok=True)
+    destination = pathlib.Path(tempfile.mkdtemp(prefix=f"{stem}-", dir=import_root))
     command = [str(importer), "--file", str(source), "--emit", "ir-json",
                "--output", str(destination / f"{stem}.ir.json"), "--validate",
                "--screenshot-backend", "skia", "--dump-layout",
