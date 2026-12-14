@@ -124,6 +124,8 @@ def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathl
                str(destination / f"{stem}.layout.json"), "--import-report",
                str(destination / f"{stem}.report.json"), "--strict-fidelity",
                "--fail-on-unresolved", "--fail-on-unvalidated"]
+    if args.allow_browser_network:
+        command.append("--allow-browser-network")
     result = run_gate("design-import", command, root)
     result["source"] = str(source)
     result["artifacts"] = {
@@ -143,6 +145,8 @@ def main() -> int:
                         help="run strict Chromium/Skia DesignIR import for this authoring file")
     parser.add_argument("--importer", default="pulp-import-design",
                         help="DesignIR importer executable (default: pulp-import-design)")
+    parser.add_argument("--allow-browser-network", action="store_true",
+                        help="allow source-declared public HTTPS resources during browser import")
     parser.add_argument("--report", type=pathlib.Path, default=None)
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--trace-config", type=str)

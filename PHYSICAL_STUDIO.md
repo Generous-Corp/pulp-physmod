@@ -282,6 +282,10 @@ python3 tools/qa/physical_studio_qa.py \
   --importer pulp-import-design
 ```
 
+Add `--allow-browser-network` only for exports that intentionally reference
+public resources such as hosted fonts. The strict unresolved-resource gate still
+rejects missing local components and runtime failures.
+
 When a concrete performance question exists, provide a checked-in Perfetto
 configuration and request a trace explicitly. A missing or invalid trace
 configuration fails a required trace run and is recorded separately from the
