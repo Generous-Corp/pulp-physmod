@@ -122,14 +122,10 @@ public:
 
     void paint(canvas::Canvas& canvas) override {
         const auto bounds = local_bounds();
-        const float position = store_.get_normalized(position_);
         const float force = store_.get_normalized(force_);
-        const float x = std::clamp(position, 0.0f, 1.0f) * bounds.width;
-        const float half = 24.0f + 24.0f * force;
-        canvas.set_line_width(3.0f);
-        canvas.set_stroke_color(canvas::Color::rgba8(0xF0, 0x9A, 0x5B));
-        canvas.stroke_line(x, bounds.height * 0.5f - half,
-                           x, bounds.height * 0.5f + half);
+        // The imported board already paints the authored bow. The native
+        // stage owns the gesture and only adds motion feedback while a note
+        // is active, avoiding a second cursor over the captured design.
         if (note_active_) {
             const float amplitude = 1.5f + 4.0f * force;
             canvas.set_line_width(1.5f);
