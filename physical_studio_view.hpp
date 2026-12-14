@@ -282,6 +282,10 @@ public:
             auto surface = std::make_unique<EmbeddedImageView>(
                 imported_asset_data, imported_asset_size);
             surface->set_id("imported-surface");
+            // The bitmap is a visual layer only. Native controls below it own
+            // pointer, keyboard, and automation interaction.
+            surface->set_hit_testable(false);
+            surface->set_pointer_events(view::View::PointerEvents::none);
             // The imported frame is a positioned canvas. Giving it an authored
             // size up front prevents the standalone host's first Yoga pass
             // from collapsing a flex-only child before the native viewport is
@@ -337,9 +341,10 @@ public:
             keyboard->set_top(702.0f);
             keyboard->set_bounds({0, 0, 1110.0f, 94.0f});
             keyboard->set_highlight_color(canvas::Color::rgba8(0xF0, 0x9A, 0x5B));
-            // Keep the authored keyboard artwork visible while making the
-            // native pressed-key highlight unambiguous.
-            keyboard->set_opacity(0.32f);
+            // The imported capture already contains the authored keyboard.
+            // Keep this native keyboard as the interaction owner only so it
+            // does not paint a second, misregistered keyboard over the design.
+            keyboard->set_opacity(0.0f);
             keyboard->on_note_on = on_note_on_;
             keyboard->on_note_off = on_note_off_;
             auto* keyboard_view = keyboard.get();
@@ -433,7 +438,14 @@ public:
 
 private:
     void on_resized() override {
-        if (imported_surface_) layout_imported_surface();
+        if (imported_surface_) {
+            // Yoga may temporarily restore the authored preferred size while
+            // laying out an absolute captured surface. Keep the host viewport
+            // from the resize callback so overlays use the actual window size.
+            imported_viewport_width_ = local_bounds().width;
+            imported_viewport_height_ = local_bounds().height;
+            layout_imported_surface();
+        }
     }
 
     void layout_children() override {
@@ -447,6 +459,10 @@ private:
     void layout_imported_surface() {
         if (!imported_surface_) return;
         auto area = local_bounds();
+        if (imported_viewport_width_ > 0.0f && imported_viewport_height_ > 0.0f) {
+            area.width = imported_viewport_width_;
+            area.height = imported_viewport_height_;
+        }
         // Some standalone hosts attach the editor before publishing the first
         // viewport size. Keep the authored frame visible for that first paint,
         // then replace it with the host's dimensions on the next layout pass.
@@ -554,6 +570,8 @@ private:
     InstrumentUiState ui_state_;
     std::function<void(const InstrumentUiState&)> on_ui_state_changed_;
     std::vector<std::pair<std::string, view::View*>> control_views_;
+    float imported_viewport_width_ = 0.0f;
+    float imported_viewport_height_ = 0.0f;
 };
 
 }  // namespace pulp::examples::physical_studio_ui
