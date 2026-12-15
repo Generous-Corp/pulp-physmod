@@ -184,6 +184,8 @@ private:
 
 class ImportedKnob final : public view::Knob {
 public:
+    ImportedKnob() { set_overflow(view::View::Overflow::visible); }
+
     void paint(canvas::Canvas& canvas) override {
         const auto bounds = local_bounds();
         const float cx = bounds.width * 0.5f;
