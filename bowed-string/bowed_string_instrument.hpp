@@ -870,7 +870,11 @@ private:
         }
         const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
         const double projection_rise = cello_section ? 0.050 : 0.0;
-        const double contact_gain = cello_section ? 3.0 : 0.0;
+        // Low strings already project strongly away from the bridge.
+        // Retain the contact transient near the bridge across all registers.
+        const double low_string = std::clamp((50.0 - last_note_[idx]) / 7.0, 0.0, 1.0);
+        const double off_bridge = std::clamp((voices_[idx].bow_position() - 0.13) / 0.08, 0.0, 1.0);
+        const double contact_gain = cello_section ? 3.0 * (1.0 - 0.85 * low_string * off_bridge) : 0.0;
         voices_[idx].bow_on(projection_rise, contact_gain);
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
