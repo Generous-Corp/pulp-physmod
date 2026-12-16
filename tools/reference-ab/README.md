@@ -59,7 +59,10 @@ the difference between the 90th- and 10th-percentile levels of 50 ms sustain
 frames. The report flags octave dominance when even harmonics carry at
 least half of the measured sustain spectrum and odd harmonics carry at most
 2%. Check flagged takes by ear before using their similarity scores to
-choose settings. Reserve some notes and settings for a validation pass
+choose settings. The sustain band levels show where a candidate gains or loses energy across
+registers. Each is relative to total sustain spectrum power and has a −100 dB
+floor. Compare them alongside the absolute sustain level to distinguish
+spectral balance from gain changes. Reserve some notes and settings for a validation pass
 after choosing a candidate.
 
 Pass `--baseline 'Build A'` when every row contains that candidate label and
@@ -77,7 +80,9 @@ signed differences between adjacent steps, including sustain level and
 spectral centroid. It bounds each reference difference using the repeats
 at both steps. An opposite-direction flag requires that all possible
 changes between those repeats agree on the reference direction.
-The distances retain each metric's units.
+The distances retain each metric's units. With `--baseline`, the JSON report's
+`paired_sweep_changes` counts intervals where a revision moved closer to or
+farther from the reference's control response, grouped by control and metric.
 
 Generate a local listening page from the same comparison matrix:
 

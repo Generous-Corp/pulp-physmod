@@ -11,12 +11,15 @@ from listen_character_matrix import read_aligned_take, sweep_key
 
 
 HARMONIC_COUNT = 12
+SUSTAIN_BANDS = ((20, 150), (150, 400), (400, 1000), (1000, 2500),
+                 (2500, 5000), (5000, 12000), (12000, 24000))
 METRICS = [
     *(f'Harmonic {i} share' for i in range(1, 7)),
     'Stereo width', 'Spectral flux', 'Attack dB', 'Early release dB', 'Late release dB',
     'Even harmonic share', 'Odd harmonic share', 'Attack 0–25 ms dB',
     'Attack 25–50 ms dB', 'Attack 50–100 ms dB', 'Attack 100–200 ms dB',
     'Sustain level span dB', 'Sustain level dBFS', 'Sustain centroid Hz',
+    *(f'Sustain {low}–{high} Hz dB rel.' for low, high in SUSTAIN_BANDS),
 ]
 
 
@@ -33,11 +36,12 @@ def measure(path, note, latency):
     hz, magnitude = dsp.ltas(mono, rate, n_fft=16384)
     power = magnitude**2
     power[hz < 20] = 0
-    if power.sum() <= 0:
+    total_power = power.sum()
+    if total_power <= 0:
         raise ValueError(f'Silent take {path}')
     # Cap each band so it cannot overlap its neighbors on low notes.
     partials = [
-        power[abs(hz - f0 * k) < min(0.45 * f0, max(6, f0 * k * .016))].sum() / power.sum()
+        power[abs(hz - f0 * k) < min(0.45 * f0, max(6, f0 * k * .016))].sum() / total_power
         for k in range(1, HARMONIC_COUNT + 1)
     ]
     if sum(partials) < 0.15:
@@ -47,12 +51,16 @@ def measure(path, note, latency):
     attack_edges = (0, 1200, 2400, 4800, 9600)
     attack = [db(audio[start:end]) - level for start, end in zip(attack_edges, attack_edges[1:])]
     sustain_levels = [db(frame) for frame in np.split(held, 18)]
+    band_levels = [
+        10 * np.log10(max(power[(hz >= low) & (hz < high)].sum() / total_power, 1e-10))
+        for low, high in SUSTAIN_BANDS
+    ]
     return np.array([
         *partials[:6], dsp.stereo_width_ratio(held), dsp.mean_spectral_flux(mono, rate),
         db(audio[:4800]) - level, db(audio[72000:76800]) - level,
         db(audio[96000:120000]) - level, sum(partials[1::2]), sum(partials[::2]),
         *attack, np.percentile(sustain_levels, 90) - np.percentile(sustain_levels, 10),
-        level, np.average(hz, weights=power),
+        level, np.average(hz, weights=power), *band_levels,
     ])
 
 
@@ -80,6 +88,10 @@ def compare_to_baseline(rows, baseline):
             if label != baseline:
                 comparisons.setdefault(label, []).append(distance(values) - baseline_distance)
 
+    return summarize_distances(comparisons)
+
+
+def summarize_distances(comparisons):
     summary = {}
     for label, changes in comparisons.items():
         changes = np.stack(changes)
@@ -138,6 +150,21 @@ def compare_sweeps(rows):
         results.append(dict(control=control, sounding_midi=note, velocity=velocity,
                             metrics=METRICS, steps=steps))
     return results
+
+
+def compare_sweeps_to_baseline(sweeps, baseline):
+    """Compare control response changes across matched intervals and pitches."""
+    controls = {}
+    for sweep in sweeps:
+        control = controls.setdefault(sweep['control'], {})
+        for step in sweep['steps']:
+            measurements = step['candidates']
+            baseline_distance = np.asarray(measurements[baseline]['distance_to_reference_range'])
+            for label, result in measurements.items():
+                if label != baseline:
+                    delta = np.asarray(result['distance_to_reference_range']) - baseline_distance
+                    control.setdefault(label, []).append(delta)
+    return {control: summarize_distances(measurements) for control, measurements in controls.items()}
 
 
 def main():
@@ -245,6 +272,8 @@ def main():
     if args.baseline:
         summary = compare_to_baseline(report, args.baseline)
         result.update(baseline=args.baseline, paired_changes=summary)
+        if sweeps:
+            result['paired_sweep_changes'] = compare_sweeps_to_baseline(sweeps, args.baseline)
         for label, metrics in summary.items():
             print(f'\n{label} vs {args.baseline}: distance to the reference repeat range')
             for metric, counts in metrics.items():
