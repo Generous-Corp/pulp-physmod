@@ -299,12 +299,12 @@ public:
         tremolo_phase_ = 0.25;
     }
 
-    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0) noexcept {
+    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165) noexcept {
         if (projection_rise_seconds > 0.0 && is_silent()) {
             projection_phase_ = 0.0;
             // Close to the bridge the sustained oscillation takes longer to
             // develop. Project the initial contact through the pickup only.
-            constexpr double duration = 0.165;
+            const double duration = std::max(0.001, stroke_seconds);
             stroke_phase_ = contact_gain > 0.0 ? -0.025 / duration : 1.0;
             stroke_level_ = 0.0;
             stroke_step_ = 1.0 / (sample_rate_ * duration);
