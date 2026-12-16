@@ -669,3 +669,38 @@ and five pressures. Each stereo channel must stay within 1% relative RMS error
 of its hosted counterpart. The receipt records binary and audio hashes after
 the sweep passes. This checks agreement between two builds of the same model.
 It cannot establish listener preference or acoustic realism.
+
+### Optional section Audio Unit for local listening
+
+Configure with `-DPHYSMOD_CELLO_SECTION_AU_PREVIEW=ON` and build
+`CelloSectionPreview_AU` to audition the section voice independently of the
+solo instrument. This local target defaults to off. Its identifier is
+`aumu/PCsp/Pulp`. It uses the plug-in editor and the same section processor as
+the desktop picker and CLAP descriptor.
+
+After installing the preview component, check it with `auval -v aumu PCsp Pulp`
+and `swift tools/qa/verify_bowed_au.swift --section`. To compare both formats
+from a fresh output directory, run the following from the repository root.
+
+```sh
+mkdir "$output" &&
+PHYSMOD_AU_WAV="$output/au.wav" swift tools/qa/verify_bowed_au.swift --section &&
+"$pulp" audio render --plugin "$build/CLAP/BowedString.clap" --format clap \
+  --id com.pulp.bowed-string.cello-section --out "$output/clap.wav" \
+  --in-channels 0 --sample-rate 48000 --duration-ms 3627 --wav-format float32 \
+  --midi note:57,100,5120,76800 &&
+uv run --no-project --with numpy --with soundfile python - "$output" <<'PY'
+from pathlib import Path
+import sys
+import numpy as np
+import soundfile as sf
+
+au, a = sf.read(Path(sys.argv[1]) / "au.wav")
+clap, b = sf.read(Path(sys.argv[1]) / "clap.wav")
+if (a, b, au.shape, clap.shape) != (48000, 48000, (174080, 2), (174096, 2)):
+    raise ValueError("Unexpected sample rates or durations")
+# CLI duration rounds up to whole milliseconds. Compare the entire AU take.
+if not np.array_equal(au, clap[:len(au)]):
+    raise ValueError("AU and CLAP sample values differ")
+PY
+```

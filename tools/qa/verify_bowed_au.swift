@@ -1,5 +1,5 @@
 // Offline smoke test for the installed BowedString AUv2. No audio device is opened.
-// swift tools/qa/verify_bowed_au.swift [--preview]
+// swift tools/qa/verify_bowed_au.swift [--preview|--section]
 import AVFoundation
 import Foundation
 import MachO
@@ -14,14 +14,16 @@ func code(_ value: String) -> UInt32 {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.isEmpty || arguments == ["--preview"] else {
-    fail("Usage: swift verify_bowed_au.swift [--preview]")
+guard arguments.isEmpty || arguments == ["--preview"] || arguments == ["--section"] else {
+    fail("Usage: swift verify_bowed_au.swift [--preview|--section]")
 }
-let preview = !arguments.isEmpty
-let expectedName = preview ? "BowedString Preview" : "BowedString"
+let preview = arguments == ["--preview"]
+let section = arguments == ["--section"]
+let executable = section ? "CelloSectionPreview" : "BowedString"
+let expectedName = preview ? "BowedString Preview" : executable
 let descriptor = AudioComponentDescription(
     componentType: kAudioUnitType_MusicDevice,
-    componentSubType: code(preview ? "PBpv" : "PBoS"),
+    componentSubType: code(section ? "PCsp" : (preview ? "PBpv" : "PBoS")),
     componentManufacturer: code("Pulp"), componentFlags: 0, componentFlagsMask: 0)
 
 func render(_ synth: AVAudioUnitMIDIInstrument) throws {
@@ -31,7 +33,7 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     let images = (0..<_dyld_image_count()).compactMap { index -> String? in
         guard let name = _dyld_get_image_name(index) else { return nil }
         return String(cString: name)
-    }.filter { $0.hasSuffix("/\(expectedName).component/Contents/MacOS/BowedString") }
+    }.filter { $0.hasSuffix("/\(expectedName).component/Contents/MacOS/\(executable)") }
     guard images.count == 1 else { fail("Cannot identify a unique loaded AU binary: \(images)") }
     print("Loaded \(images[0])")
     let engine = AVAudioEngine()
@@ -43,6 +45,12 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     defer { engine.stop() }
 
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
+    let output = try ProcessInfo.processInfo.environment["PHYSMOD_AU_WAV"].map { path in
+        guard !FileManager.default.fileExists(atPath: path) else { fail("Output already exists") }
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        return try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: settings)
+    }
     var peaks = [Float](repeating: 0, count: 4)
     var sustainEnergy = 0.0
     for block in 0..<340 {
@@ -51,6 +59,7 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
         guard try engine.renderOffline(512, to: buffer) == .success, buffer.frameLength == 512 else {
             fail("Incomplete block \(block)")
         }
+        try output?.write(from: buffer)
         let phase = block < 10 ? 0 : block < 150 ? 1 : block < 300 ? 2 : 3
         for channel in 0..<2 {
             for frame in 0..<512 {
