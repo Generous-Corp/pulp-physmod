@@ -1,19 +1,15 @@
 # Physical Studio UI contract
 
-## QA status — 2026-12-13
+The macOS QA suite runs the seven imported standalone editors and checks
+their native frames, input handling, and audio. The same verifiers run on the
+apps extracted from the installer. The hosted CLAP suite checks all 37
+BowedString, Trumpet, and Woodwind descriptors. BowedString compares the
+vibrating and released string spans against the resting frame for each of its
+eight profiles.
 
-The Cello slice currently has a verified imported 1280×800 surface, responsive
-letterboxed geometry, native knob drag, keyboard and musical-typing note input,
-stage gesture input, active-note string motion, and native header hit targets.
-The standalone surface has been checked live for artwork presence and upright
-orientation. AU validation and CLAP validation pass. Candidate offline renders
-are audible at the tested sample-rate and block-size combinations.
-
-Remaining release gates are the full imported-state interaction receipt across
-all authored controls and pages, additional instrument surfaces, signed and
-notarized artifacts, and an audible installed-reference render for private A/B
-quality comparison. A silent reference remains an unverified comparison and
-does not become a quality verdict.
+For publication, verify live input and presentation on the candidate app,
+then sign and notarize a build made with a distribution-eligible Pulp SDK.
+Keep private listening results tied to the corresponding hosted renders.
 
 The instrument UI is schema-driven. Each file in `profiles/` describes the
 controls, ranges, gestures, and host parameter bindings for one processor. The
@@ -270,7 +266,35 @@ native frames. Unsigned builds must show package-local Vellum libraries in
 the dyld trace. Hardened signed apps may suppress that trace, in which case
 the receipt records an empty library list alongside the native test result.
 The CLAP host can render directly from the expanded package's
-`Library/Audio/Plug-Ins/CLAP` payload.
+`Library/Audio/Plug-Ins/CLAP` payload. To use the same descriptor checks for a
+flat installer, pass the extracted plug-in directory to the host verifier:
+
+```sh
+pkgutil --expand-full "$package" "$expanded"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tools/reference-ab python3 - "$pulp" "$expanded" "$audio_evidence" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+from verify_hosted_profiles import BRASS_IDS, STRING_IDS, WOODWIND_NOTES, verify
+
+pulp, expanded, output = (Path(arg).resolve() for arg in sys.argv[1:])
+bundles = expanded / "Payload/Library/Audio/Plug-Ins/CLAP"
+output.mkdir(parents=True)
+results = {}
+for name, identifiers, notes in (
+    ("BowedString", STRING_IDS, None),
+    ("Trumpet", BRASS_IDS, None),
+    ("Woodwind", tuple(WOODWIND_NOTES), WOODWIND_NOTES),
+):
+    results[name] = verify(pulp, bundles / f"{name}.clap", identifiers, output, notes)
+(output / "hosted-profiles.json").write_text(json.dumps(results, indent=2) + "\n")
+PYTHON
+```
+
+With the desktop unlocked, run one BowedString app from the candidate payload
+with `--trace-bow "$presentation_evidence"` to capture sustained input and live
+Metal presentation. Keep its frame intervals alongside the offscreen drag
+dispatch timing and record the executable hash for both runs.
 
 ## Prepared Piano reference capture
 
