@@ -45,6 +45,15 @@ try {
     if (kit || modal || error.code !== 'ENOENT') throw error;
 }
 const woodwind = easy.trumpetGeometry?.woodwind;
+if (trumpet && !woodwind && easy.trumpetGeometry) {
+    const { instrument, valves } = easy.trumpetGeometry;
+    const expected = {
+        'french-horn-bb': 4, 'piccolo-trumpet': 4, euphonium: 4, 'eb-tuba': 4, 'bass-tuba': 4,
+        'alto-trombone': 0, 'tenor-trombone': 0, 'tenor-bass-trombone': 1,
+        'bass-trombone': 2, 'double-bass-trombone': 2,
+    }[instrument] ?? 3;
+    assert.equal(valves.length, expected, `${instrument} needs ${expected} valve or rotor targets`);
+}
 const groups = percussion ? ['Gong', 'Drum', 'Beater', 'Space'] : kit ? ['Kick', 'Snare', 'Toms', 'Cymbals'] : trumpet
     ? woodwind ? ['Breath', 'Resonance', 'Performance', 'Space'] : ['Breath', 'Tube', 'Mute', 'Space']
     : piano ? ['Hammer', 'Preparations', 'Strings', 'Space']
@@ -141,16 +150,18 @@ function verifyEditor(runtime, overlays) {
         coverage[name] = collectBrowserInteractionCoverage(design, bindings);
         if (strictInteractions && coverage[name].status === 'bound') {
             const requirements = collectBrowserInteractionCoverage(design, []).missing;
-            if (easy.stringGeometry) {
-                const buttons = nodes(design.root).filter(node => node.name === 'button' &&
-                    node.properties.layout?.display !== 'none' &&
-                    !['hidden', 'collapse'].includes(node.properties.computedStyles?.visibility));
-                for (const { id } of buttons) {
-                    if (!requirements.some(req => req.type === 'press' && req.owners[0] === id))
-                        requirements.push({ owners: [id], type: 'press' });
-                }
-                coverage[name].buttonCount = buttons.length;
+            const buttons = nodes(design.root).filter(node => {
+                const { tagName, attributes, computedStyles, layout } = node.properties ?? {};
+                const role = attributes?.role?.trim().split(/\s+/)[0];
+                return (tagName === 'button' || role === 'button' || node.name === 'button') &&
+                    layout?.display !== 'none' && computedStyles?.display !== 'none' &&
+                    !['hidden', 'collapse'].includes(computedStyles?.visibility);
+            });
+            for (const { id } of buttons) {
+                if (!requirements.some(req => req.type === 'press' && req.owners[0] === id))
+                    requirements.push({ owners: [id], type: 'press' });
             }
+            coverage[name].buttonCount = buttons.length;
             const overlay = emptyAuthoredOverlay(design.source.key);
             overlay.bindings = requirements.map(({ owners: [nodeId], type: event }) => {
                 const binding = bindings.find(candidate =>
@@ -180,17 +191,27 @@ function verifyEditor(runtime, overlays) {
     };
 
     audit('Easy', easy);
-    if (easy.stringGeometry) {
-        const before = model();
-        const press = action => act(nodes(rendered.tree).find(node =>
-            node.events?.press === 'named:' + action).id, 'press', null);
-        press('nextSound');
-        assert.equal(model().wood, 0.72);
-        assert.ok(nodes(rendered.tree).some(node => node.text === 'Amber · Concert Hall'));
-        press('previousSound');
-        for (const field of ['bodySize', 'wood', 'resonance', 'roomMix'])
-            assert.equal(model()[field], before[field]);
-    }
+    const preset = action => nodes(rendered.tree).filter(node =>
+        node.events?.press === 'named:' + action);
+    const targets = preset('nextSound');
+    assert.equal(targets.length, 2, 'Expected both a preset label and a forward button');
+    const back = preset('previousSound');
+    assert.equal(back.length, 1);
+    const [field, first, second] = trumpet ? ['Room', 0.65, 0.08]
+        : piano ? ['hammer', 0.82, 0.21] : modal ? ['malletMass', 0.76, 0.24]
+        : kit ? ['kick', 0.75, 0.38] : percussion ? ['bloom', 0.82, 0.22] : ['wood', 0.72, 0.22];
+    const readPreset = () => (trumpet ? model().proValues
+        : modal || kit || percussion ? model().parameters : model())[field];
+    const original = model();
+    const originalLabel = JSON.stringify(targets[0]);
+    act(targets[1].id, 'press', null);
+    assert.equal(readPreset(), first);
+    assert.notEqual(JSON.stringify(preset('nextSound')[0]), originalLabel);
+    act(targets[0].id, 'press', null);
+    assert.equal(readPreset(), second);
+    for (let i = 0; i < 2; i++) act(back[0].id, 'press', null);
+    assert.deepEqual(model(), { ...original, sound: 0, originalSound: null });
+    assert.equal(JSON.stringify(preset('nextSound')[0]), originalLabel);
     if (percussion) {
         const target = 'main/browser-svg-anchor-percussion-stage:hit-region';
         const control = action => {

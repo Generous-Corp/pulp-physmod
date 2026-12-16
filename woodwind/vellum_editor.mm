@@ -287,6 +287,18 @@ int verify(const char* output_path) {
                 throw std::runtime_error(name + " failed to select or carried over a note");
             const auto plate = capture(name + "-easy");
             if (plate == last_plate) throw std::runtime_error(name + " did not repaint");
+            const float original_room = params.get_normalized(91);
+            const float original_noise = params.get_normalized(27);
+            const auto check_preset = [&](float x, float room, float noise) {
+                click(x, 26);
+                if (!(std::abs(params.get_normalized(91) - room) < 0.001f &&
+                      std::abs(params.get_normalized(27) - noise) < 0.001f))
+                    throw std::runtime_error("Preset did not change room and breath noise");
+            };
+            check_preset(776, 0.65f, 0.38f);
+            check_preset(640, 0.08f, 0.12f);
+            check_preset(504, 0.65f, 0.38f);
+            check_preset(504, original_room, original_noise);
             last_plate = plate;
             const std::array easy_ids{1u, 76u, 22u, 20u, 5u};
             auto before_knob = plate;

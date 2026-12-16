@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import artifact_gate, imported_editor_gates, imported_editors, payload_manifest
+from physical_studio_qa import artifact_gate, imported_editor_gates, imported_editors, payload_manifest, string_evidence
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -101,6 +101,8 @@ def main():
     gates = {gate['name']: gate for gate in receipt['gates']}
     plugins = [item for item in artifact_gate(build)['present'] if item['format'] != 'standalone']
     editors = imported_editors(build)
+    if signing and 'Woodwind' not in editors:
+        raise ValueError('The signed Physical Studio release requires Woodwind coverage')
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
     if {(item['format'], item['instrument']) for item in plugins} != expected:
@@ -119,6 +121,11 @@ def main():
         required = {f'Contents/MacOS/{name}', f'Contents/Resources/{script}', 'Contents/Info.plist'}
         if gate['status'] != 'pass' or not required.issubset(manifest):
             raise ValueError(f'Missing complete standalone verification for {name}')
+        if name == 'BowedString':
+            if not gate.get('evidence') or not gate.get('string_frames'):
+                raise ValueError('Missing eight-profile string verification')
+            if string_evidence(contents / 'Resources', Path(gate['evidence'])) != gate['string_frames']:
+                raise ValueError('String verification frames changed after the run')
         if payload_manifest(app, omit_finder_metadata=True) != manifest:
             raise ValueError(f'Packaged editor changed after verification: {name}')
         plist = plistlib.loads((contents/'Info.plist').read_bytes())

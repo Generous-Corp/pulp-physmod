@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/verify_preset_strip.hpp"
 
 #include <bitset>
 #include <filesystem>
@@ -448,6 +449,8 @@ void verify_prepared_piano(const char* directory) {
         pointer(Phase::down, x, y);
         pointer(Phase::up, x, y);
     };
+    physmod::qa::verify_preset_strip(pointer, [&] { return params.get_normalized(examples::kPrepTone); },
+                                      0.82f, 0.21f);
     const auto lid_initial = capture("lid-easy-before.png");
     pointer(Phase::down, 489, 570);
     pointer(Phase::move, 489, 750);

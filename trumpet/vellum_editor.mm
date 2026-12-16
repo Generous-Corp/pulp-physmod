@@ -375,6 +375,18 @@ int verify_trumpet(const char* evidence_directory) {
             pointer(Phase::up, x, y);
         };
         const auto verify_studio = [&](std::string_view prefix) {
+            const float original_room = params.get_normalized(91);
+            const float original_noise = params.get_normalized(27);
+            const auto check_preset = [&](float x, float room, float noise) {
+                click(x, 26);
+                if (!(std::abs(params.get_normalized(91) - room) < 0.001f &&
+                      std::abs(params.get_normalized(27) - noise) < 0.001f))
+                    throw std::runtime_error("Preset did not change room and breath noise");
+            };
+            check_preset(776, 0.65f, 0.38f);
+            check_preset(640, 0.08f, 0.12f);
+            check_preset(504, 0.65f, 0.38f);
+            check_preset(504, original_room, original_noise);
             click(1000, 596);
             const auto fall = capture((std::string(prefix) + "fall-articulation.png").c_str());
             if (std::abs(params.get_normalized(88) - 0.25f) > 0.001f)

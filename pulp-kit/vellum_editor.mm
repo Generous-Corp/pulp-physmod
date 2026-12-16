@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/verify_preset_strip.hpp"
 
 #include <array>
 #include <pulp/signal/classic_reverb.hpp>
@@ -232,6 +233,8 @@ void verify_kit(const std::filesystem::path& evidence) {
     context.num_samples = 512;
 
     if (!evidence.empty()) write_frame(evidence / "easy.png", idle);
+    physmod::qa::verify_preset_strip(pointer, [&] { return params.get_normalized(examples::kPulpKitKickDecay); },
+                                      0.75f, 0.38f);
     const auto click = [&](float x, float y, int expected) {
         const auto serial = editor.strike_serial();
         const auto before = capture();

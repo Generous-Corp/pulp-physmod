@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/verify_preset_strip.hpp"
 
 #include <array>
 #include <complex>
@@ -316,6 +317,8 @@ StrikeResult verify_strike(float y, const std::filesystem::path& evidence) {
         pointer(Phase::down, x, y);
         pointer(Phase::up, x, y);
     };
+    physmod::qa::verify_preset_strip(pointer, [&] { return params.get_normalized(examples::kModalMalletMass); },
+                                      0.76f, 0.24f);
     const auto before_mallet = capture();
     click(721, 595); // Yarn
     if (std::abs(params.get_value(examples::kModalHardness) - 0.2f) > 0.001f || capture() == before_mallet)

@@ -1,3 +1,4 @@
+import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount, useEffect, useState } from '@vellum/ui';
 import { importedDesign } from '@vellum/imported';
 
@@ -215,6 +216,10 @@ for (const [slot, { field }] of Object.entries(dials)) {
 bind('main/studio-easy', 'press', 'showEasy');
 bind('main/studio-pro', 'press', 'showPro');
 const generated = new Map();
+const presets = presetStrip(actions, [
+    { name: 'Glass · Bright Chamber', values: { hammer: 0.82, room: 0.55, sympathetic: 0.62 } },
+    { name: 'Felt · Close Studio', values: { hammer: 0.21, room: 0.08, sympathetic: 0.18 } },
+]);
 const preparationArtwork = new Map();
 const prepId = /^main\/browser-svg-anchor-piano-stage:\d+_preparation-(\d+)$/;
 for (const document of [importedDesign, pinnedEasy, ...Object.values(proGroups)]) {
@@ -290,7 +295,7 @@ for (const document of [importedDesign, pinnedEasy, ...Object.values(proGroups)]
     wheelPaint.set(document, wheels);
     preparationArtwork.set(document, templates);
     generated.set(document, { schema: 'vellum.generated-bindings.v1', sourceKey: document.source.key,
-        revision: document.source.revision, bindings: scoped });
+        revision: document.source.revision, bindings: [...scoped, ...presets.bindings(document)] });
 }
 const named = Object.fromEntries(Object.keys(actions).map(name => [name, name]));
 
@@ -303,6 +308,7 @@ function dialPoint(angle, radius) {
 }
 
 function repaint(node, model, note, artwork, dial = null, keyboard = false, range = false) {
+    node = presets.paint(node, model);
     keyboard ||= node.id === 'main/performance-keyboard';
     range ||= node.properties?.attributes?.['aria-label'] === rangeLabel;
     const pedal = pedalPaint.get(model.pins.length ? pinnedEasy : importedDesign);

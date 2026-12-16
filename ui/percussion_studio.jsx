@@ -1,3 +1,4 @@
+import { presetStrip } from './preset_strip.mjs';
 import { buildProStudio } from './pro_studio.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
@@ -7,6 +8,13 @@ import { bindPercussionStage, strikePercussion } from '../gong/ui/stage.mjs';
 const actions = {};
 const groups = importedDesign.studioProGroups;
 const percussion = Object.hasOwn(groups, "Gong");
+const presets = presetStrip(actions, percussion ? [
+    { name: 'Deep · Bloom', values: { beater: 0.25, bloom: 0.82, size: 0.78 } },
+    { name: 'Bright · Tight', values: { beater: 0.82, bloom: 0.22, size: 0.32 } },
+] : [
+    { name: 'Open Kit · Live Room', values: { room: 0.68, kick: 0.75, cymbals: 0.82 } },
+    { name: 'Dry Kit · Close Studio', values: { room: 0.08, kick: 0.38, cymbals: 0.48 } },
+], 'parameters');
 const pinned = importedDesign.studioPinnedEasy;
 const documents = { Easy: importedDesign, Pinned: pinned, ...groups };
 
@@ -81,6 +89,7 @@ function releaseKey(model, source) {
 }
 
 function repaint(node, model, notes, wheelParts, keyboard = false, range = false, dial = null, insideStick = false) {
+    node = presets.paint(node, model);
     keyboard ||= node.id === 'main/performance-keyboard';
     range ||= node.properties?.attributes?.['aria-label'] === rangeLabel;
     const offset = model.base - keyboardBase;
@@ -262,7 +271,7 @@ function configure(document, state) {
     }
 
     visit(document.root, 0, 0);
-    bindingsByDocument.set(document, bindings);
+    bindingsByDocument.set(document, [...bindings, ...presets.bindings(document)]);
 }
 
 for (const [state, document] of Object.entries(documents)) configure(document, state);

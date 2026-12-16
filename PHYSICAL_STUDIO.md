@@ -103,11 +103,12 @@ python3 tools/qa/capture_imported_editor.py "$vellum" "$export/Instrument.dc.htm
   --pulp "$pulp" --binding-overlays "$proof/physical-studio.js.binding-overlays.json"
 ```
 
-This runs `pulp import-design --project` with
-`--fail-on-unbound-interactions` for each state. Bowed strings also require
-`--fail-on-unbound-buttons` and `--fail-on-unresolved-svg`. The design's
-preset buttons have no authored events. The native overlay adds previous,
-cycle and next actions for body and room settings. Check that removing the
+Every strict capture runs `pulp import-design --project` with
+`--fail-on-unbound-interactions`, `--fail-on-unbound-buttons` and
+`--fail-on-unresolved-svg` for each state. The export's preset buttons have
+no authored events. Each editor binds both arrows and the preset name to
+cycle through the current sound and two instrument-specific variations.
+Returning to the original restores just the affected parameters. Check that removing the
 previous preset binding fails with `unbound_browser_buttons` before any
 materialization. Use a Pulp CLI that routes `--project` to Vellum and a
 Vellum CLI that supports these flags. A
@@ -252,6 +253,12 @@ verifier switches through all 14 models, checks the controls and audio, and
 retains Skia frames and a Perfetto-compatible pointer trace.
 
 ## Installer verification
+
+The standalone receipt includes hashes of resting, vibrating and released
+frames for the four solo strings and their four sections. The native verifier
+compares the string span within those frames. Packaging rechecks the hashes
+and requires the instrument picker resources. Signed releases also require
+the woodwind suite.
 
 Build a QA package after the standalone suite passes.
 

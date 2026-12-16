@@ -108,6 +108,34 @@ IMPORTED_EDITORS = {
 }
 
 
+STRING_PLATES = ("cello", "violin", "viola", "double-bass")
+STRING_PROFILES = tuple(plate + suffix for plate in STRING_PLATES for suffix in ("", "-section"))
+
+
+def string_evidence(resources: pathlib.Path, frames: pathlib.Path) -> dict[str, str]:
+    """Bind each profile to the frames checked by the native string-span verifier."""
+    for plate in STRING_PLATES:
+        stem = "physical-studio" + ("" if plate == "cello" else "-" + plate)
+        for suffix in (".js", ".snapshot.json", ".js.images.json"):
+            file = resources / (stem + suffix)
+            if not file.is_file() or not file.stat().st_size:
+                raise ValueError(f"Missing string resource: {file.name}")
+    hashes = {}
+    for profile in STRING_PROFILES:
+        for state in ("rest", "vibrating", "released"):
+            file = frames / f"switch-{profile}-bow-{state}.png"
+            if not file.is_file():
+                raise ValueError(f"Missing string evidence: {file.name}")
+            data = file.read_bytes()
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError(f"Invalid string evidence: {file.name}")
+            hashes[file.name] = hashlib.sha256(data).hexdigest()
+        if hashes[f"switch-{profile}-bow-vibrating.png"] in (
+                hashes[f"switch-{profile}-bow-rest.png"], hashes[f"switch-{profile}-bow-released.png"]):
+            raise ValueError(f"No distinct vibration frame for {profile}")
+    return hashes
+
+
 BRASS_VARIANT_EDITORS = ("c-trumpet", "piccolo-trumpet", "bb-flugelhorn", "eb-flugelhorn", "french-horn-f", "french-horn-bb",
                          "euphonium", "eb-tuba", "bass-tuba", "alto-trombone", "tenor-trombone",
                          "tenor-bass-trombone", "bass-trombone", "double-bass-trombone")
@@ -184,6 +212,12 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                 proc = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env,
                                       timeout=180 if name == "Woodwind" else 120)
             result["exit_code"] = proc.returncode
+            if not proc.returncode and name == "BowedString":
+                try:
+                    result["string_frames"] = string_evidence(bundle.parent, run_path)
+                except ValueError as exc:
+                    result["reason"] = str(exc)
+                    continue
             if proc.returncode:
                 result["reason"] = "Packaged verifier failed"
             elif payload_manifest(app, omit_finder_metadata=True) != result["bundle_manifest"]:

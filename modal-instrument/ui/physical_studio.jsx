@@ -1,3 +1,4 @@
+import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
 import { buildProStudio } from '../../ui/pro_studio.mjs';
@@ -7,6 +8,10 @@ const groups = importedDesign.studioProGroups;
 const pinned = importedDesign.studioPinnedEasy;
 const { bars } = importedDesign.modalGeometry;
 const actions = {};
+const presets = presetStrip(actions, [
+    { name: 'Heavy · Hall', values: { malletMass: 0.76, room: 0.55, contactTime: 0.62 } },
+    { name: 'Light · Near', values: { malletMass: 0.24, room: 0.08, contactTime: 0.14 } },
+], 'parameters');
 const bindingsByDocument = new Map();
 const wheelFields = { 'Pitch bend wheel': 'bend', 'Modulation wheel': 'modulation', 'Let ring pedal': 'letRing' };
 const wheelsByDocument = new Map();
@@ -66,6 +71,7 @@ function releaseKey(model, source) {
 }
 
 function repaint(node, model, notes, wheelParts, keyboard = false, range = false, dial = null) {
+    node = presets.paint(node, model);
     keyboard ||= node.id === 'main/performance-keyboard';
     range ||= node.properties?.attributes?.['aria-label'] === rangeLabel;
     const offset = model.base - keyboardBase;
@@ -247,7 +253,7 @@ function configure(document, state) {
     }
 
     visit(document.root, 0, 0);
-    bindingsByDocument.set(document, bindings);
+    bindingsByDocument.set(document, [...bindings, ...presets.bindings(document)]);
 }
 
 configure(importedDesign, 'Easy');

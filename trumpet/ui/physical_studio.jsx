@@ -1,3 +1,4 @@
+import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
 import { buildProStudio, trumpetMuteName } from './pro_studio.js';
@@ -250,6 +251,7 @@ function colorArticulationText(node, color) {
 }
 
 function repaint(node, model, performance, selectedArticulation, knob, inRange = false, inKeyboard = false) {
+    node = presets.paint(node, model);
     const knobMatch = /^main\/parameter-c([0-4])$/.exec(node.id);
     if (knobMatch) knob = Number(knobMatch[1]);
     const nodePath = node.properties?.path;
@@ -332,6 +334,13 @@ function repaint(node, model, performance, selectedArticulation, knob, inRange =
     return { ...next, children: next.children.map(child => repaint(child, model, performance, selectedArticulation, knob, inRange, inKeyboard)) };
 }
 
+const presets = presetStrip(actions, [
+    { name: 'Airy · Concert Hall', values: { Room: 0.65, Distance: 0.72, 'Breath noise': 0.38 } },
+    { name: 'Clear · Close Studio', values: { Room: 0.08, Distance: 0.16, 'Breath noise': 0.12 } },
+], 'proValues');
+const presetBindings = new Map([importedDesign, pinnedDocument, ...Object.values(pro.groups)]
+    .filter(Boolean).map(document => [document, presets.bindings(document)]));
+
 const initialState = {
     held: [], note: null, blowing: false, pressure: geometry.pressure ?? 0.65, stagePressure: 0, base: geometry.keyboardBase,
     mode: 'easy', proGroup: 'Breath', pins: [], proValues: geometry.proDefaults ?? {},
@@ -356,7 +365,7 @@ mount(createApp({
             document: { ...document, root: repaint(studio.root, model, performance, selectedArticulation) },
             actions: Object.fromEntries(Object.keys(actions).map(name => [name,name])),
             bindings: { ...importedBindings, revision: document.source.revision, bindings: [
-                ...sharedBindings, ...(performance?.bindings ?? []), ...studio.bindings,
+                ...sharedBindings, ...presetBindings.get(document), ...(performance?.bindings ?? []), ...studio.bindings,
             ] },
             viewport: { width: 1280, height: 800 },
         });
