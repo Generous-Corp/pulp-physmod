@@ -70,7 +70,9 @@ another build or setting. The report counts matched rows that moved closer to
 or farther from the range of the reference repeats for each metric. Values
 inside that range have zero distance. The median change retains the metric's
 units, and a negative value means the distance narrowed. Use the per-metric
-results to see tradeoffs across notes and controls.
+results to see tradeoffs across notes and controls. The JSON report also
+includes `paired_changes_by_note` so an improvement in one register is visible
+when the aggregate moves in the opposite direction.
 
 To measure the response to a control change, add
 `"sweep": {"control": "Bow position", "step": 30}` to each sweep row.

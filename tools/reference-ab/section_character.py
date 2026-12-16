@@ -271,7 +271,17 @@ def main():
                     print(f"    {label} opposite direction: {', '.join(opposite) or 'none'}")
     if args.baseline:
         summary = compare_to_baseline(report, args.baseline)
-        result.update(baseline=args.baseline, paired_changes=summary)
+        rows_by_note = {}
+        for row in report:
+            rows_by_note.setdefault(row['sounding_midi'], []).append(row)
+        result.update(
+            baseline=args.baseline,
+            paired_changes=summary,
+            paired_changes_by_note={
+                note: compare_to_baseline(rows, args.baseline)
+                for note, rows in sorted(rows_by_note.items())
+            },
+        )
         if sweeps:
             result['paired_sweep_changes'] = compare_sweeps_to_baseline(sweeps, args.baseline)
         for label, metrics in summary.items():
