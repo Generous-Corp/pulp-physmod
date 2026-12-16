@@ -640,3 +640,16 @@ python3 tools/qa/physical_studio_qa.py \
   --trace-output build/qa/physical-studio.pftrace \
   --require-perfetto
 ```
+
+### Installed BowedString Audio Unit
+
+Run `swift tools/qa/verify_bowed_au.swift` on macOS to send A3 to the installed
+Pulp BowedString instrument (aumu/PBoS/Pulp). Use `--preview` for a separately
+registered BowedString Preview (aumu/PBpv/Pulp). The script does not install or
+replace either component. It renders stereo offline at 48 kHz and checks the
+quiet lead-in, sustained signal, peak headroom and tail after note-off.
+
+This exercises the default solo cello. It does not exercise the section profiles
+or verify the editor. The version printed is the Audio Component version, which
+can be shared by different builds. Verify the installed binary separately when
+testing a specific package.
