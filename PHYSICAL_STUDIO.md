@@ -653,3 +653,19 @@ This exercises the default solo cello. It does not exercise the section profiles
 or verify the editor. The version printed is the Audio Component version, which
 can be shared by different builds. Verify the installed binary separately when
 testing a specific package.
+
+### Cello Section desktop and CLAP comparison
+
+Run the following with an unused output directory and a Pulp CLI that supports
+hosted CLAP rendering.
+
+```sh
+uv run --no-project --with numpy --with soundfile python tools/qa/verify_cello_controls.py \
+  "$pulp" "$build/bowed-string/BowedString.app" "$build/CLAP/BowedString.clap" "$output"
+```
+
+The offscreen picker selects Cello Section and renders A2 at five bow positions
+and five pressures. Each stereo channel must stay within 1% relative RMS error
+of its hosted counterpart. The receipt records binary and audio hashes after
+the sweep passes. This checks agreement between two builds of the same model.
+It cannot establish listener preference or acoustic realism.
