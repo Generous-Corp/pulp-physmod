@@ -123,3 +123,26 @@ lineup. Use a fresh page for each judgment and collect responses before
 revealing labels. The ballot records the judgment so realism votes can be
 reported independently of closest-match votes. ViSQOL can provide a
 reference-similarity score for the same clips.
+
+### Compare matching moments of a held note
+
+A whole-take ViSQOL audio score allows timing adjustments. Its chosen patches may
+skip the initial bow or match a release to a different part of the note. To
+compare the same part of each performance, run this on a character matrix.
+
+```sh
+uv run --no-project --with visqol-python==3.8.0 --with soundfile --with numpy \
+  python tools/reference-ab/phase_similarity.py character-matrix.json phases.json
+```
+
+The analysis uses the ViSQOL auditory filter bank and NSIM similarity function
+with fixed windows. It compares the first 280 ms, sustain from 500 to 1400 ms,
+and release from 1500 to 2400 ms. All takes use the matrix latency offsets and
+matched sustained mono levels. Check stereo width separately.
+
+Each phase reports the average similarity of reference repeats and the average
+candidate similarity against those references. Positive gaps indicate lower
+similarity than the reference repeats. The largest gaps include center frequencies
+and median candidate level minus reference level in dB. Examine those bands in
+nearby notes before adjusting a parameter. These are diagnostic measurements.
+They do not predict listener preference or give a MOS rating.
