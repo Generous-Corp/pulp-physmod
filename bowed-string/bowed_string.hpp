@@ -299,13 +299,13 @@ public:
         tremolo_phase_ = 0.25;
     }
 
-    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165) noexcept {
+    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165, double onset_delay = 0.025) noexcept {
         if (projection_rise_seconds > 0.0 && is_silent()) {
             projection_phase_ = 0.0;
             // Close to the bridge the sustained oscillation takes longer to
             // develop. Project the initial contact through the pickup only.
             const double duration = std::max(0.001, stroke_seconds);
-            stroke_phase_ = contact_gain > 0.0 ? -0.025 / duration : 1.0;
+            stroke_phase_ = contact_gain > 0.0 ? -std::max(0.0, onset_delay) / duration : 1.0;
             stroke_level_ = 0.0;
             stroke_step_ = 1.0 / (sample_rate_ * duration);
             stroke_gain_ = contact_gain * std::clamp((0.34 - beta_) / 0.21, 0.0, 1.0);
@@ -446,8 +446,8 @@ public:
         if (stroke_phase_ < 1.0) {
             const double t = std::max(0.0, stroke_phase_);
             const double decay = 1.0 - t;
-            // A short, smooth rise and a longer decay leave the first
-            // 25 ms and the settled tone untouched.
+            // A smooth rise and a longer decay leave the initial
+            // delay and the settled tone untouched.
             // Normalize t²(1-t)⁴ at its maximum, t = 1/3.
             const double pulse = (729.0 / 16.0) * t * t * decay * decay * decay * decay;
             // Lifting the bow early must never start a second swell.

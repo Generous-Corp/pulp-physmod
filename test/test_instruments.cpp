@@ -16,6 +16,7 @@
 #include <array>
 #include <fstream>
 #include <limits>
+#include <numbers>
 
 #include "va-drum/va_drum.hpp"
 #include "pulp-kit/pulp_kit.hpp"
@@ -564,6 +565,42 @@ TEST_CASE("Initial bow projection leaves string sustain and release intact",
         REQUIRE(projected_energy < reference_energy * 0.25);
         REQUIRE(sustain_energy > 0.0);
         REQUIRE(same_after_rise);
+    }
+}
+
+TEST_CASE("Low section cello retains body harmonics across bow contact changes",
+          "[instrument][bowed-string][audio]") {
+    using namespace pulp::examples;
+    constexpr int rate = 48000;
+    for (const int note : {36, 43}) {
+        const float position = note == 36 ? 50.f : 40.f;
+        const auto take = [&](int block) {
+            BowedStringInstrument instrument(BowedStringProfile::cello_section);
+            return render(instrument, {{0, note, 100}}, 1.5,
+                          {{kBowPosition, position}, {kBowExpression, 70.07874f}}, rate, block);
+        };
+        const auto audio = take(512);
+        REQUIRE(audio == take(128));
+        // Integrate energy over several bins to include the section players'
+        // pitch offsets and avoid testing a single phase-dependent FFT bin.
+        const auto energy = [&](int harmonic) {
+            const double f0 = 440.0 * std::exp2((note - 69.0) / 12.0);
+            double power = 0;
+            for (int offset = -6; offset <= 6; offset += 2) {
+                const double step = 2 * std::numbers::pi * (harmonic * f0 + offset) / rate;
+                double real = 0, imag = 0;
+                for (int i = rate / 2; i < rate; ++i) {
+                    real += audio[i] * std::cos(i * step);
+                    imag += audio[i] * std::sin(i * step);
+                }
+                power += real * real + imag * imag;
+            }
+            return power;
+        };
+        const double body = energy(2) + energy(3);
+        REQUIRE(body > 0);
+        if (note == 36) CHECK(energy(4) > 0.03 * body);
+        else CHECK(energy(8) < 0.10 * body);
     }
 }
 

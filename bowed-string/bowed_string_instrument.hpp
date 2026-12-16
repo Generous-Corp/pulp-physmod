@@ -881,8 +881,10 @@ private:
         const bool tremolo = playing_style_ == BowPlayingStyle::tremolo;
         voices_[idx].set_tremolo(tremolo);
         // Velocity -> bow speed: harder = faster bow = louder, quicker onset.
-        const double speed = kMinBowSpeed +
-            (kMaxBowSpeed - kMinBowSpeed) * (velocity / 127.0);
+        const double lower = low_cello_contact(last_note_[idx]);
+        const double open_g = lower * std::clamp((last_note_[idx] - 36.0) / 7.0, 0.0, 1.0);
+        const double speed = (kMinBowSpeed +
+            (kMaxBowSpeed - kMinBowSpeed) * (velocity / 127.0)) * (1.0 - 0.12 * (lower - open_g));
         voices_[idx].set_bow_velocity(speed);
         voices_[idx].set_decay(current_decay_);
         const bool viola_section = active_profile_ == BowedStringProfile::viola_section;
@@ -894,23 +896,31 @@ private:
             side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u, motion_depth);
         }
         const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
-        const double lower = std::clamp((45.0 - last_note_[idx]) / 2.0, 0.0, 1.0);
-        const double open_g = lower * std::clamp((last_note_[idx] - 36.0) / 7.0, 0.0, 1.0);
-        const double projection_rise = cello_section ? 0.050 : 0.0;
-        const double development = cello_section ? 0.165 + 0.195 * open_g : 0.165;
+        const double projection_rise = cello_section ? 0.050 - 0.024 * lower : 0.0;
+        const double development = cello_section ? 0.165 - 0.035 * open_g : 0.165;
         // Low strings already project strongly away from the bridge.
         // Retain the contact transient near the bridge across all registers.
         const double low_string = std::clamp((50.0 - last_note_[idx]) / 7.0, 0.0, 1.0);
         const double off_bridge = std::clamp((voices_[idx].bow_position() - 0.13) / 0.08, 0.0, 1.0);
-        const double contact_gain = cello_section ? 3.0 * (1.0 - 0.85 * low_string * off_bridge * (1.0 - lower)) : 0.0;
-        voices_[idx].bow_on(projection_rise, contact_gain, development);
+        const double contact_gain = cello_section ? (3.0 + 2.2 * lower) * (1.0 - 0.85 * low_string * off_bridge * (1.0 - lower)) : 0.0;
+        voices_[idx].bow_on(projection_rise, contact_gain, development, 0.025 - 0.015 * lower);
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             member.set_bow_velocity(speed * (1.0 + kSectionOffsets[side] * 0.08));
             member.set_decay(current_decay_);
             member.set_tremolo(tremolo);
-            member.bow_on(projection_rise, contact_gain, development);
+            // Different contact times spread the initial bow transient across the section.
+            const double stroke = development + open_g * (side == 0 ? -0.055 : 0.31);
+            member.bow_on(projection_rise, contact_gain, stroke, 0.025 - 0.015 * lower);
         }
+    }
+
+    // Crossfade the long-string radiation response as the bow moves away
+    // from the bridge. Preserve the original near-bridge response.
+    double low_cello_contact(double note) const {
+        if (active_profile_ != BowedStringProfile::cello_section) return 0.0;
+        const double reach = std::clamp((position_ - 0.22) / 0.18, 0.0, 1.0);
+        return reach * reach * (3.0 - 2.0 * reach) * std::clamp((45.0 - note) / 2.0, 0.0, 1.0);
     }
 
     double release_decay(uint8_t note) const {
@@ -918,7 +928,7 @@ private:
             // Compensate for faster loss on short strings and a softer off-bridge spectrum.
             const double upper = std::clamp((note - 50.0) / 10.0, 0.0, 1.0);
             const double off_bridge = std::clamp((position_ - 0.22) / 0.20, 0.0, 1.0);
-            return std::min(1.0, current_decay_ * (0.85 + 0.15 * upper + 0.12 * off_bridge + 0.17 * off_bridge * std::clamp((45.0 - note) / 2.0, 0.0, 1.0)));
+            return std::min(1.0, current_decay_ * (0.85 + 0.15 * upper + 0.12 * off_bridge + 0.17 * off_bridge * low_cello_contact(note)));
         }
         if (active_profile_ == BowedStringProfile::viola_section) {
             // The upper register keeps radiating after the bow lifts.
@@ -967,11 +977,13 @@ private:
         const double distance_from_a = (note - 69.0) / 0.85;
         const double viola_amount = viola ? 0.22 * std::exp(-0.5 * distance_from_a * distance_from_a) : 0.0;
         const bool cello = active_profile_ == BowedStringProfile::cello_section;
-        const double cello_amount = cello ? 0.44 * std::clamp((45.0 - note) / 2.0, 0.0, 1.0) : 0.0;
+        const double contact = low_cello_contact(note);
+        const double near_amount = 0.30 * std::clamp((45.0 - note) / 9.0, 0.0, 1.0);
+        const double cello_amount = cello ? std::lerp(near_amount, 0.44, contact) : 0.0;
         const double body_amount = bass_amount + viola_amount + cello_amount;
         // Blend the direct pickup back in above the lowest cello notes.
-        const double direct_reduction = cello ? 0.55 : 0.68;
-        const double body_frequency = cello ? 230.0 : viola ? 445.0 :
+        const double direct_reduction = cello ? std::lerp(0.20 * std::clamp((39.0 - note) / 3.0, 0.0, 1.0), 0.55, contact) : 0.68;
+        const double body_frequency = cello ? std::lerp(340.0, 230.0, contact) : viola ? 445.0 :
             std::clamp(121.0 + (note - 31.0) * 3, 121.0, 146.0);
         voices_[idx].set_low_body_mode(body_frequency, body_amount, direct_reduction);
         voices_[idx].set_frequency(f0);
@@ -982,7 +994,7 @@ private:
         // A quarter-length contact suppresses the fourth partial on the low C.
         if (cello && !harmonic_[idx]) {
             const double low = std::clamp((45.0 - note) / 2.0, 0.0, 1.0);
-            pos += low * (0.28 * (1.0 - std::exp(-3.4 * pos)) - pos);
+            pos -= low * (0.945 + 0.025 * std::clamp((note - 36.0) / 7.0, 0.0, 1.0)) * std::max(0.0, pos - 0.22);
         }
         double beta = kBetaMin + (kBetaMax - kBetaMin) * pos;
         voices_[idx].set_bow_position(beta);
@@ -1044,7 +1056,7 @@ private:
             // Spread the upper cello players while keeping the low register centered.
             // Apply equal and opposite gains per voice so chords retain their mono sum.
             const float spread = active_profile_ == BowedStringProfile::cello_section
-                ? 0.35f * std::clamp((note - 43.0f) / 14.0f, 0.0f, 1.0f) + 0.19f * std::clamp((45.0f - note) / 2.0f, 0.0f, 1.0f) : 0.0f;
+                ? 0.35f * std::clamp((note - 43.0f) / 14.0f, 0.0f, 1.0f) + 0.19f * static_cast<float>(low_cello_contact(note)) : 0.0f;
             auto& finger = finger_transients_[voice];
             const auto render_span = [&](int begin, int end) {
                 for (int sample = begin; sample < end && finger.remaining > 0; ++sample)
