@@ -284,6 +284,11 @@ public:
         cello_g_ = static_cast<float>(std::tan(std::numbers::pi * 116.0 / sample_rate_));
         cello_norm_ = 1.0f / (1.0f + cello_g_ * (cello_g_ + 0.27f));
         pickup_dc_ = static_cast<float>(-std::expm1(-2.0 * std::numbers::pi * 18.0 / sample_rate_));
+        cello_bridge_g_ = static_cast<float>(std::tan(std::numbers::pi * 1550.0 / sample_rate_));
+        cello_bridge_norm_ = 1.0f / (1.0f + cello_bridge_g_ * (cello_bridge_g_ + 0.55f));
+        cello_presence_g_ = static_cast<float>(std::tan(std::numbers::pi *
+            std::min(3550.0, 0.4 * sample_rate_) / sample_rate_));
+        cello_presence_norm_ = 1.0f / (1.0f + cello_presence_g_ * (cello_presence_g_ + 0.55f));
         cello_treble_ = static_cast<float>(-std::expm1(-2.0 * std::numbers::pi * 930.0 / sample_rate_));
         bass_radiation_ = static_cast<float>(
             -std::expm1(-2.0 * std::numbers::pi * 105.0 / sample_rate_));
@@ -771,8 +776,20 @@ private:
             const float midpoint = std::clamp((stages[6] - 0.69f) * 6.0f, 0.0f, 1.0f);
             const float direct = (0.061f + 0.165f * pressure * pressure + 0.123f * openness)
                 * (1.0f - 0.88f * choke) * (1.0f - 0.44f * midpoint);
-            return std::tanh(direct * dry + coupling * (1.0f + 0.42f * choke + 0.38f * midpoint) * band +
-                             direct * (dry - stages[5]));
+            const float radiation = direct * dry + coupling * (1.0f + 0.42f * choke + 0.38f * midpoint) * band +
+                                    direct * (dry - stages[5]);
+            // Dampen the nasal bridge band without rolling off the bow noise above it.
+            const float bridge_band = cello_bridge_norm_ *
+                (stages[8] + cello_bridge_g_ * (radiation - stages[9]));
+            const float bridge_low = stages[9] + cello_bridge_g_ * bridge_band;
+            stages[8] = 2.0f * bridge_band - stages[8];
+            stages[9] = 2.0f * bridge_low - stages[9];
+            const float presence = cello_presence_norm_ *
+                (stages[10] + cello_presence_g_ * (radiation - stages[11]));
+            const float presence_low = stages[11] + cello_presence_g_ * presence;
+            stages[10] = 2.0f * presence - stages[10];
+            stages[11] = 2.0f * presence_low - stages[11];
+            return std::tanh(1.05f * radiation - 0.30f * bridge_band + 0.19f * presence);
         }
         return active_profile_ == BowedStringProfile::viola_section
             ? 0.40f * stages[1] : stages[1];
@@ -1095,7 +1112,9 @@ private:
     double current_decay_ = 0;
     float cello_pressure_ = 0;
     float cello_g_ = 0, cello_norm_ = 0, pickup_dc_ = 0, cello_treble_ = 0;
-    std::array<std::array<float, 8>, 2> section_radiation_{};
+    float cello_bridge_g_ = 0, cello_bridge_norm_ = 0;
+    float cello_presence_g_ = 0, cello_presence_norm_ = 0;
+    std::array<std::array<float, 12>, 2> section_radiation_{};
     float bass_radiation_ = 0.0f;
     float radiation_coefficient_ = 0.0f;
     bool section_ = false;
