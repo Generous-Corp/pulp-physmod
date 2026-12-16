@@ -97,7 +97,10 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--match-sweep-at', type=float, metavar='STEP',
                         help='Match each lane at this step and preserve level changes across the sweep')
+    parser.add_argument('--judgment', choices=('similarity', 'realism'), default='similarity',
+                        help='Ask for the closest match or the most convincing instrument')
     args = parser.parse_args()
+    similarity = args.judgment == 'similarity'
     matrix_data = args.matrix.read_bytes()
     rows = json.loads(matrix_data)
     if not rows:
@@ -118,9 +121,7 @@ button { font: inherit; margin: .25rem; padding: .5rem; }
 audio { position: sticky; top: .5rem; width: 100%; }
 </style>
 <h1>Instrument listening test</h1>
-<p>Play the reference and pick the closest take in each row before revealing the labels.
-One hidden take is another reference recording.
-Export your choices before revealing the labels to save a blind ballot locally.</p>
+<p id="instructions"></p>
 <audio controls aria-label="Selected take"></audio>
 <p id="status" role="status"></p>
 <button type="button" id="export">Export choices</button>
@@ -142,6 +143,8 @@ Export your choices before revealing the labels to save a blind ballot locally.<
         mappings[index] = [dict(label=label, reference_repeat=is_repeat)
                            for label, _, _, is_repeat in takes[1:]]
         for lane, ((label, _, _, _), clip) in enumerate(zip(takes, clips)):
+            if lane == 0 and not similarity:
+                continue
             name = label if lane == 0 else f'Take {lane}'
             filename = f'{index}-{lane}.wav'
             sf.write(args.output / filename, clip, 48000, subtype='PCM_24')
@@ -149,13 +152,14 @@ Export your choices before revealing the labels to save a blind ballot locally.<
             if lane:
                 options.append(f'<option value="{lane}">{name}</option>')
                 reveals.append(f'<li>{name} · {escape(label)}</li>')
-        page_body.append('<p><label>Closest to reference <select><option value="">Choose a take</option>'
+        question = 'Closest to reference' if similarity else 'Most convincing instrument'
+        page_body.append(f'<p><label>{question} <select><option value="">Choose a take</option>'
                     + ''.join(options) + '</select></label></p>')
         page_body.append('<details><summary>Reveal labels</summary><ul>'
                     + ''.join(reveals) + '</ul></details></section>')
         sections[index] = '\n'.join(page_body)
     page.extend(sections[index] for index in range(1, len(rows) + 1))
-    metadata = dict(matrix_sha256=sha256(matrix_data).hexdigest(),
+    metadata = dict(judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
                     sweep_anchor=args.match_sweep_at,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
                     take_order=[mappings[index] for index in range(1, len(rows) + 1)])
@@ -165,6 +169,10 @@ Export your choices before revealing the labels to save a blind ballot locally.<
 const player = document.querySelector('audio');
 const status = document.querySelector('#status');
 const session = JSON.parse(document.querySelector('#session').textContent);
+document.querySelector('#instructions').textContent = (session.judgment === 'similarity'
+  ? 'Play the reference and pick the closest take in each row. One hidden take is another reference recording. '
+  : 'Listen to the numbered takes and pick the one that sounds most like a real instrument. ')
+  + 'Export your choices before revealing the labels.';
 const sections = [...document.querySelectorAll('section')];
 const choices = sections.map(section => section.querySelector('select'));
 const reveals = sections.map(section => section.querySelector('details'));
@@ -188,7 +196,7 @@ document.querySelector('#export').addEventListener('click', () => {
         session.reveal_groups[index] === session.reveal_groups[other] && reveal.open),
     };
   });
-  const ballot = {schema_version: 1, matrix_sha256: session.matrix_sha256,
+  const ballot = {schema_version: 2, judgment: session.judgment, matrix_sha256: session.matrix_sha256,
                   sweep_anchor: session.sweep_anchor, rows};
   const blob = new Blob([JSON.stringify(ballot, null, 2) + '\\n'], {type: 'application/json'});
   const download = document.createElement('a');

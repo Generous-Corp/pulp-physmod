@@ -116,3 +116,10 @@ similarity to a reference. Use the listening page to judge tone and realism.
 Choose the closest take in each row, then use **Export choices** to save a
 local JSON ballot. The ballot records the matrix digest, any sweep anchor,
 selected settings, hidden-reference picks, and which choices were revealed. Run separate ballots for different listeners.
+
+Pass `--judgment realism` to present only numbered takes and ask which sounds
+most like a real instrument. The anonymous reference repeat remains in the
+lineup. Use a fresh page for each judgment and collect responses before
+revealing labels. The ballot records the judgment so realism votes can be
+reported independently of closest-match votes. ViSQOL can provide a
+reference-similarity score for the same clips.
