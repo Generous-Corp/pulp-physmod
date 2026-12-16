@@ -65,6 +65,12 @@ floor. Compare them alongside the absolute sustain level to distinguish
 spectral balance from gain changes. Reserve some notes and settings for a validation pass
 after choosing a candidate.
 
+Sustain centroid span measures the 90th-to-10th percentile spread of
+power-weighted spectral centroids across overlapping 100 ms sustain frames.
+Read it alongside sustain level span to distinguish shifts in spectral
+balance from changes in loudness. Use the range of reference repeats as
+context for both measures.
+
 Pass `--baseline 'Build A'` when every row contains that candidate label and
 another build or setting. The report counts matched rows that moved closer to
 or farther from the range of the reference repeats for each metric. Values

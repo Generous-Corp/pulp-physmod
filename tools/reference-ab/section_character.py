@@ -20,6 +20,7 @@ METRICS = [
     'Attack 25–50 ms dB', 'Attack 50–100 ms dB', 'Attack 100–200 ms dB',
     'Sustain level span dB', 'Sustain level dBFS', 'Sustain centroid Hz',
     *(f'Sustain {low}–{high} Hz dB rel.' for low, high in SUSTAIN_BANDS),
+    'Sustain centroid span Hz',
 ]
 
 
@@ -51,6 +52,16 @@ def measure(path, note, latency):
     attack_edges = (0, 1200, 2400, 4800, 9600)
     attack = [db(audio[start:end]) - level for start, end in zip(attack_edges, attack_edges[1:])]
     sustain_levels = [db(frame) for frame in np.split(held, 18)]
+    # Overlapping 100 ms windows resolve low fundamentals while tracking changes
+    # in spectral balance independently of the amplitude envelope.
+    windows = np.lib.stride_tricks.sliding_window_view(mono, 4800)[::1200]
+    frame_power = np.abs(np.fft.rfft(windows * np.hanning(4800), axis=1))**2
+    frame_hz = np.fft.rfftfreq(4800, 1 / rate)
+    frame_power[:, frame_hz < 20] = 0
+    frame_totals = frame_power.sum(axis=1)
+    voiced = frame_totals > frame_totals.max() * 1e-4
+    centroids = (frame_power[voiced] @ frame_hz) / frame_totals[voiced]
+    centroid_span = np.diff(np.percentile(centroids, [10, 90]))[0]
     band_levels = [
         10 * np.log10(max(power[(hz >= low) & (hz < high)].sum() / total_power, 1e-10))
         for low, high in SUSTAIN_BANDS
@@ -60,7 +71,7 @@ def measure(path, note, latency):
         db(audio[:4800]) - level, db(audio[72000:76800]) - level,
         db(audio[96000:120000]) - level, sum(partials[1::2]), sum(partials[::2]),
         *attack, np.percentile(sustain_levels, 90) - np.percentile(sustain_levels, 10),
-        level, np.average(hz, weights=power), *band_levels,
+        level, np.average(hz, weights=power), *band_levels, centroid_span,
     ])
 
 
