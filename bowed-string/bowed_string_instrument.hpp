@@ -903,7 +903,12 @@ private:
     }
 
     double release_decay(uint8_t note) const {
-        if (active_profile_ == BowedStringProfile::cello_section) return 0.83 * current_decay_;
+        if (active_profile_ == BowedStringProfile::cello_section) {
+            // Compensate for faster loss on short strings and a softer off-bridge spectrum.
+            const double upper = std::clamp((note - 50.0) / 10.0, 0.0, 1.0);
+            const double off_bridge = std::clamp((position_ - 0.22) / 0.20, 0.0, 1.0);
+            return std::min(1.0, current_decay_ * (0.85 + 0.15 * upper + 0.12 * off_bridge));
+        }
         if (active_profile_ == BowedStringProfile::viola_section) {
             // The upper register keeps radiating after the bow lifts.
             const double upper_ring = 0.23 * std::clamp((note - 57.0) / 12.0, 0.0, 1.0);
