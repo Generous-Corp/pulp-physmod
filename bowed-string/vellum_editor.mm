@@ -868,6 +868,27 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             trace("Skia capture and PNG write", started);
             return png;
         };
+        // Sample the shared span of all string plates before the bow and
+        // bridge, whose positions intentionally change during a gesture.
+        const auto string_span = [](const std::vector<std::uint8_t>& png) {
+            NSBitmapImageRep* image = [NSBitmapImageRep imageRepWithData:
+                [NSData dataWithBytes:png.data() length:png.size()]];
+            constexpr NSInteger x = 365, y = 245, width = 430, height = 80;
+            if (!image || image.isPlanar || image.bitsPerSample != 8 ||
+                (image.bitsPerPixel != 24 && image.bitsPerPixel != 32) ||
+                image.pixelsWide < x + width || image.pixelsHigh < y + height ||
+                !image.bitmapData)
+                throw std::runtime_error("Cannot read the rendered string span");
+            const auto bytes_per_pixel = image.bitsPerPixel / 8;
+            const auto row_bytes = width * bytes_per_pixel;
+            std::vector<std::uint8_t> pixels;
+            pixels.reserve(row_bytes * height);
+            for (NSInteger row = y; row < y + height; ++row) {
+                const auto* start = image.bitmapData + row * image.bytesPerRow + x * bytes_per_pixel;
+                pixels.insert(pixels.end(), start, start + row_bytes);
+            }
+            return pixels;
+        };
         std::array<float, 128> left{}, right{};
         float* buffers[] = {left.data(), right.data()};
         pulp::audio::BufferView<float> out(buffers, 2, left.size());
@@ -1314,17 +1335,19 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     const auto bow_frame = [&](const char* state) {
                         return capture((std::string("switch-") + voicing.id + "-bow-" + state + ".png").c_str());
                     };
-                    bow_frame("rest");
+                    const auto resting_span = string_span(bow_frame("rest"));
                     pointer(PointerPhase::down, bow_x, bow_y);
                     pointer(PointerPhase::move, bow_x + 30, bow_y + 33);
                     if (!editor.note_held(open_string) || render(192) <= 0.001f)
                         throw std::runtime_error("Bowing the switched profile missed its top string");
                     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
-                    bow_frame("vibrating");
+                    if (string_span(bow_frame("vibrating")) == resting_span)
+                        throw std::runtime_error("The switched profile's string span did not move");
                     pointer(PointerPhase::up, bow_x + 30, bow_y + 33);
                     if (editor.note_held(open_string))
                         throw std::runtime_error("The switched profile left its bowed string held");
-                    bow_frame("released");
+                    if (string_span(bow_frame("released")) != resting_span)
+                        throw std::runtime_error("The switched profile left pixels in the resting string span");
                     render(750);
                 }
             }
