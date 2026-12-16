@@ -1,0 +1,105 @@
+# Hosted instrument comparisons
+
+Use local CLAP or VST3 builds to compare an instrument with another build or
+with different parameter settings. The host repeats the reference three times
+per row. Each render uses the same note, velocity, 48 kHz sample rate, and
+1.5-second hold and release. The tool records render commands and WAV hashes.
+
+A matrix can use the same bundle for multiple candidates:
+
+```json
+{
+  "reference": {"path": "reference/Instrument.clap", "format": "clap"},
+  "candidates": {
+    "Build B": {"path": "candidate/Instrument.clap", "format": "clap"}
+  },
+  "rows": [
+    {"name": "A3 at medium velocity", "note": 57, "velocity": 80},
+    {
+      "name": "A3 with a different control setting",
+      "note": 57,
+      "parameters": {"Build B": {"4": 25}}
+    }
+  ]
+}
+```
+
+Paths are relative to the matrix location. For a bundle with multiple
+instruments, set the plug-in's `id` to its host descriptor ID. The renderer
+checks that the host selects that ID before rendering. Supply parameter IDs
+and values in each plug-in's plain units. The analysis expects a sustained
+pitched note at the specified MIDI pitch.
+
+```sh
+python3 tools/reference-ab/render_character_matrix.py \
+  /path/to/pulp matrix.json comparison
+PYTHONPATH=/path/to/pulp/tools/audio/quality-lab \
+  python3 tools/reference-ab/section_character.py \
+  comparison/character-matrix.json --report comparison/report.json
+```
+
+The scripts use NumPy and SoundFile. With `visqol-python` installed, add
+`--visqol` for advisory audio-mode similarity scores. Compare candidate scores
+with the reference repeat scores and review the individual sound measurements.
+Optional `reference_latency` and per-label `candidate_latency` values are in
+samples at 48 kHz. Both the listening page and analysis subtract that declared
+delay before measuring sustain, attack, and release.
+
+The Physical Studio Woodwind CLAP bundle exposes Breath (11), Tongue
+Hardness (18), Room (91), and Distance (93) as normalized parameters across
+its flute and reed profiles. To compare tonguing at a fixed dynamic, use the
+same descriptor for both builds and set parameter 18 on one candidate.
+Run `verify_hosted_profiles.py <pulp> <build> <output> --woodwind` to check the
+exact descriptor IDs and render a representative note for each profile.
+
+For tuning bow or breath response, include low, middle, and high notes and
+repeat the comparison at several control settings. Compare the four attack
+windows and the sustain level span alongside harmonic balance. The span is
+the difference between the 90th- and 10th-percentile levels of 50 ms sustain
+frames. The report flags octave dominance when even harmonics carry at
+least half of the measured sustain spectrum and odd harmonics carry at most
+2%. Check flagged takes by ear before using their similarity scores to
+choose settings. Reserve some notes and settings for a validation pass
+after choosing a candidate.
+
+Pass `--baseline 'Build A'` when every row contains that candidate label and
+another build or setting. The report counts matched rows that moved closer to
+or farther from the range of the reference repeats for each metric. Values
+inside that range have zero distance. The median change retains the metric's
+units, and a negative value means the distance narrowed. Use the per-metric
+results to see tradeoffs across notes and controls.
+
+To measure the response to a control change, add
+`"sweep": {"control": "Bow position", "step": 30}` to each sweep row.
+Use the same control name, MIDI note, velocity, and candidate labels for
+the steps in a sweep. Hold the other controls fixed. The report measures
+signed differences between adjacent steps, including sustain level and
+spectral centroid. It bounds each reference difference using the repeats
+at both steps. An opposite-direction flag requires that all possible
+changes between those repeats agree on the reference direction.
+The distances retain each metric's units.
+
+Generate a local listening page from the same comparison matrix:
+
+```sh
+python3 tools/reference-ab/listen_character_matrix.py \
+  comparison/character-matrix.json comparison/listening
+```
+
+Open `comparison/listening/index.html` in a browser. Each row has a named
+reference and shuffled, level-matched takes, including a hidden reference repeat.
+Set `reference_label` on a comparison row to name the reference button and
+the repeat in the reveal panel.
+Pass `--match-sweep-at 50` to match sustain at step 50 and keep each lane's
+relative loudness at the other steps. Every sweep in that matrix must include
+the chosen step. Take numbers stay fixed within each sweep, so listeners can
+follow one candidate across knob settings before revealing its identity.
+Revealing a row locks choices for the entire sweep. Rows outside a sweep
+still match and reveal individually.
+
+Pick the closest take before revealing the labels. ViSQOL scores estimate
+similarity to a reference. Use the listening page to judge tone and realism.
+
+Choose the closest take in each row, then use **Export choices** to save a
+local JSON ballot. The ballot records the matrix digest, any sweep anchor,
+selected settings, hidden-reference picks, and which choices were revealed. Run separate ballots for different listeners.

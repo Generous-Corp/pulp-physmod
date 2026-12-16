@@ -1,0 +1,215 @@
+"""Build a local blind listening page from a hosted character matrix."""
+import argparse
+from hashlib import sha256
+from html import escape
+import json
+from math import isfinite
+from pathlib import Path
+from random import SystemRandom
+
+import numpy as np
+import soundfile as sf
+
+
+def read_aligned_take(path, latency):
+    audio, rate = sf.read(path)
+    if rate != 48000 or audio.shape != (144000, 2) or not np.isfinite(audio).all():
+        raise ValueError(f'Invalid render {path}')
+    if type(latency) is not int or not 0 <= latency <= 24000:
+        raise ValueError(f'Invalid latency for {path}')
+    if latency:
+        audio = np.pad(audio[latency:], ((0, latency), (0, 0)))
+    return audio
+
+
+def sustain_rms(audio, path):
+    rms = np.sqrt(np.mean(audio[24000:67200] ** 2))
+    if rms <= 1e-6:
+        raise ValueError(f'No sustained audio in {path}')
+    return rms
+
+
+def sweep_key(row, note):
+    sweep = row['sweep']
+    control, step = sweep['control'], sweep['step']
+    if not isinstance(control, str) or not control.strip():
+        raise ValueError('A sweep needs a nonempty control name')
+    if type(step) not in (int, float) or not isfinite(step):
+        raise ValueError(f'Sweep {control} needs a finite numeric step')
+    return control, note, row.get('velocity')
+
+
+def matched_clips(rows, base, anchor, random):
+    """Match the sustain at one step per sweep, then keep its gain at every step."""
+    groups = {}
+    for index, row in enumerate(rows, 1):
+        key = sweep_key(row, row['note']) if anchor is not None and 'sweep' in row else index
+        groups.setdefault(key, []).append((index, row))
+    if anchor is not None and all(isinstance(key, int) for key in groups):
+        raise ValueError('Sweep matching needs at least one sweep')
+
+    for key, group in groups.items():
+        first = group[0][1]
+        order = [None, *first['candidates']]
+        random.shuffle(order)
+        anchor_index = group[0][0]
+        if isinstance(key, tuple):
+            steps = {row['sweep']['step']: index for index, row in group}
+            if len(steps) < 2 or len(steps) != len(group) or anchor not in steps:
+                raise ValueError(f'Sweep {key} needs unique steps including the anchor {anchor}')
+            if any(row['candidates'].keys() != first['candidates'].keys() for _, row in group):
+                raise ValueError(f'Sweep {key} needs matching candidate labels')
+            anchor_index = steps[anchor]
+
+        clips, takes, gains = {}, {}, {}
+        for index, row in group:
+            refs = row['reference']
+            if len(set(refs)) < 2 or not row['candidates']:
+                raise ValueError(f'Row {index} needs distinct reference takes and a candidate')
+            reference, repeat = random.sample(list(dict.fromkeys(refs)), 2)
+            latency = row.get('reference_latency', 0)
+            label = str(row.get('reference_label') or 'Reference')
+            choices = [(label, reference, latency, False)]
+            for candidate in order:
+                choices.append((label + ' repeat', repeat, latency, True) if candidate is None else (
+                    candidate, row['candidates'][candidate],
+                    row.get('candidate_latency', {}).get(candidate, 0), False,
+                ))
+            takes[index] = choices
+            clips[index] = [read_aligned_take(base / path, delay) for _, path, delay, _ in choices]
+            gains[index] = [sustain_rms(clip, path) for clip, (_, path, _, _) in
+                            zip(clips[index], choices)]
+
+        # One headroom trim per sweep preserves both the matched anchor and the
+        # original within-lane level differences, including quieter steps.
+        levels = gains[anchor_index]
+        normalized = {index: [clip / level for clip, level in zip(group_clips, levels)]
+                      for index, group_clips in clips.items()}
+        peak = max(np.abs(clip).max() for group_clips in normalized.values() for clip in group_clips)
+        gain = min(10 ** (-30 / 20), 0.98 / peak)
+        for index, row in group:
+            yield key, index, row, takes[index], [clip * gain for clip in normalized[index]]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('matrix', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--match-sweep-at', type=float, metavar='STEP',
+                        help='Match each lane at this step and preserve level changes across the sweep')
+    args = parser.parse_args()
+    matrix_data = args.matrix.read_bytes()
+    rows = json.loads(matrix_data)
+    if not rows:
+        parser.error('The comparison matrix is empty')
+    if args.match_sweep_at is not None and not isfinite(args.match_sweep_at):
+        parser.error('The anchor step must be finite')
+    args.output.mkdir(parents=True, exist_ok=False)
+    random = SystemRandom()
+    page = ['''<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instrument listening test</title>
+<style>
+body { font: 1rem system-ui; background: #181919; color: #fff5e0;
+       max-width: 48rem; margin: 3rem auto; padding: 0 1rem; }
+section { border-top: 1px solid #777; padding: 1rem 0; }
+button, summary { cursor: pointer; }
+button { font: inherit; margin: .25rem; padding: .5rem; }
+audio { position: sticky; top: .5rem; width: 100%; }
+</style>
+<h1>Instrument listening test</h1>
+<p>Play the reference and pick the closest take in each row before revealing the labels.
+One hidden take is another reference recording.
+Export your choices before revealing the labels to save a blind ballot locally.</p>
+<audio controls aria-label="Selected take"></audio>
+<p id="status" role="status"></p>
+<button type="button" id="export">Export choices</button>
+''']
+    level_note = ('Sustain levels are matched within each row.' if args.match_sweep_at is None else
+                  f'Each lane is matched at sweep step {args.match_sweep_at:g}. '
+                  'Take numbers stay fixed within a sweep. Rows outside sweeps are matched individually.')
+    page.append(f'<p>{level_note}</p>')
+    mappings = {}
+    sections = {}
+    group_ids, reveal_groups = {}, {}
+    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random):
+        reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
+        page_body = []
+        heading = escape(str(row['name']))
+        page_body.append(f'<section><h2>{heading} · MIDI {escape(str(row["note"]))}</h2>')
+        reveals = []
+        options = []
+        mappings[index] = [dict(label=label, reference_repeat=is_repeat)
+                           for label, _, _, is_repeat in takes[1:]]
+        for lane, ((label, _, _, _), clip) in enumerate(zip(takes, clips)):
+            name = label if lane == 0 else f'Take {lane}'
+            filename = f'{index}-{lane}.wav'
+            sf.write(args.output / filename, clip, 48000, subtype='PCM_24')
+            page_body.append(f'<button type="button" data-src="{filename}">{escape(name)}</button>')
+            if lane:
+                options.append(f'<option value="{lane}">{name}</option>')
+                reveals.append(f'<li>{name} · {escape(label)}</li>')
+        page_body.append('<p><label>Closest to reference <select><option value="">Choose a take</option>'
+                    + ''.join(options) + '</select></label></p>')
+        page_body.append('<details><summary>Reveal labels</summary><ul>'
+                    + ''.join(reveals) + '</ul></details></section>')
+        sections[index] = '\n'.join(page_body)
+    page.extend(sections[index] for index in range(1, len(rows) + 1))
+    metadata = dict(matrix_sha256=sha256(matrix_data).hexdigest(),
+                    sweep_anchor=args.match_sweep_at,
+                    reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
+                    take_order=[mappings[index] for index in range(1, len(rows) + 1)])
+    page.append('<script type="application/json" id="session">'
+                + json.dumps(metadata).replace('<', r'\u003c') + '</script>')
+    page.append('''<script>
+const player = document.querySelector('audio');
+const status = document.querySelector('#status');
+const session = JSON.parse(document.querySelector('#session').textContent);
+const sections = [...document.querySelectorAll('section')];
+const choices = sections.map(section => section.querySelector('select'));
+const reveals = sections.map(section => section.querySelector('details'));
+for (const [index, reveal] of reveals.entries()) {
+  reveal.addEventListener('toggle', () => {
+    if (!reveal.open) return;
+    for (const [other, choice] of choices.entries()) {
+      if (session.reveal_groups[index] === session.reveal_groups[other]) choice.disabled = true;
+    }
+  });
+}
+document.querySelector('#export').addEventListener('click', () => {
+  const rows = sections.map((section, index) => {
+    const lane = Number(choices[index].value);
+    return {
+      row: index + 1,
+      title: section.querySelector('h2').textContent,
+      choice: lane || null,
+      selected: session.take_order[index][lane - 1] ?? null,
+      revealed: choices[index].disabled || reveals.some((reveal, other) =>
+        session.reveal_groups[index] === session.reveal_groups[other] && reveal.open),
+    };
+  });
+  const ballot = {schema_version: 1, matrix_sha256: session.matrix_sha256,
+                  sweep_anchor: session.sweep_anchor, rows};
+  const blob = new Blob([JSON.stringify(ballot, null, 2) + '\\n'], {type: 'application/json'});
+  const download = document.createElement('a');
+  download.href = URL.createObjectURL(blob);
+  download.download = 'listening-ballot.json';
+  download.click();
+  setTimeout(() => URL.revokeObjectURL(download.href), 1000);
+});
+for (const button of document.querySelectorAll('button[data-src]')) {
+  button.addEventListener('click', () => {
+    player.src = button.dataset.src;
+    status.textContent = button.closest('section').querySelector('h2').textContent
+      + ' · ' + button.textContent;
+    player.play().catch(error => { if (error.name !== 'AbortError') {
+      status.textContent = 'Unable to play ' + button.textContent;
+    } });
+  });
+}
+</script></html>''')
+    (args.output / 'index.html').write_text('\n'.join(page), encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()

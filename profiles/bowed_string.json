@@ -11,8 +11,8 @@
   },
   "performance": {
     "pedal": {
-      "status": "unavailable",
-      "reason": "No pedal mapping is exposed by this processor."
+      "status": "implemented",
+      "parameter": "expression"
     }
   },
   "qualification": [
@@ -92,7 +92,7 @@
       "range": {
         "min": 0,
         "max": 100,
-        "default": 40,
+        "default": 20,
         "unit": "%"
       },
       "binding": "kBowForce",
@@ -112,15 +112,75 @@
       },
       "binding": "kBowPosition",
       "status": "implemented"
+    },
+    {
+      "id": "vibrato",
+      "hostId": 6,
+      "name": "Vibrato",
+      "group": "Expression",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "unit": "%"
+      },
+      "binding": "kBowVibrato",
+      "status": "implemented"
+    },
+    {
+      "id": "vibrato_speed",
+      "hostId": 7,
+      "name": "Vibrato Speed",
+      "group": "Expression",
+      "kind": "continuous",
+      "range": {
+        "min": 1.8,
+        "max": 9,
+        "default": 5.4,
+        "unit": "Hz"
+      },
+      "binding": "kBowVibratoRate",
+      "status": "implemented"
+    },
+    {
+      "id": "portamento",
+      "hostId": 8,
+      "name": "Portamento",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 400,
+        "default": 0,
+        "unit": "ms"
+      },
+      "binding": "kBowPortamento",
+      "status": "implemented"
+    },
+    {
+      "id": "expression",
+      "hostId": 9,
+      "name": "Expression",
+      "group": "Expression",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 60,
+        "unit": "%"
+      },
+      "binding": "kBowExpression",
+      "status": "implemented"
     }
   ],
   "layout": {
     "controls": [
-      "level",
-      "tune",
-      "decay",
-      "tone",
-      "bow_force"
+      "bow_force",
+      "bow_position",
+      "vibrato",
+      "vibrato_speed",
+      "portamento"
     ]
   },
   "stage": {

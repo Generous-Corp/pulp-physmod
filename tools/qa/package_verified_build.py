@@ -1,0 +1,174 @@
+"""Stage a macOS installer from verified imported standalone apps."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+from physical_studio_qa import artifact_gate, imported_editor_gates, imported_editors, payload_manifest
+
+
+def verify_package_payload(package, staged_root, expanded):
+    """Compare installed paths and bytes after expanding a flat or product archive."""
+    subprocess.run(['pkgutil', '--expand-full', str(package), str(expanded)], check=True)
+    components = sorted(expanded.glob('*.pkg/PackageInfo'))
+    if (expanded / 'PackageInfo').is_file():
+        components.append(expanded / 'PackageInfo')
+    if not components:
+        raise ValueError('The installer contains no component metadata')
+
+    installed = {}
+    extracted_apps = {}
+    for info in components:
+        location = PurePosixPath(ET.parse(info).getroot().get('install-location', '/'))
+        if not location.is_absolute() or '..' in location.parts:
+            raise ValueError(f'Invalid install location in {info.parent.name}: {location}')
+        prefix = location.relative_to(location.anchor)
+        for name, identity in payload_manifest(info.parent / 'Payload').items():
+            path = (prefix / name).as_posix()
+            if path in installed:
+                raise ValueError(f'Two components install the same path: {path}')
+            installed[path] = identity
+            parts = PurePosixPath(path).parts
+            if len(parts) == 4 and parts[0] == 'Applications' and parts[2:] == ('Contents', 'Info.plist'):
+                extracted_apps[Path(parts[1]).stem] = (info.parent / 'Payload' / name).parent.parent
+
+    expected = payload_manifest(staged_root, omit_finder_metadata=True)
+    if installed != expected:
+        mismatch = sorted(key for key in installed.keys() | expected.keys()
+                          if installed.get(key) != expected.get(key))
+        raise ValueError(f'Expanded payload differs from staging: {mismatch[:10]}')
+    print(f'Verified {len(installed)} files and symlinks in expanded payload')
+    return extracted_apps
+
+
+def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
+    pulp = os.environ.get('PULP_REPO')
+    if not pulp:
+        raise ValueError('PULP_REPO must point to the checkout with the combined installer recipe')
+    recipe = Path(pulp).resolve() / 'tools/scripts/build_combined_installer.sh'
+    if not recipe.is_file():
+        raise ValueError(f'Missing combined installer recipe: {recipe}')
+    release = scratch / 'signed'
+    command = [
+        'bash', str(recipe), '--name', 'PulpPhysmod', '--version', version,
+        '--sign-identity', args.sign_app, '--installer-identity', args.sign_installer,
+        '--out', str(release), '--keep-symbols',
+    ]
+    if not args.notarize:
+        command.append('--no-notarize')
+    for item in plugins:
+        kind = item['format']
+        bundle = root / 'Library/Audio/Plug-Ins' / destinations[kind] / Path(item['bundle']).name
+        command.extend(['--plugin', kind.lower(), str(bundle)])
+    for source, _ in apps:
+        command.extend(['--app-for', source.stem, f'{source.stem} standalone',
+                        str(root / 'Applications' / source.name)])
+    subprocess.run(command, check=True)
+    package = release / f'PulpPhysmod-{version}.pkg'
+    subprocess.run(['pkgutil', '--check-signature', str(package)], check=True)
+    if args.notarize:
+        subprocess.run(['xcrun', 'stapler', 'validate', str(package)], check=True)
+    return package
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('build', 'receipt', 'output'):
+        parser.add_argument(name, type=lambda value: Path(value).resolve())
+    parser.add_argument('--sign-app')
+    parser.add_argument('--sign-installer')
+    parser.add_argument('--notarize', action='store_true')
+    parser.add_argument('--runtime-evidence', type=lambda value: Path(value).resolve())
+    args = parser.parse_args()
+    build, receipt_path, output = args.build, args.receipt, args.output
+    signing = bool(args.sign_app and args.sign_installer)
+    if bool(args.sign_app) != bool(args.sign_installer) or (args.notarize and not signing):
+        parser.error('Signing and notarization require both signing identities')
+    receipt = json.loads(receipt_path.read_text())
+    if receipt.get('status') != 'pass' or Path(receipt['build']) != build:
+        raise ValueError('Expected a passing standalone receipt for this build directory')
+    if output.exists():
+        raise FileExistsError(output)
+    if signing:
+        cache = (build / 'CMakeCache.txt').read_text().splitlines()
+        if 'PULP_SDK_DISTRIBUTION_ELIGIBLE:INTERNAL=TRUE' not in cache:
+            raise ValueError('Signing requires a distribution-eligible Pulp SDK build')
+    gates = {gate['name']: gate for gate in receipt['gates']}
+    plugins = [item for item in artifact_gate(build)['present'] if item['format'] != 'standalone']
+    editors = imported_editors(build)
+    expected = {(kind, name) for name in (*editors, 'VaDrum')
+                for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
+    if {(item['format'], item['instrument']) for item in plugins} != expected:
+        raise ValueError('Build is missing one or more expected plug-in bundles')
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    apps = []
+    version = None
+    for name, (directory, script) in editors.items():
+        gate = gates[f'native-imported-editor-{name}']
+        app = build / directory / f'{name}.app'
+        contents = app / 'Contents'
+        manifest = gate.get('bundle_manifest', {})
+        required = {f'Contents/MacOS/{name}', f'Contents/Resources/{script}', 'Contents/Info.plist'}
+        if gate['status'] != 'pass' or not required.issubset(manifest):
+            raise ValueError(f'Missing complete standalone verification for {name}')
+        if payload_manifest(app, omit_finder_metadata=True) != manifest:
+            raise ValueError(f'Packaged editor changed after verification: {name}')
+        plist = plistlib.loads((contents/'Info.plist').read_bytes())
+        current = plist['CFBundleShortVersionString']
+        if version and current != version:
+            raise ValueError(f'Version mismatch for {name}: {current} vs {version}')
+        version = current
+        apps.append((app, manifest))
+
+    destinations = {'AU': 'Components', 'CLAP': 'CLAP', 'VST3': 'VST3'}
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix='physmod-package-', dir=output.parent) as scratch:
+        root = Path(scratch)/'root'
+        for source, manifest in apps:
+            target = root/'Applications'/source.name
+            subprocess.run(['ditto', '--norsrc', str(source), str(target)], check=True)
+            if payload_manifest(target, omit_finder_metadata=True) != manifest:
+                raise ValueError(f'Staged copy does not match verified app: {source.name}')
+        for item in plugins:
+            source = Path(item['bundle'])
+            target = root/'Library/Audio/Plug-Ins'/destinations[item['format']]/source.name
+            subprocess.run(['ditto', '--norsrc', str(source), str(target)], check=True)
+        subprocess.run(['xattr', '-rc', str(root)], check=True)
+        if signing:
+            package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)
+        else:
+            package = Path(scratch)/'payload.pkg'
+            subprocess.run(['pkgbuild', '--root', str(root),
+                            '--filter', r'(^|/)\._.*$', '--filter', r'(^|/)\.DS_Store$',
+                            '--identifier', 'com.pulp.physmod', '--version', version,
+                            '--install-location', '/', str(package)], check=True)
+        # The canonical recipe signs the copies under root in place. Compare
+        # the package with those signed bytes before exposing the artifact.
+        extracted_apps = verify_package_payload(package, root, Path(scratch) / 'expanded')
+        if args.runtime_evidence:
+            evidence = args.runtime_evidence
+            evidence.mkdir(parents=True, exist_ok=False)
+            checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
+                                          require_library_trace=not signing)
+            (evidence / 'receipt.json').write_text(json.dumps({
+                'package_sha256': digest(package), 'gates': checks,
+            }, indent=2) + '\n')
+            failed = [gate['name'] for gate in checks if gate['status'] != 'pass']
+            if failed:
+                raise ValueError('Extracted runtime verification failed: ' + ', '.join(failed))
+        # The temporary directory shares the destination filesystem, so a hard
+        # link publishes a complete file atomically without overwriting one.
+        os.link(package, output)
+    print(f'{output} {output.stat().st_size} bytes SHA-256 {digest(output)}')
+
+
+if __name__ == '__main__':
+    main()

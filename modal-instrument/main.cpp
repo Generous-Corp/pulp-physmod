@@ -1,3 +1,10 @@
+#if defined(PHYSMOD_MODAL_USE_VELLUM)
+int run_modal(int argc, char** argv);
+
+int main(int argc, char** argv) {
+    return run_modal(argc, argv);
+}
+#else
 #include "modal_instrument.hpp"
 #include <pulp/format/standalone.hpp>
 #include <pulp/runtime/log.hpp>
@@ -22,3 +29,4 @@ int main() {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+#endif

@@ -77,6 +77,9 @@ public:
         const auto n = static_cast<std::size_t>(std::max(max_modes, 1));
         rc_.resize(n);  // AlignedBufferT::resize zero-initializes
         rs_.resize(n);
+        nominal_w_.resize(n);
+        radius_.resize(n);
+        coupling_.resize(n);
         cos_w_.resize(n);
         sin_w_.resize(n);
         inj_s_.resize(n);
@@ -93,6 +96,7 @@ public:
         pulse_len_ = 0;
         pulse_pos_ = 0;
         ring_remaining_ = 0;
+        damper_remaining_ = 0;
         active_ = false;
         contact_enabled_ = false;
         gap_ = 1.0e30;
@@ -119,6 +123,7 @@ public:
         const int count = static_cast<int>(
             std::min<std::size_t>(modes.size(), static_cast<std::size_t>(max_modes_)));
         const double fs = sample_rate_;
+        pitch_ratio_ = 1.0;
         double g = 0.0, gp = 0.0;
         for (int m = 0; m < count; ++m) {
             const auto i = static_cast<std::size_t>(m);
@@ -132,6 +137,9 @@ public:
             const double ws = i < strike_w.size() ? static_cast<double>(strike_w[i]) : 1.0;
             const double wp = i < pickup_w.size() ? static_cast<double>(pickup_w[i]) : 1.0;
             const double wc = i < contact_w.size() ? static_cast<double>(contact_w[i]) : 0.0;
+            nominal_w_[i] = w;
+            radius_[i] = r;
+            coupling_[i] = coupling;
             rc_[i] = static_cast<float>(r * cw);
             rs_[i] = static_cast<float>(r * sw);
             cos_w_[i] = static_cast<float>(cw);
@@ -176,14 +184,21 @@ public:
         pulse_len_ = n;
         pulse_pos_ = 0;
         active_ = true;
+        damper_remaining_ = 0;
         ring_remaining_ =
             static_cast<int64_t>(max_t60_s * 2.5 * sample_rate_) + pulse_len_;
+    }
+
+    void damp() noexcept {
+        if (!active_ || damper_remaining_ > 0) return;
+        damper_length_ = std::max(1, static_cast<int>(0.18 * sample_rate_));
+        damper_remaining_ = damper_length_;
     }
 
     /// Render @p count samples into @p out (accumulating). Drains any armed
     /// strike pulse, advances the modal bank, resolves the contact each sample,
     /// and counts down the active time.
-    void render(float* out, int count) {
+    void render(float* out, int count, float gain = 1.0f) {
         if (!active_ || count <= 0 || mode_count_ <= 0) {
             if (active_ && count > 0) {
                 ring_remaining_ -= count;
@@ -245,7 +260,16 @@ public:
                     v_[static_cast<std::size_t>(m)] = vs_[static_cast<std::size_t>(m)];
                 }
             }
-            out[i] += static_cast<float>(opred + gp_ * fc);
+            const float sample = static_cast<float>(opred + gp_ * fc);
+            if (damper_remaining_ > 0) {
+                out[i] += gain * sample * (static_cast<float>(damper_remaining_) / damper_length_);
+                if (--damper_remaining_ == 0) {
+                    reset();
+                    return;
+                }
+            } else {
+                out[i] += gain * sample;
+            }
         }
 
         for (int m = 0; m < mc; ++m) {
@@ -263,7 +287,28 @@ public:
         pulse_len_ = 0;
         pulse_pos_ = 0;
         ring_remaining_ = 0;
+        damper_remaining_ = 0;
         active_ = false;
+    }
+
+    // Change modal rotation while preserving the current displacement state.
+    void set_pitch_ratio(double ratio) noexcept {
+        if (!active_ || ratio == pitch_ratio_) return;
+        pitch_ratio_ = ratio;
+        g_ = gp_ = 0.0;
+        for (int m = 0; m < mode_count_; ++m) {
+            const auto i = static_cast<std::size_t>(m);
+            const double angle = std::min(nominal_w_[i] * ratio, 0.98 * 3.14159265358979323846);
+            const double cosine = std::cos(angle);
+            const double sine = std::sin(angle);
+            rc_[i] = static_cast<float>(radius_[i] * cosine);
+            rs_[i] = static_cast<float>(radius_[i] * sine);
+            cos_w_[i] = static_cast<float>(cosine);
+            sin_w_[i] = static_cast<float>(sine);
+            const double contact = w_c_[i];
+            g_ += coupling_[i] * contact * contact * sine;
+            gp_ += coupling_[i] * contact * w_p_[i] * sine;
+        }
     }
 
     bool active() const noexcept { return active_; }
@@ -273,11 +318,15 @@ public:
     double contact_gain() const noexcept { return g_; }
 
 private:
+    std::vector<double> nominal_w_, radius_, coupling_;
+    double pitch_ratio_ = 1.0;
     signal::AlignedBufferT<float> rc_, rs_, cos_w_, sin_w_;
     signal::AlignedBufferT<float> inj_s_, inj_c_, w_p_, w_c_;
     signal::AlignedBufferT<float> u_, v_, us_, vs_;
     std::vector<float> pulse_;
 
+    int damper_length_ = 1;
+    int damper_remaining_ = 0;
     double sample_rate_ = 48000.0;
     double gap_ = 1.0e30;
     double k_ = 0.0;

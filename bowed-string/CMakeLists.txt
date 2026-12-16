@@ -39,6 +39,83 @@ target_link_libraries(BowedString_Core INTERFACE BowedStringAssets)
 # dependency.
 target_link_libraries(BowedString_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET})
 
+if(PHYSMOD_VELLUM_BUNDLE)
+    if(NOT APPLE)
+        message(FATAL_ERROR "The embedded BowedString Vellum editor requires macOS")
+    endif()
+    find_package(Vellum CONFIG REQUIRED)
+    if(NOT TARGET Vellum::ApplicationHost OR NOT IS_DIRECTORY "${Vellum_FONT_DIR}")
+        message(FATAL_ERROR "Vellum SDK must provide ApplicationHost and its packaged fonts")
+    endif()
+    get_filename_component(_vellum_bundle "${PHYSMOD_VELLUM_BUNDLE}" ABSOLUTE)
+    foreach(_resource IN ITEMS "${_vellum_bundle}" "${_vellum_bundle}.snapshot.json")
+        if(NOT EXISTS "${_resource}")
+            message(FATAL_ERROR "Missing Vellum editor resource: ${_resource}")
+        endif()
+    endforeach()
+    target_sources(BowedString_Standalone PRIVATE vellum_editor.mm)
+    set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_target_properties(BowedString_Standalone PROPERTIES OBJCXX_STANDARD 20
+        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+    target_compile_definitions(BowedString_Standalone PRIVATE PHYSMOD_VELLUM_EDITOR=1)
+    target_link_libraries(BowedString_Standalone PRIVATE Vellum::ApplicationHost)
+    add_custom_command(TARGET BowedString_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources"
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Frameworks"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}"
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/vellum/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_vellum_bundle}"
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/physical-studio.js"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_vellum_bundle}.snapshot.json"
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/physical-studio.snapshot.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+            "$<TARGET_FILE:Vellum::SkiaDawnProvider>"
+            "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Frameworks"
+        VERBATIM)
+    if(EXISTS "${_vellum_bundle}.images.json")
+        add_custom_command(TARGET BowedString_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_vellum_bundle}.images.json"
+                "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/physical-studio.js.images.json"
+            VERBATIM)
+    else()
+        add_custom_command(TARGET BowedString_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f
+                "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/physical-studio.js.images.json"
+            VERBATIM)
+    endif()
+    set_property(TARGET BowedString_Standalone APPEND PROPERTY LINK_DEPENDS
+        "${_vellum_bundle};${_vellum_bundle}.snapshot.json")
+    if(EXISTS "${_vellum_bundle}.images.json")
+        set_property(TARGET BowedString_Standalone APPEND PROPERTY LINK_DEPENDS
+            "${_vellum_bundle}.images.json")
+    endif()
+    foreach(_profile IN ITEMS violin viola double-bass)
+        foreach(_suffix IN ITEMS ".js" ".js.snapshot.json" ".js.images.json")
+            set(_resource_suffix "${_suffix}")
+            if(_suffix STREQUAL ".js.snapshot.json")
+                set(_resource_suffix ".snapshot.json")
+            endif()
+            set(_destination "$<TARGET_BUNDLE_DIR:BowedString_Standalone>/Contents/Resources/physical-studio-${_profile}${_resource_suffix}")
+            if(PHYSMOD_VELLUM_STRING_BUNDLES)
+                set(_variant "${PHYSMOD_VELLUM_STRING_BUNDLES}/${_profile}${_suffix}")
+                if(NOT EXISTS "${_variant}")
+                    message(FATAL_ERROR "Missing Vellum instrument resource: ${_variant}")
+                endif()
+                add_custom_command(TARGET BowedString_Standalone POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_variant}" "${_destination}"
+                    VERBATIM)
+                set_property(TARGET BowedString_Standalone APPEND PROPERTY LINK_DEPENDS "${_variant}")
+            else()
+                add_custom_command(TARGET BowedString_Standalone POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E rm -f "${_destination}" VERBATIM)
+            endif()
+        endforeach()
+    endforeach()
+
+endif()
+
 if(PULP_HAS_CLAP AND APPLE)
     add_test(
         NAME clap-dlopen-BowedString

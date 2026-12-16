@@ -15,6 +15,7 @@
 
 #include <array>
 #include <fstream>
+#include <limits>
 
 #include "va-drum/va_drum.hpp"
 #include "pulp-kit/pulp_kit.hpp"
@@ -118,22 +119,18 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     editor->set_bounds({0, 0, 1280, 800});
     editor->layout_children();
 
-    // The browser-faithful surface supplies the artwork. Five transparent
-    // native knobs own the authored control positions and the DSP bindings.
-    for (int id = 0; id < 5; ++id)
-        REQUIRE(find_view(*editor, "imported-control:" + std::to_string(id)) != nullptr);
-    REQUIRE(count_knobs(*editor) == 6);
-    auto* level_knob = dynamic_cast<pulp::view::Knob*>(
-        find_view(*editor, "imported-control:0"));
-    REQUIRE(level_knob != nullptr);
+    REQUIRE(count_knobs(*editor) == 2);
+    auto* pressure = dynamic_cast<pulp::view::Knob*>(
+        find_view(*editor, "imported-control:4"));
+    REQUIRE(pressure != nullptr);
+    REQUIRE(editor->hit_test({89.0f, 569.0f}) == pressure);
+    const float pressure_before = store.get_normalized(kBowForce);
     const float level_before = store.get_normalized(kBowLevel);
-    level_knob->on_mouse_down({level_knob->bounds().width * 0.5f,
-                               level_knob->bounds().height * 0.5f});
-    level_knob->on_mouse_drag({level_knob->bounds().width * 0.5f,
-                               level_knob->bounds().height * 0.1f});
-    level_knob->on_mouse_up({level_knob->bounds().width * 0.5f,
-                             level_knob->bounds().height * 0.1f});
-    CHECK(store.get_normalized(kBowLevel) > level_before);
+    pressure->on_mouse_down({30.0f, 30.0f});
+    pressure->on_mouse_drag({30.0f, 5.0f});
+    pressure->on_mouse_up({30.0f, 5.0f});
+    CHECK(store.get_normalized(kBowForce) > pressure_before);
+    CHECK(store.get_normalized(kBowLevel) == level_before);
     auto* keyboard = dynamic_cast<pulp::view::MidiKeyboard*>(
         find_view(*editor, "performance-keyboard"));
     REQUIRE(keyboard != nullptr);
@@ -148,10 +145,218 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     pulp::view::MouseEvent press;
     press.phase = pulp::view::MousePhase::press;
     press.is_down = true;
-    press.position = {720, 80};
+    press.position = {675, 180};
     stage->on_mouse_event(press);
     REQUIRE(store.get_normalized(pulp::examples::kBowPosition) > 0.7f);
-    REQUIRE(store.get_normalized(pulp::examples::kBowForce) > 0.7f);
+    REQUIRE(store.get_normalized(pulp::examples::kBowForce) > 0.6f);
+}
+
+TEST_CASE("Cello stage releases the same string after a bow drag",
+          "[instrument][bowed-string][editor]") {
+    pulp::state::StateStore store;
+    pulp::examples::BowedStringInstrument instrument;
+    instrument.define_parameters(store);
+    std::vector<int> events;
+    pulp::examples::physical_studio_ui::StageGestureView stage(
+        store, pulp::examples::kBowPosition, pulp::examples::kBowForce,
+        [&](int note, float) { events.push_back(note); },
+        [&](int note) { events.push_back(-note); });
+    stage.set_bounds({0, 0, 900, 460});
+    pulp::view::MouseEvent event;
+    event.phase = pulp::view::MousePhase::press;
+    event.is_down = true;
+    event.position = {675, 180};
+    stage.on_mouse_event(event);
+    REQUIRE(events == std::vector<int>{57});
+    event.position = {675, 260};
+    stage.on_mouse_event(event);
+    event.phase = pulp::view::MousePhase::release;
+    event.is_down = false;
+    stage.on_mouse_event(event);
+    CHECK((events == std::vector<int>{57, -57}));
+}
+
+TEST_CASE("BowedString stage bow reaches the processor without external MIDI",
+          "[instrument][bowed-string][editor]") {
+    pulp::state::StateStore store;
+    pulp::examples::BowedStringInstrument instrument;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+    pulp::format::PrepareContext prepare;
+    prepare.sample_rate = kFs;
+    prepare.max_buffer_size = kBlock;
+    instrument.prepare(prepare);
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+    editor->layout_children();
+
+    std::array<float, kBlock> left{}, right{}, zero{};
+    float* channels[] = {left.data(), right.data()};
+    const float* inputs[] = {zero.data(), zero.data()};
+    pulp::audio::BufferView<float> output(channels, 2, kBlock);
+    pulp::audio::BufferView<const float> input(inputs, 2, kBlock);
+    pulp::format::ProcessContext context;
+    context.sample_rate = kFs;
+    context.num_samples = kBlock;
+    auto sample_peak = [&](int blocks) {
+        float maximum = 0.0f;
+        for (int i = 0; i < blocks; ++i) {
+            pulp::midi::MidiBuffer midi_in, midi_out;
+            instrument.process(output, input, midi_in, midi_out, context);
+            for (float sample : left) {
+                REQUIRE(std::isfinite(sample));
+                maximum = std::max(maximum, std::abs(sample));
+            }
+        }
+        return maximum;
+    };
+    CHECK(sample_peak(1) == 0.0f);
+
+    const pulp::view::Point contact{855.0f, 300.0f};
+    auto* stage = editor->hit_test(contact);
+    REQUIRE(stage != nullptr);
+    REQUIRE(stage->id() == "stage-gesture");
+    pulp::view::MouseEvent event;
+    event.position = {contact.x - stage->bounds().x, contact.y - stage->bounds().y};
+    event.phase = pulp::view::MousePhase::press;
+    event.is_down = true;
+    stage->on_mouse_event(event);
+    CHECK(sample_peak(100) > 0.001f);
+    event.phase = pulp::view::MousePhase::release;
+    event.is_down = false;
+    stage->on_mouse_event(event);
+    sample_peak(750);
+    CHECK(sample_peak(16) < 0.001f);
+}
+
+TEST_CASE("BowedString pressure drag changes audio from the editor keyboard",
+          "[instrument][bowed-string][editor]") {
+    using namespace pulp::examples;
+    auto record = [](bool drag, std::optional<float> reference_pressure = std::nullopt) {
+        pulp::state::StateStore store;
+        BowedStringInstrument instrument;
+        instrument.set_state_store(&store);
+        instrument.define_parameters(store);
+        store.set_normalized(kBowForce, reference_pressure.value_or(0.55f));
+        pulp::format::PrepareContext prepare;
+        prepare.sample_rate = kFs;
+        prepare.max_buffer_size = kBlock;
+        instrument.prepare(prepare);
+
+        auto editor = instrument.create_view();
+        REQUIRE(editor != nullptr);
+        editor->layout_children();
+        if (drag) {
+            const pulp::view::Point start{89.0f, 569.0f};
+            auto* knob = editor->hit_test(start);
+            REQUIRE(knob != nullptr);
+            REQUIRE(knob->id() == "imported-control:4");
+            const auto bounds = knob->bounds();
+            const pulp::view::Point local{start.x - bounds.x, start.y - bounds.y};
+            const pulp::view::Point end{local.x, local.y - 40.0f};
+            knob->on_mouse_down(local);
+            knob->on_mouse_drag(end);
+            knob->on_mouse_up(end);
+        }
+        const auto pressure = store.get_normalized(kBowForce);
+
+        std::array<float, kBlock> left{}, right{};
+        float* channels[] = {left.data(), right.data()};
+        pulp::audio::BufferView<float> output(channels, 2, kBlock);
+        const pulp::audio::BufferView<const float> input(nullptr, 0, kBlock);
+        pulp::format::ProcessContext context;
+        context.sample_rate = kFs;
+        context.num_samples = kBlock;
+        auto process = [&] {
+            pulp::midi::MidiBuffer midi_in, midi_out;
+            instrument.process(output, input, midi_in, midi_out, context);
+        };
+
+        pulp::view::KeyEvent key;
+        key.key = pulp::view::KeyCode::a;
+        key.is_down = true;
+        REQUIRE(editor->on_key_event(key));
+        std::vector<float> sustained;
+        sustained.reserve(192 * kBlock);
+        for (int block = 0; block < 192; ++block) {
+            process();
+            sustained.insert(sustained.end(), left.begin(), left.end());
+        }
+        key.is_down = false;
+        REQUIRE(editor->on_key_event(key));
+        for (int block = 0; block < 766; ++block) process();
+        REQUIRE(std::all_of(left.begin(), left.end(),
+                           [](float sample) { return std::abs(sample) < 0.001f; }));
+        return std::pair{pressure, std::move(sustained)};
+    };
+
+    const auto [idle_pressure, idle_audio] = record(false);
+    const auto [dragged_pressure, dragged_audio] = record(true);
+    CHECK(idle_pressure == Catch::Approx(0.55f));
+    REQUIRE(dragged_pressure == Catch::Approx(0.75f));
+    REQUIRE(all_finite(dragged_audio));
+    REQUIRE(peak(dragged_audio) > 0.001);
+    CHECK(estimate_f0(dragged_audio, 0.16, 0.45, 100.0, 160.0) ==
+          Catch::Approx(130.8128).margin(3.0));
+    CHECK(dragged_audio != idle_audio);
+    const auto [reference_pressure, reference_audio] = record(false, dragged_pressure);
+    CHECK(reference_pressure == dragged_pressure);
+    CHECK(dragged_audio == reference_audio);
+}
+
+TEST_CASE("BowedString routes the visible Pro Studio button through hit testing",
+          "[instrument][bowed-string][editor]") {
+    pulp::examples::BowedStringInstrument instrument;
+    pulp::state::StateStore store;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+    editor->set_bounds({0, 0, 1280, 800});
+    editor->layout_children();
+
+    auto* button = find_view(*editor, "imported-pro");
+    REQUIRE(button != nullptr);
+    // Center of the button in the imported 1280 x 800 frame.
+    REQUIRE(editor->hit_test({1210.0f, 26.0f}) == button);
+    const pulp::view::Point local{1210.0f - button->bounds().x, 26.0f - button->bounds().y};
+    button->on_mouse_down(local);
+    button->on_mouse_up(local);
+    const auto& studio =
+        dynamic_cast<const pulp::examples::physical_studio_ui::InstrumentEditor&>(*editor);
+    CHECK(studio.ui_state().mode == "pro");
+    CHECK(editor->hit_test({1210.0f, 26.0f}) == button);
+}
+
+TEST_CASE("BowedString input keyboard does not repaint the imported keys",
+          "[instrument][bowed-string][editor]") {
+    pulp::state::StateStore store;
+    pulp::examples::BowedStringInstrument instrument;
+    instrument.set_state_store(&store);
+    instrument.define_parameters(store);
+    auto editor = instrument.create_view();
+    REQUIRE(editor != nullptr);
+    editor->layout_children();
+    auto* keyboard = find_view(*editor, "performance-keyboard");
+    REQUIRE(keyboard != nullptr);
+    REQUIRE(keyboard->visible());
+    REQUIRE(editor->hit_test({170.0f, 690.0f}) == keyboard);
+    REQUIRE(editor->hit_test({1240.0f, 760.0f}) == keyboard);
+    CHECK(editor->hit_test({170.0f, 790.0f}) != keyboard);
+    auto* midi_keyboard = dynamic_cast<pulp::view::MidiKeyboard*>(keyboard);
+    REQUIRE(midi_keyboard != nullptr);
+    CHECK(midi_keyboard->first_note() == 36);
+    CHECK(midi_keyboard->last_note() == 84);
+
+    auto render = [&] {
+        return pulp::view::render_to_png(
+            *editor, 1280, 800, 1.0f, pulp::view::ScreenshotBackend::skia);
+    };
+    const auto with_input = render();
+    REQUIRE(with_input.size() > 1000);
+    keyboard->set_visible(false);
+    const auto without_input = render();
+    CHECK(with_input == without_input);
 }
 
 TEST_CASE("BowedString imported surface keeps authored geometry under resize",
@@ -171,13 +376,13 @@ TEST_CASE("BowedString imported surface keeps authored geometry under resize",
     editor->layout_children();
     const auto source_keyboard = find_view(*editor, "performance-keyboard")->bounds();
     const auto source_stage = find_view(*editor, "stage-gesture")->bounds();
-    const auto source_knob = find_view(*editor, "imported-control:0")->bounds();
+    const auto source_knob = find_view(*editor, "imported-control:4")->bounds();
 
     editor->set_bounds({0, 0, 640, 400});
     editor->layout_children();
     const auto resized_keyboard = find_view(*editor, "performance-keyboard")->bounds();
     const auto resized_stage = find_view(*editor, "stage-gesture")->bounds();
-    const auto resized_knob = find_view(*editor, "imported-control:0")->bounds();
+    const auto resized_knob = find_view(*editor, "imported-control:4")->bounds();
 
     constexpr float scale = 0.5f;
     CHECK(resized_keyboard.x == Catch::Approx(source_keyboard.x * scale));
@@ -192,6 +397,36 @@ TEST_CASE("BowedString imported surface keeps authored geometry under resize",
     CHECK(resized_knob.y == Catch::Approx(source_knob.y * scale));
     CHECK(resized_knob.width == Catch::Approx(source_knob.width * scale));
     CHECK(resized_knob.height == Catch::Approx(source_knob.height * scale));
+}
+
+TEST_CASE("Imported cello musical typing starts at the authored C3",
+          "[instrument][bowed-string][editor][musical-typing]") {
+    pulp::state::StateStore store;
+    pulp::examples::BowedStringInstrument instrument;
+    instrument.define_parameters(store);
+    constexpr unsigned char imported_asset[] = {1};
+    std::vector<int> notes;
+    pulp::examples::physical_studio_ui::InstrumentEditor editor(
+        store, "Cello", {}, imported_asset, sizeof(imported_asset),
+        [&](int note, float) { notes.push_back(note); },
+        [&](int note) { notes.push_back(-note); });
+    pulp::view::View& root = editor;
+    pulp::view::KeyEvent event;
+    event.key = pulp::view::KeyCode::a;
+    event.is_down = true;
+    REQUIRE(root.on_key_event(event));
+    event.is_down = false;
+    REQUIRE(root.on_key_event(event));
+    CHECK((notes == std::vector<int>{48, -48}));
+    root.on_focus_changed(true);
+    REQUIRE(root.has_focus());
+    event.is_down = true;
+    REQUIRE(root.on_key_event(event));
+    root.on_focus_changed(false);
+    CHECK_FALSE(root.has_focus());
+    event.is_down = false;
+    REQUIRE(root.on_key_event(event));
+    CHECK((notes == std::vector<int>{48, -48, 48, -48}));
 }
 
 TEST_CASE("Physical Studio desktop typing keyboard maps QWERTY to notes",
@@ -292,6 +527,204 @@ TEST_CASE("BowedString responds to MIDI pitch bend without instability",
     REQUIRE(all_finite(shifted));
     REQUIRE(peak(shifted) > 1.0e-5);
     REQUIRE(peak(shifted) <= 1.0);
+}
+
+TEST_CASE("Initial bow projection leaves string sustain and release intact",
+          "[instrument][bowed-string][audio]") {
+    for (const int rate : {48000, 96000}) {
+        pulp::examples::BowedString reference;
+        pulp::examples::BowedString projected;
+        for (auto* voice : {&reference, &projected}) {
+            voice->prepare(rate);
+            voice->set_frequency(110.0);
+        }
+        reference.bow_on();
+        projected.bow_on(0.050);
+        double reference_energy = 0.0;
+        double projected_energy = 0.0;
+        double sustain_energy = 0.0;
+        bool same_after_rise = true;
+        for (int sample = 0; sample < rate / 4; ++sample) {
+            if (sample == rate / 8) {
+                reference.bow_off();
+                projected.bow_off();
+            }
+            const double dry = reference.process();
+            const double wet = projected.process();
+            if (sample < rate / 40) {
+                reference_energy += dry * dry;
+                projected_energy += wet * wet;
+            }
+            if (sample > rate / 20 + 1) {
+                same_after_rise &= dry == wet;
+                if (sample < rate / 8) sustain_energy += dry * dry;
+            }
+        }
+        REQUIRE(reference_energy > 0.0);
+        REQUIRE(projected_energy < reference_energy * 0.25);
+        REQUIRE(sustain_energy > 0.0);
+        REQUIRE(same_after_rise);
+    }
+}
+
+TEST_CASE("Cello strokes vary within a phrase and repeat on a fresh render", "[instrument][bowed-string][audio]") {
+    using namespace pulp::examples;
+    BowedStringInstrument instrument(BowedStringProfile::cello_section);
+    constexpr int rate = 48000;
+    constexpr int spacing = rate * 3;
+    auto release = pulp::midi::MidiEvent::note_off(0, 45, 0);
+    release.sample_offset = rate;
+    const auto phrase = [&](int block) {
+        return render(instrument, {{0, 45, 100}, {spacing, 45, 100}}, 4.0,
+                      {}, rate, block, {release});
+    };
+    const auto audio = phrase(128);
+    REQUIRE(all_finite(audio));
+    REQUIRE(audio == phrase(128));
+    const auto larger = phrase(512);
+    const auto mismatch = std::mismatch(audio.begin(), audio.end(), larger.begin(), larger.end());
+    INFO("First block-size mismatch at " << std::distance(audio.begin(), mismatch.first));
+    REQUIRE(mismatch.first == audio.end());
+    double difference = 0;
+    for (int i = rate / 4; i < rate; ++i)
+        difference += std::pow(audio[i] - audio[spacing + i], 2);
+    REQUIRE(std::sqrt(difference / (rate * 0.75)) > 0.0001);
+}
+
+TEST_CASE("Bowed playing styles change articulation", "[instrument][bowed-string][audio]") {
+    using namespace pulp::examples;
+    const auto take = [](BowPlayingStyle style) {
+        BowedStringInstrument instrument;
+        return render(instrument, {{0, 57, 100}}, 1.2,
+                      {{kBowPlayingStyle, static_cast<float>(style)}});
+    };
+    const auto arco = take(BowPlayingStyle::arco);
+    const auto pluck = take(BowPlayingStyle::pizzicato);
+    const auto tremolo = take(BowPlayingStyle::tremolo);
+    const auto harmonic = take(BowPlayingStyle::harmonics);
+    for (const auto* sound : {&arco, &pluck, &tremolo, &harmonic}) {
+        REQUIRE(all_finite(*sound));
+        REQUIRE(peak(*sound) > 0.01);
+    }
+    CHECK(estimate_f0(arco, 0.2, 0.6, 180., 260.) == Catch::Approx(220.).margin(2.));
+    CHECK(estimate_f0(harmonic, 0.2, 0.6, 380., 500.) == Catch::Approx(440.).margin(4.));
+    REQUIRE(tremolo != arco);
+    double pluck_tail = 0, arco_tail = 0, tremolo_delta = 0;
+    for (size_t i = arco.size() / 2; i < arco.size(); ++i) {
+        pluck_tail += pluck[i] * pluck[i];
+        arco_tail += arco[i] * arco[i];
+        tremolo_delta += std::pow(tremolo[i] - arco[i], 2);
+    }
+    CHECK(pluck_tail < arco_tail * 0.05);
+    CHECK(tremolo_delta > arco_tail * 0.1);
+}
+
+TEST_CASE("Pro bow controls change solo and section excitation", "[instrument][bowed-string][audio]") {
+    using namespace pulp::examples;
+    struct Sweep { decltype(kBowSpeed) id; float low, high; };
+    for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin_section}) {
+        for (const Sweep axis : {Sweep{kBowSpeed, 0.145f, 0.495f},
+                                 Sweep{kBowGrip, 0.15f, 0.85f},
+                                 Sweep{kBowAttack, 7.5f, 28.5f},
+                                 Sweep{kBowWidth, 9.6f, 26.4f},
+                                 Sweep{kBowChangeNoise, 15.0f, 85.0f}}) {
+            const auto take = [&](float value) {
+                BowedStringInstrument instrument(profile);
+                return render(instrument, {{0, 64, 100}}, 0.5, {{axis.id, value}});
+            };
+            const auto low = take(axis.low);
+            const auto high = take(axis.high);
+            REQUIRE(all_finite(low));
+            REQUIRE(all_finite(high));
+            REQUIRE(peak(low) > 0.001);
+            REQUIRE(peak(high) > 0.001);
+            REQUIRE(low == take(axis.low));
+            const auto difference = [&](size_t start, size_t end) {
+                double delta = 0;
+                for (size_t i = start; i < end; ++i) delta += std::pow(low[i] - high[i], 2);
+                return std::sqrt(delta / (end - start));
+            };
+            if (axis.id == kBowChangeNoise) {
+                // A contact transient should disappear once the bow settles.
+                REQUIRE(difference(0, low.size() / 5) > 0.001);
+                REQUIRE(difference(low.size() / 2, low.size()) < 0.00001);
+            } else {
+                REQUIRE(difference(0, low.size()) > 0.001);
+            }
+        }
+    }
+}
+
+TEST_CASE("Body controls shape every bowed string profile", "[instrument][bowed-string][audio]") {
+    using namespace pulp::examples;
+    struct Register { BowedStringProfile profile; int note; };
+    constexpr Register registers[] = {
+        {BowedStringProfile::cello, 45}, {BowedStringProfile::cello_section, 45},
+        {BowedStringProfile::violin, 69}, {BowedStringProfile::violin_section, 69},
+        {BowedStringProfile::viola, 57}, {BowedStringProfile::viola_section, 57},
+        {BowedStringProfile::double_bass, 38}, {BowedStringProfile::double_bass_section, 38},
+    };
+    for (const auto [profile, note] : registers) {
+        INFO(bowed_string_voicing(profile).name);
+        BowedStringInstrument baseline_instrument(profile);
+        const auto baseline = render(baseline_instrument, {{0, note, 100}}, 0.65);
+        for (const auto id : {kBowBodySize, kBowWood, kBowResonance, kBowWolf}) {
+            CAPTURE(static_cast<int>(id));
+            BowedStringInstrument changed_instrument(profile);
+            const auto changed = render(changed_instrument, {{0, note, 100}}, 0.65, {{id, 85}});
+            REQUIRE(all_finite(changed));
+            REQUIRE(peak(changed) > 0.001);
+            REQUIRE(peak(changed) <= 1.0);
+            double energy = 0;
+            double delta = 0;
+            for (std::size_t i = baseline.size() / 3; i < baseline.size(); ++i) {
+                energy += std::pow(baseline[i], 2);
+                delta += std::pow(changed[i] - baseline[i], 2);
+            }
+            REQUIRE(energy > 0.001);
+            CHECK(std::sqrt(delta / energy) > 0.001);
+        }
+    }
+}
+
+TEST_CASE("Bowed string voicings render distinct finite signals", "[instrument][bowed-string][audio]") {
+    using pulp::examples::BowedStringInstrument;
+    using pulp::examples::BowedStringProfile;
+    BowedStringInstrument cello;
+    const auto baseline = render(cello, {{0, 57, 100}}, 0.65);
+    for (const auto profile : {BowedStringProfile::violin, BowedStringProfile::viola,
+                               BowedStringProfile::double_bass, BowedStringProfile::cello_section,
+                               BowedStringProfile::violin_section, BowedStringProfile::viola_section,
+                               BowedStringProfile::double_bass_section}) {
+        BowedStringInstrument instrument(profile);
+        INFO(instrument.descriptor().name);
+        REQUIRE(instrument.descriptor().bundle_id != cello.descriptor().bundle_id);
+        const auto signal = render(instrument, {{0, 57, 100}}, 0.65);
+        REQUIRE(all_finite(signal));
+        REQUIRE(peak(signal) > 0.001);
+        CHECK(peak(signal) <= 1.0);
+        CHECK(signal != baseline);
+        const double f0 = estimate_f0(signal, 0.2, 0.5, 185.0, 255.0);
+        CHECK(std::abs(cents(f0, 220.0)) < 60.0);
+    }
+}
+
+TEST_CASE("BowedString portamento changes overlapping notes only",
+          "[instrument][bowed-string][audio]") {
+    const int onset = static_cast<int>(0.15 * kFs);
+    const auto phrase = [&](float milliseconds) {
+        auto instrument = create_bowed_string();
+        return render(*instrument, {{0, 48, 110}, {onset, 60, 110}}, 0.6,
+                      {{pulp::examples::kBowPortamento, milliseconds}});
+    };
+    const auto direct = phrase(0.0f);
+    const auto glide = phrase(160.0f);
+    REQUIRE(direct.size() == glide.size());
+    REQUIRE(direct.size() > static_cast<std::size_t>(onset));
+    REQUIRE(all_finite(glide));
+    REQUIRE(peak(glide) > 0.001);
+    CHECK(std::equal(direct.begin(), direct.begin() + onset, glide.begin()));
+    CHECK_FALSE(std::equal(direct.begin() + onset, direct.end(), glide.begin() + onset));
 }
 
 TEST_CASE("BowedString extreme bow force stays host-safe",
@@ -638,6 +1071,73 @@ TEST_CASE("ModalInstrument renders at the note's pitch", "[instrument][modal]") 
     REQUIRE(std::fabs(cents(f0, 261.63)) < 50.0);  // within a semitone of middle C
 }
 
+TEST_CASE("ModalInstrument couples bar modes to the strike and pickup", "[instrument][modal]") {
+    using namespace pulp::examples;
+    const auto spec = default_marimba_spec();
+    const auto center = pulp::signal::resolve_modes(spec, 0.5f, 0.05f);
+    const auto end = pulp::signal::resolve_modes(spec, 0.05f, 0.05f);
+    CHECK(std::fabs(center[1].gain) < 1e-6f);
+    CHECK(end[1].gain > 0.02f);
+
+    const auto render_strike = [](float strike, float pickup) {
+        auto instrument = create_modal_instrument();
+        return render(*instrument, {{0, 57, 110}}, 0.5,
+                      {{kModalStrikePosition, strike}, {kModalPickupPosition, pickup}});
+    };
+    const auto centered = render_strike(0.5f, 0.05f);
+    const auto off_center = render_strike(0.05f, 0.05f);
+    const auto centered_pickup = render_strike(0.05f, 0.5f);
+    REQUIRE(all_finite(centered));
+    REQUIRE(all_finite(off_center));
+    REQUIRE(all_finite(centered_pickup));
+    CHECK(peak(centered) > 0.001);
+    CHECK(peak(off_center) > 0.001);
+    CHECK(peak(centered_pickup) > 0.001);
+    CHECK_FALSE(bool(centered == off_center));
+    CHECK_FALSE(bool(centered_pickup == off_center));
+}
+
+TEST_CASE("Modal stage strikes carry position without changing MIDI automation",
+          "[instrument][modal]") {
+    using namespace pulp::examples;
+    ModalInstrument stage;
+    REQUIRE(stage.strike_editor_bar(57, 0.05f));
+    REQUIRE(stage.strike_editor_bar(62, 0.5f));
+    const auto mix = render(stage, {{0, 67, 90}}, 0.3,
+                            {{kModalStrikePosition, 0.8f}, {kModalPickupPosition, 0.05f}});
+    const auto midi_strike = [](int note, int velocity, float position) {
+        ModalInstrument midi;
+        return render(midi, {{0, note, velocity}}, 0.3,
+                      {{kModalStrikePosition, position}, {kModalPickupPosition, 0.05f}});
+    };
+    const auto bar_end = midi_strike(57, 100, 0.05f);
+    const auto bar_center = midi_strike(62, 100, 0.5f);
+    const auto host_note = midi_strike(67, 90, 0.8f);
+    REQUIRE(peak(mix) > 0.01f);
+    float max_error = 0.0f;
+    for (std::size_t i = 0; i < mix.size(); ++i)
+        max_error = std::max(max_error, std::fabs(mix[i] - bar_end[i] - bar_center[i] - host_note[i]));
+    CHECK(max_error < 1e-6f);
+}
+
+TEST_CASE("Modal stage roll timing is sample accurate across audio blocks", "[instrument][modal]") {
+    using namespace pulp::examples;
+    ModalInstrument held;
+    REQUIRE(held.strike_editor_bar(57, 0.05f, true));
+    const auto rolled = render(held, {}, 0.21,
+        {{kModalRollSpeed, 0.5f}, {kModalPickupPosition, 0.05f}});
+
+    ModalInstrument midi;
+    const auto reference = render(midi, {{0, 57, 100}, {4000, 57, 28}, {8000, 57, 28}}, 0.21,
+        {{kModalStrikePosition, 0.05f}, {kModalPickupPosition, 0.05f}});
+    REQUIRE(peak(rolled) > 0.01f);
+    REQUIRE(rolled.size() == reference.size());
+    float error = 0;
+    for (std::size_t i = 0; i < rolled.size(); ++i)
+        error = std::max(error, std::fabs(rolled[i] - reference[i]));
+    CHECK(error < 1e-6f);
+}
+
 TEST_CASE("PreparedPiano renders a pitched string", "[instrument][prepared-piano]") {
     auto p = create_prepared_piano();
     const auto y = render(*p, {{int(0.01 * kFs), 60, 110}}, 1.0);
@@ -646,6 +1146,68 @@ TEST_CASE("PreparedPiano renders a pitched string", "[instrument][prepared-piano
     REQUIRE(peak(y) <= 2.0);
     const double f0 = estimate_f0(y, 0.05, 0.5, 200.0, 340.0);
     REQUIRE(std::fabs(cents(f0, 261.63)) < 60.0);
+}
+
+TEST_CASE("PreparedPiano preparation edits apply only to the selected note",
+          "[instrument][prepared-piano]") {
+    using namespace pulp::examples;
+    constexpr float start = 0.30f;
+    constexpr float moved = 0.443f;
+    const auto strike = [](PreparedPiano& piano, int note, PrepType type, float position) {
+        return render(piano, {{0, note, 100}}, 0.4,
+                      {{kPrepType, static_cast<float>(type)}, {kPrepPosition, position},
+                       {kPrepStrength, 64.0f}});
+    };
+    const auto reference = [&](int note, PrepType type, float position) {
+        PreparedPiano piano;
+        return strike(piano, note, type, position);
+    };
+    PreparedPiano piano;
+    REQUIRE(piano.set_note_preparation(38, PrepType::Mass, start));
+    const auto before = strike(piano, 38, PrepType::Mute, 0.7f);
+    REQUIRE(bool(before == reference(38, PrepType::Mass, start)));
+    REQUIRE(piano.set_note_preparation(38, PrepType::Mass, moved));
+    const auto after = strike(piano, 38, PrepType::Mute, 0.7f);
+    REQUIRE(bool(after == reference(38, PrepType::Mass, moved)));
+    REQUIRE(all_finite(before));
+    REQUIRE(all_finite(after));
+    REQUIRE(peak(before) > 0.01);
+    REQUIRE(peak(after) > 0.01);
+    REQUIRE_FALSE(bool(after == before));
+
+    const auto adjacent = strike(piano, 39, PrepType::Mute, 0.7f);
+    REQUIRE(peak(adjacent) > 0.01);
+    REQUIRE(bool(adjacent == reference(39, PrepType::Mute, 0.7f)));
+
+    REQUIRE_FALSE(piano.set_note_preparation(128, PrepType::Buzz, start));
+    REQUIRE_FALSE(piano.set_note_preparation(38, PrepType::Buzz,
+                                             std::numeric_limits<float>::quiet_NaN()));
+    REQUIRE(bool(after == strike(piano, 38, PrepType::Mute, 0.7f)));
+    piano.clear_note_preparation(38);
+    REQUIRE(bool(strike(piano, 38, PrepType::Mute, 0.7f) ==
+                 reference(38, PrepType::Mute, 0.7f)));
+}
+
+TEST_CASE("PreparedPiano CC64 damps a released key only after pedal lift",
+          "[instrument][prepared-piano]") {
+    using pulp::examples::PreparedPiano;
+    using pulp::midi::MidiEvent;
+    const auto strike = [](bool pedal) {
+        PreparedPiano piano;
+        auto start = MidiEvent::cc(0, 64, pedal ? 127 : 0);
+        auto release = MidiEvent::note_off(0, 48);
+        release.sample_offset = static_cast<int>(0.06 * kFs);
+        auto lift = MidiEvent::cc(0, 64, 0);
+        lift.sample_offset = static_cast<int>(0.45 * kFs);
+        return render(piano, {{0, 48, 100}}, 0.85, {}, kFs, kBlock, {start, release, lift});
+    };
+    const auto held = strike(true);
+    const auto released = strike(false);
+    REQUIRE(all_finite(held));
+    REQUIRE(all_finite(released));
+    REQUIRE(rms(held, 0.27, 0.41) > 0.001);
+    REQUIRE(rms(released, 0.27, 0.41) < 1e-6);
+    REQUIRE(rms(held, 0.68, 0.82) < 1e-6);
 }
 
 TEST_CASE("BowedString sustains rather than decaying", "[instrument][bowed-string]") {
@@ -684,4 +1246,20 @@ TEST_CASE("Gong rings and stays bounded", "[instrument][gong]") {
     REQUIRE(peak(y) <= 2.0);
     // Still ringing well after the strike.
     REQUIRE(rms(y, 1.0, 1.5) > 0.001);
+}
+
+TEST_CASE("Gong preparation clears a ringing plate even at unchanged capacity", "[instrument][gong]") {
+    pulp::examples::GongPlate plate;
+    const std::array<pulp::signal::ModalMode, 1> modes{{{440.f, 2.f, 1.f}}};
+    const auto prepare = [&] {
+        plate.prepare(48000, 1, 1, 16);
+        plate.set_modes(modes);
+    };
+    prepare();
+    std::array<float, 16> input{}, output{};
+    input[0] = 1.f;
+    plate.render(input.data(), output.data(), 16);
+    REQUIRE(plate.total_energy() > 0);
+    prepare();
+    REQUIRE(plate.total_energy() == 0);
 }

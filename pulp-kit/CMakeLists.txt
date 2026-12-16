@@ -43,3 +43,34 @@ if(PULP_HAS_CLAP AND APPLE)
     )
     set_tests_properties(clap-dlopen-PulpKit PROPERTIES LABELS "validation;clap" TIMEOUT 10)
 endif()
+
+if(PHYSMOD_KIT_VELLUM_BUNDLE)
+    if(NOT APPLE)
+        message(FATAL_ERROR "The Studio Kit Vellum editor requires macOS")
+    endif()
+    find_package(Vellum CONFIG REQUIRED)
+    get_filename_component(kit_bundle "${PHYSMOD_KIT_VELLUM_BUNDLE}" ABSOLUTE)
+    foreach(resource IN ITEMS "${kit_bundle}" "${kit_bundle}.images.json")
+        if(NOT EXISTS "${resource}")
+            message(FATAL_ERROR "Missing Studio Kit editor resource: ${resource}")
+        endif()
+    endforeach()
+    target_sources(PulpKit_Standalone PRIVATE vellum_editor.mm)
+    target_compile_definitions(PulpKit_Standalone PRIVATE PHYSMOD_KIT_USE_VELLUM)
+    set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_target_properties(PulpKit_Standalone PROPERTIES OBJCXX_STANDARD 20
+        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+    target_link_libraries(PulpKit_Standalone PRIVATE Vellum::ApplicationHost)
+    set(contents "$<TARGET_BUNDLE_DIR:PulpKit_Standalone>/Contents")
+    add_custom_command(TARGET PulpKit_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}" "${contents}/Resources/kit-studio.js"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}.images.json" "${contents}/Resources/kit-studio.js.images.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+            "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
+        VERBATIM)
+    set_property(TARGET PulpKit_Standalone APPEND PROPERTY LINK_DEPENDS
+        "${kit_bundle};${kit_bundle}.images.json")
+endif()

@@ -16,7 +16,7 @@
 //   36 kick   37 rim   38/40 snare   39 clap
 //   41/43 low tom   45/47 mid tom   48/50 hi tom
 //   42/44 closed hat (chokes the open hat)   46 open hat   49 cymbal
-//   51/56 cowbell   70 maracas   75 clave
+//   53 ride bell   59 ride bow   51/56 cowbell   70 maracas   75 clave
 //
 // The released host surface remains stable: every voice has Level / Tune /
 // Decay / Tone in a fixed order, and the snare has its existing Balance. The
@@ -33,6 +33,7 @@
 #include "va_drum_voice.hpp"
 
 #include "voices/clap_voice.hpp"
+#include "voices/ride_voice.hpp"
 #include "voices/cowbell_voice.hpp"
 #include "voices/maracas_voice.hpp"
 #include "voices/membrane_voice.hpp"
@@ -44,6 +45,7 @@
 #include <pulp/format/processor.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/runtime/activity_channel.hpp>
+#include <pulp/runtime/spsc_queue.hpp>
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
@@ -152,6 +154,10 @@ using PulpKitUiActivity = runtime::ActivityChannel<kPulpKitVoiceCount>;
 
 class PulpKit : public format::Processor {
 public:
+    bool strike_editor_pad(uint8_t note, uint8_t velocity) {
+        return editor_hits_.try_push(EditorHit{note, velocity});
+    }
+
     format::PluginDescriptor descriptor() const override {
         return {
             .name = "PulpKit",
@@ -262,6 +268,8 @@ public:
         closed_hat_.set_config(closed_hat_config());
         open_hat_.prepare(fs);
         open_hat_.set_config(open_hat_config());
+        ride_.prepare(fs, false);
+        bell_.prepare(fs, true);
         cymbal_.prepare(fs);
         cymbal_.set_config(cymbal_config());
 
@@ -286,6 +294,8 @@ public:
         if (ctx.should_reset_dsp_state()) reset_all();
 
         push_voice_controls();
+        EditorHit hit{};
+        while (editor_hits_.try_pop(hit)) dispatch(hit.note, hit.velocity);
 
         const double lv_kick = level_of(kPulpKitKickLevel);
         const double lv_snare = level_of(kPulpKitSnareLevel);
@@ -336,6 +346,7 @@ public:
             s += static_cast<double>(closed_hat_.process()) * lv_closed;
             s += static_cast<double>(open_hat_.process()) * lv_open;
             s += static_cast<double>(cymbal_.process()) * lv_cymbal;
+            s += (double(ride_.process()) + bell_.process()) * lv_cymbal;
             s += static_cast<double>(cowbell_.process()) * lv_cowbell;
             s += static_cast<double>(rim_.process()) * lv_rim;
             s += static_cast<double>(clave_.process()) * lv_clave;
@@ -397,6 +408,9 @@ private:
         push_metallic(closed_hat_, kPulpKitClosedHatLevel);
         push_metallic(open_hat_, kPulpKitOpenHatLevel);
         push_metallic(cymbal_, kPulpKitCymbalLevel);
+        for (auto* voice : {&ride_, &bell_})
+            voice->configure(tune_of(kPulpKitCymbalTune), decay01_of(kPulpKitCymbalDecay),
+                             tone01_of(kPulpKitCymbalTone));
 
         cowbell_.set_tune(static_cast<float>(tune_of(kPulpKitCowbellTune)));
         cowbell_.set_decay(static_cast<float>(decay01_of(kPulpKitCowbellDecay)));
@@ -483,6 +497,11 @@ private:
                 cymbal_.trigger(static_cast<float>(v01));
                 ui_activity_->signal(kPulpKitVoiceCymbal);
                 break;
+            case 53:
+            case 59:
+                (note == 53 ? bell_ : ride_).trigger(v01);
+                ui_activity_->signal(kPulpKitVoiceCymbal);
+                break;
             case 51:
             case 56:
                 cowbell_.trigger(static_cast<float>(v01));
@@ -509,6 +528,8 @@ private:
         clap_.reset();
         closed_hat_.reset();
         open_hat_.reset();
+        ride_.reset();
+        bell_.reset();
         cymbal_.reset();
         cowbell_.reset();
         rim_.reset();
@@ -567,6 +588,9 @@ private:
     ClapVoice clap_{};
     MetallicVoice closed_hat_{};
     MetallicVoice open_hat_{};
+    struct EditorHit { uint8_t note, velocity; };
+    runtime::SpscQueue<EditorHit, 64> editor_hits_;
+    RideVoice ride_, bell_;
     MetallicVoice cymbal_{};
     CowbellVoice cowbell_{};
     RimClaveVoice rim_{};

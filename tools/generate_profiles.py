@@ -16,10 +16,12 @@ def parameter(id, host_id, name, group, unit, minimum, maximum, default, binding
             "range": {"min": minimum, "max": maximum, "default": default, "unit": unit},
             "binding": binding, "status": "implemented"}
 
-def write(filename, ident, name, family, engine, stage_kind, params, controls, gestures, key_range, style=None):
+def write(filename, ident, name, family, engine, stage_kind, params, controls, gestures, key_range, style=None, pedal=None):
     data = dict(BASE)
     data["meta"] = dict(BASE["meta"], id=ident, name=name, family=family, engine=engine)
     data["params"] = params
+    if pedal is not None:
+        data["performance"] = {"pedal": {"status": "implemented", "parameter": pedal}}
     data["layout"] = {"controls": controls}
     if style is not None:
         data["layout"]["style"] = style
@@ -72,9 +74,13 @@ write("bowed_string.json", "pulp.bowed_string", "BowedString", "bowed-strings", 
     parameter("tune", 1, "Tune", "Pitch", "st", -12, 12, 0, "kBowTune"),
     parameter("decay", 2, "Decay", "Resonator", "%", 0, 100, 55, "kBowDecay"),
     parameter("tone", 3, "Tone", "Timbre", "%", 0, 100, 55, "kBowTone"),
-    parameter("bow_force", 4, "Bow Force", "Excitation", "%", 0, 100, 40, "kBowForce"),
+    parameter("bow_force", 4, "Bow Force", "Excitation", "%", 0, 100, 20, "kBowForce"),
     parameter("bow_position", 5, "Bow Position", "Excitation", "%", 0, 100, 22, "kBowPosition"),
-], ["level", "tune", "decay", "tone", "bow_force"], [{"type": "bow", "region": "strings", "speed": "bow_force", "along": "bow_position"}], ["C2", "C6"])
+    parameter("vibrato", 6, "Vibrato", "Expression", "%", 0, 100, 0, "kBowVibrato"),
+    parameter("vibrato_speed", 7, "Vibrato Speed", "Expression", "Hz", 1.8, 9, 5.4, "kBowVibratoRate"),
+    parameter("portamento", 8, "Portamento", "Pitch", "ms", 0, 400, 0, "kBowPortamento"),
+    parameter("expression", 9, "Expression", "Expression", "%", 0, 100, 60, "kBowExpression"),
+], ["bow_force", "bow_position", "vibrato", "vibrato_speed", "portamento"], [{"type": "bow", "region": "strings", "speed": "bow_force", "along": "bow_position"}], ["C2", "C6"], pedal="expression")
 
 write("gong.json", "pulp.gong", "Gong", "percussion", "gong", "plate.circular", [
     parameter("level", 0, "Level", "Space", "%", 0, 100, 80, "kGongLevel"),

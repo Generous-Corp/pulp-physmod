@@ -38,3 +38,34 @@ if(PULP_HAS_CLAP AND APPLE)
     )
     set_tests_properties(clap-dlopen-ModalInstrument PROPERTIES LABELS "validation;clap" TIMEOUT 10)
 endif()
+
+if(PHYSMOD_MODAL_VELLUM_BUNDLE)
+    if(NOT APPLE)
+        message(FATAL_ERROR "The Modal Bars Vellum editor requires macOS")
+    endif()
+    find_package(Vellum CONFIG REQUIRED)
+    get_filename_component(modal_bundle "${PHYSMOD_MODAL_VELLUM_BUNDLE}" ABSOLUTE)
+    foreach(resource IN ITEMS "${modal_bundle}" "${modal_bundle}.images.json")
+        if(NOT EXISTS "${resource}")
+            message(FATAL_ERROR "Missing Modal Bars editor resource: ${resource}")
+        endif()
+    endforeach()
+    target_sources(ModalInstrument_Standalone PRIVATE vellum_editor.mm)
+    target_compile_definitions(ModalInstrument_Standalone PRIVATE PHYSMOD_MODAL_USE_VELLUM)
+    set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_target_properties(ModalInstrument_Standalone PROPERTIES OBJCXX_STANDARD 20
+        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+    target_link_libraries(ModalInstrument_Standalone PRIVATE Vellum::ApplicationHost)
+    set(contents "$<TARGET_BUNDLE_DIR:ModalInstrument_Standalone>/Contents")
+    add_custom_command(TARGET ModalInstrument_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}" "${contents}/Resources/modal-studio.js"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}.images.json" "${contents}/Resources/modal-studio.js.images.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+            "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
+        VERBATIM)
+    set_property(TARGET ModalInstrument_Standalone APPEND PROPERTY LINK_DEPENDS
+        "${modal_bundle};${modal_bundle}.images.json")
+endif()

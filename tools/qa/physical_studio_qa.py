@@ -9,6 +9,8 @@ trace as a product pass.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import tempfile
 import json
 import os
 import pathlib
@@ -53,11 +55,19 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path) -> dict[str, Any]
     return result
 
 
-def artifact_gate(root: pathlib.Path, build: pathlib.Path) -> dict[str, Any]:
+def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
     missing: list[str] = []
     present: list[dict[str, Any]] = []
+    cache = build / "CMakeCache.txt"
+    has_trumpet = cache.is_file() and any(
+        line.startswith("PHYSMOD_PMS_SOURCE:PATH=") and bool(line.partition("=")[2])
+        for line in cache.read_text().splitlines()
+    )
+    wind = {**({"Trumpet": "trumpet"} if has_trumpet else {}),
+            **({"Woodwind": "woodwind"} if woodwind_configured(build) else {})}
     for fmt, suffix in FORMATS:
-        for instrument in INSTRUMENTS:
+        instruments = (*INSTRUMENTS, *wind) if fmt == "CLAP" else INSTRUMENTS
+        for instrument in instruments:
             bundle = build / fmt / f"{instrument}.{suffix}"
             executable = bundle / "Contents" / "MacOS" / instrument
             if not bundle.is_dir() or not executable.is_file():
@@ -67,7 +77,8 @@ def artifact_gate(root: pathlib.Path, build: pathlib.Path) -> dict[str, Any]:
             present.append({"format": fmt, "instrument": instrument,
                             "bundle": str(bundle), "executable_bytes": stat.st_size,
                             "executable_inode": stat.st_ino})
-    for instrument, directory in APP_DIRS.items():
+    app_dirs = {**APP_DIRS, **wind}
+    for instrument, directory in app_dirs.items():
         bundle = build / directory / f"{instrument}.app"
         executable = bundle / "Contents" / "MacOS" / instrument
         if not bundle.is_dir() or not executable.is_file():
@@ -83,6 +94,121 @@ def artifact_gate(root: pathlib.Path, build: pathlib.Path) -> dict[str, Any]:
         "missing": missing,
         "present": present,
     }
+
+
+# These are the standalone apps that ship an imported editor. The legacy drum
+# app uses the same drum engine as the imported Gong & Drum editor.
+IMPORTED_EDITORS = {
+    "BowedString": ("bowed-string", "physical-studio.js"),
+    "Gong": ("gong", "gong-studio.js"),
+    "ModalInstrument": ("modal-instrument", "modal-studio.js"),
+    "PreparedPiano": ("prepared-piano", "prepared-studio.js"),
+    "PulpKit": ("pulp-kit", "kit-studio.js"),
+    "Trumpet": ("trumpet", "trumpet-studio.js"),
+}
+
+
+BRASS_VARIANT_EDITORS = ("c-trumpet", "piccolo-trumpet", "bb-flugelhorn", "eb-flugelhorn", "french-horn-f", "french-horn-bb",
+                         "euphonium", "eb-tuba", "bass-tuba", "alto-trombone", "tenor-trombone",
+                         "tenor-bass-trombone", "bass-trombone", "double-bass-trombone")
+WOODWIND_EDITORS = (
+    "flute", "piccolo", "alto_flute", "bass_flute", "bb_clarinet", "bass_clarinet",
+    "soprano_sax", "alto_sax", "tenor_sax", "baritone_sax", "oboe", "english_horn",
+    "bassoon", "contrabassoon",
+)
+
+
+def woodwind_configured(build):
+    cache = build / "CMakeCache.txt"
+    return cache.is_file() and any(
+        line.startswith("PHYSMOD_WOODWIND_VELLUM_BUNDLES:") and bool(line.partition("=")[2])
+        for line in cache.read_text().splitlines()
+    )
+
+
+def imported_editors(build):
+    return {**IMPORTED_EDITORS, **({"Woodwind": ("woodwind", "flute.js")} if woodwind_configured(build) else {})}
+
+
+def payload_manifest(root, *, omit_finder_metadata=False):
+    files = {}
+    for path in sorted(root.rglob('*')):
+        if omit_finder_metadata and (path.name == '.DS_Store' or path.name.startswith('._')):
+            continue
+        if path.is_symlink():
+            content = ['link', os.readlink(path)]
+        elif path.is_file():
+            content = ['file', hashlib.sha256(path.read_bytes()).hexdigest()]
+        else:
+            continue
+        files[str(path.relative_to(root))] = content
+    return files
+
+
+def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
+                          extracted_apps: dict[str, pathlib.Path] | None = None,
+                          require_library_trace: bool = False) -> list[dict[str, Any]]:
+    gates = []
+    evidence.mkdir(parents=True, exist_ok=True)
+    for name, (directory, script) in imported_editors(build).items():
+        app = (extracted_apps[name] if extracted_apps is not None
+               else build / directory / f"{name}.app")
+        contents = app / "Contents"
+        binary = contents / "MacOS" / name
+        bundle = contents / "Resources" / script
+        result = {"name": f"native-imported-editor-{name}", "status": "fail"}
+        gates.append(result)
+        if not binary.is_file() or not bundle.is_file() or bundle.stat().st_size == 0:
+            result["reason"] = f"Missing packaged executable or imported editor in {contents}"
+            continue
+        variants = {"Trumpet": BRASS_VARIANT_EDITORS, "Woodwind": WOODWIND_EDITORS}.get(name, ())
+        if variants:
+            missing = [f"{profile}{suffix}" for profile in variants
+                       for suffix in (".js", ".js.images.json")
+                       if not (bundle.parent / f"{profile}{suffix}").is_file()]
+            if missing:
+                result["reason"] = f"Missing {name} editor resources: " + ", ".join(missing)
+                continue
+        run_path = pathlib.Path(tempfile.mkdtemp(prefix=f"{name}-", dir=evidence))
+        command = [str(binary), "--verify-imported-ui", str(run_path)]
+        result.update(command=command, evidence=str(run_path))
+        cwd = "/" if extracted_apps is not None else None
+        env = None
+        if cwd:
+            result["working_directory"] = cwd
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DYLD_")}
+            env["DYLD_PRINT_LIBRARIES"] = "1"
+        try:
+            result["bundle_manifest"] = payload_manifest(app, omit_finder_metadata=True)
+            with (run_path / "verify.log").open("w") as log:
+                proc = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env,
+                                      timeout=180 if name == "Woodwind" else 120)
+            result["exit_code"] = proc.returncode
+            if proc.returncode:
+                result["reason"] = "Packaged verifier failed"
+            elif payload_manifest(app, omit_finder_metadata=True) != result["bundle_manifest"]:
+                result["reason"] = "Standalone bundle changed during verification"
+            elif any(not (run_path / (f"{profile}-easy.png" if name == "Woodwind" else f"{profile}.png")).is_file()
+                     for profile in variants):
+                result["reason"] = f"Packaged verifier omitted one or more {name} profiles"
+            elif not any(run_path.glob("*.png")):
+                result["reason"] = "Packaged verifier produced no frame evidence"
+            elif extracted_apps is not None:
+                loaded = {line.rpartition("> ")[2] for line in
+                          (run_path / "verify.log").read_text(errors="replace").splitlines()
+                          if line.startswith("dyld[") and "/libvellum-" in line and line.endswith(".dylib")}
+                expected = {str(contents / "Frameworks" / f"libvellum-{stem}.dylib")
+                            for stem in ("authoring", "gpu", "skia-dawn-provider")}
+                result["loaded_vellum_libraries"] = sorted(loaded)
+                if (loaded or require_library_trace) and loaded != expected:
+                    result["reason"] = "Expected package-local Vellum library loads"
+                else:
+                    result["status"] = "pass"
+            else:
+                result["status"] = "pass"
+        except (OSError, subprocess.TimeoutExpired) as error:
+            result["reason"] = str(error)
+    return gates
 
 
 def run_trace(args: argparse.Namespace, root: pathlib.Path) -> dict[str, Any]:
@@ -144,6 +270,10 @@ def main() -> int:
     parser.add_argument("--importer", default="pulp-import-design",
                         help="DesignIR importer executable (default: pulp-import-design)")
     parser.add_argument("--report", type=pathlib.Path, default=None)
+    parser.add_argument("--verify-standalone", action="store_true",
+                        help="run native interaction and audio verifiers on imported standalone apps")
+    parser.add_argument("--standalone-only", action="store_true",
+                        help="write a receipt scoped to imported standalone app checks")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--trace-config", type=str)
     parser.add_argument("--trace-output", type=str, default="build/qa/physical-studio.pftrace")
@@ -158,13 +288,16 @@ def main() -> int:
 
     validator = root / "tools" / "validate_profiles.py"
     gates.append(run_gate("profile-schema", [sys.executable, str(validator), str(profiles)], root))
-    if not args.skip_tests:
+    if not args.skip_tests and not args.standalone_only:
         if not (build / "CTestTestfile.cmake").is_file():
             gates.append({"name": "instrument-tests", "status": "fail",
                           "reason": f"configured build missing: {build}"})
         else:
             gates.append(run_gate("instrument-tests", ["ctest", "--test-dir", str(build), "--output-on-failure"], root))
-    gates.append(artifact_gate(root, build))
+    if not args.standalone_only:
+        gates.append(artifact_gate(build))
+    if args.verify_standalone or args.standalone_only:
+        gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
     if args.design_file:
         gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:
@@ -172,6 +305,7 @@ def main() -> int:
 
     failed = [g["name"] for g in gates if g.get("status") == "fail"]
     report = {"schema_version": 1, "root": str(root), "build": str(build),
+              "scope": "imported-standalone" if args.standalone_only else "full",
               "gates": gates, "status": "fail" if failed else "pass", "failed_gates": failed}
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")

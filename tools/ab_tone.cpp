@@ -9,6 +9,9 @@
 #include "bowed-string/bowed_string_instrument.hpp"
 #include "gong/gong_instrument.hpp"
 
+#include <pulp/audio/audio_file.hpp>
+#include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -91,8 +94,101 @@ static double brightness(const std::vector<float>& x) {
     return sig > 0.0 ? std::sqrt(diff / sig) : 0.0;
 }
 
+static int render_sections(const std::string& out, int decay_override, uint8_t note) {
+    using namespace pulp::examples;
+    constexpr int sample_rate = 48000;
+    constexpr int block_size = 512;
+    constexpr int frames = 10 * sample_rate;
+    constexpr int note_off = 5 * sample_rate;
+    for (const auto profile : {BowedStringProfile::cello_section, BowedStringProfile::violin_section,
+                               BowedStringProfile::viola_section, BowedStringProfile::double_bass_section}) {
+        BowedStringInstrument instrument(profile);
+        pulp::state::StateStore state;
+        instrument.set_state_store(&state);
+        instrument.define_parameters(state);
+        if (decay_override >= 0) state.set_value(kBowDecay, static_cast<float>(decay_override));
+        pulp::format::PrepareContext prepare;
+        prepare.sample_rate = sample_rate;
+        prepare.max_buffer_size = block_size;
+        instrument.prepare(prepare);
+        pulp::audio::AudioFileData audio;
+        audio.sample_rate = sample_rate;
+        audio.channels.assign(2, std::vector<float>(frames));
+        std::vector<double> block_costs;
+        block_costs.reserve((frames + block_size - 1) / block_size);
+        pulp::format::ProcessContext context;
+        context.sample_rate = sample_rate;
+        pulp::midi::MidiBuffer midi_out;
+        for (int pos = -block_size; pos < frames; pos += block_size) {
+            const int count = std::min(block_size, frames - pos);
+            std::array<float, block_size> left{}, right{};
+            float* channels[] = {left.data(), right.data()};
+            pulp::audio::BufferView<float> output(channels, 2, count);
+            pulp::midi::MidiBuffer midi_in;
+            if (pos < 0) {
+                for (const uint8_t controller : {7, 11, 2})
+                    midi_in.add(pulp::midi::MidiEvent::cc(0, controller, 100));
+            } else if (pos == 0) {
+                midi_in.add(pulp::midi::MidiEvent::note_on(0, note, 100));
+            } else if (pos <= note_off && note_off < pos + count) {
+                auto event = pulp::midi::MidiEvent::note_off(0, note, 0);
+                event.sample_offset = note_off - pos;
+                midi_in.add(event);
+            }
+            context.num_samples = count;
+            const auto start = std::chrono::steady_clock::now();
+            instrument.process(output, {}, midi_in, midi_out, context);
+            const auto elapsed = std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now() - start).count();
+            if (pos < 0) continue;
+            if (pos < note_off) block_costs.push_back(elapsed);
+            std::copy_n(left.begin(), count, audio.channels[0].begin() + pos);
+            std::copy_n(right.begin(), count, audio.channels[1].begin() + pos);
+        }
+        const auto voicing = bowed_string_voicing(profile);
+        for (const auto& channel : audio.channels) {
+            if (!all_finite(channel) || peak(channel) <= 0.001 || peak(channel) >= 1.0) {
+                std::fprintf(stderr, "%s produced invalid audio\n", voicing.name);
+                return 1;
+            }
+        }
+        if (!pulp::audio::write_wav_file(out + "/" + voicing.id + ".wav", audio,
+                                         pulp::audio::WavBitDepth::Float32)) return 1;
+        std::sort(block_costs.begin(), block_costs.end());
+        std::printf("%s hold p95 %.1f us, max %.1f us (%zu blocks)\n", voicing.name,
+                    block_costs[block_costs.size() * 95 / 100], block_costs.back(), block_costs.size());
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     using namespace pulp::examples;
+    if (argc >= 2 && std::string_view(argv[1]) == "--sections") {
+        int decay = -1;
+        int note = 60;
+        if (argc == 4 || argc == 5) {
+            const std::string_view value = argv[3];
+            if (value != "default") {
+                const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), decay);
+                if (error != std::errc{} || end != value.data() + value.size() || decay < 0 || decay > 100) {
+                    std::fprintf(stderr, "Section decay must be an integer from 0 to 100, or default\n");
+                    return 1;
+                }
+            }
+            if (argc == 5) {
+                const std::string_view midi_note = argv[4];
+                const auto [end, error] = std::from_chars(midi_note.data(), midi_note.data() + midi_note.size(), note);
+                if (error != std::errc{} || end != midi_note.data() + midi_note.size() || note < 0 || note > 127) {
+                    std::fprintf(stderr, "MIDI note must be an integer from 0 to 127\n");
+                    return 1;
+                }
+            }
+        } else if (argc != 3) {
+            std::fprintf(stderr, "Usage: %s --sections OUTPUT_DIRECTORY [DECAY_PERCENT|default [MIDI_NOTE]]\n", argv[0]);
+            return 1;
+        }
+        return render_sections(argv[2], decay, static_cast<uint8_t>(note));
+    }
     const std::string out = argc > 1 ? argv[1] : "/tmp/physmod-tone-ab";
     // Only instruments with a Tone control (the ModalInstrument uses strike/
     // pickup position instead, so it has no Tone knob to sweep).
@@ -103,6 +199,12 @@ int main(int argc, char** argv) {
         {"PulpKit-kick",  create_pulp_kit,       kPulpKitKickTone, 10.0f, 50.0f, 36, 120, 1.5},
         {"PreparedPiano", create_prepared_piano, kPrepTone,        10.0f, 60.0f, 60, 110, 1.5},
         {"BowedString",   create_bowed_string,   kBowTone,         10.0f, 55.0f, 57, 100, 2.0},
+        {"Violin", [] { return std::make_unique<BowedStringInstrument>(BowedStringProfile::violin); },
+                   kBowTone, 10.0f, bowed_string_voicing(BowedStringProfile::violin).tone, 67, 100, 2.0},
+        {"Viola", [] { return std::make_unique<BowedStringInstrument>(BowedStringProfile::viola); },
+                  kBowTone, 10.0f, bowed_string_voicing(BowedStringProfile::viola).tone, 60, 100, 2.0},
+        {"DoubleBass", [] { return std::make_unique<BowedStringInstrument>(BowedStringProfile::double_bass); },
+                       kBowTone, 10.0f, bowed_string_voicing(BowedStringProfile::double_bass).tone, 43, 100, 2.0},
         {"Gong",          create_gong,           kGongTone,         0.1f,  0.5f, 48, 120, 2.0},
     };
     std::printf("%-16s %8s %8s %10s %10s\n", "instrument", "tone", "peak", "rms", "bright");

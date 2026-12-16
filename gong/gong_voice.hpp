@@ -64,7 +64,8 @@ public:
 
     /// Retune the plate cloud by a uniform pitch ratio (note pitch + Tune).
     /// Alloc-free; keeps the scale-invariant triad set. RT-safe note-on path.
-    void retune(double ratio) noexcept { plate_.retune(ratio); }
+    void retune(double ratio, double irregularity = 0) noexcept { plate_.retune(ratio, irregularity); }
+    void set_transfer_rate(double scale) noexcept { plate_.set_coupling_scale(1.0e5 * scale); }
 
     /// Scale the plate's decay times (the Decay control). Alloc-free.
     void set_decay_scale(double factor) noexcept { plate_.set_decay_scale(factor); }

@@ -7,6 +7,11 @@
 #
 #   PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk \
 #       [--sign-app HASH --sign-installer HASH] [--notarize]
+# To package the imported editors, pass their existing build and QA receipt:
+#   PULP_REPO=/path/to/pulp tools/package.sh --verified-build /path/to/build \
+#       --receipt /path/to/qa.json --out /path/to/PulpPhysmod.pkg \
+#       [--runtime-evidence /path/to/evidence] \
+#       [--sign-app HASH --sign-installer HASH] [--notarize]
 #
 # The build is always routed through the Pulp governed-build wrapper. This keeps
 # a release build from claiming every core on a shared host. Signing/notarization
@@ -16,12 +21,30 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$HERE/release-version.txt")"
 SDK=""; SIGN_APP=""; SIGN_INST=""; NOTARIZE=0
+VERIFIED_BUILD=""; RECEIPT=""; PACKAGE_OUT=""; RUNTIME_EVIDENCE=""
 while [[ $# -gt 0 ]]; do case "$1" in
+  --verified-build) VERIFIED_BUILD="$2"; shift 2;;
+  --receipt) RECEIPT="$2"; shift 2;;
+  --out) PACKAGE_OUT="$2"; shift 2;;
+  --runtime-evidence) RUNTIME_EVIDENCE="$2"; shift 2;;
   --sdk) SDK="$2"; shift 2;;
   --sign-app) SIGN_APP="$2"; shift 2;;
   --sign-installer) SIGN_INST="$2"; shift 2;;
   --notarize) NOTARIZE=1; shift;;
   *) echo "unknown arg: $1" >&2; exit 2;; esac; done
+if [[ -n "$VERIFIED_BUILD" ]]; then
+  [[ -n "$RECEIPT" && -n "$PACKAGE_OUT" ]] || {
+    echo "--verified-build requires --receipt and --out" >&2; exit 2;
+  }
+  args=("$VERIFIED_BUILD" "$RECEIPT" "$PACKAGE_OUT")
+  [[ -z "$RUNTIME_EVIDENCE" ]] || args+=(--runtime-evidence "$RUNTIME_EVIDENCE")
+  [[ -z "$SIGN_APP" ]] || args+=(--sign-app "$SIGN_APP")
+  [[ -z "$SIGN_INST" ]] || args+=(--sign-installer "$SIGN_INST")
+  [[ "$NOTARIZE" == 0 ]] || args+=(--notarize)
+  python3 "$HERE/tools/qa/package_verified_build.py" "${args[@]}"
+  exit
+fi
+[[ -z "$RUNTIME_EVIDENCE" ]] || { echo "--runtime-evidence requires --verified-build" >&2; exit 2; }
 [[ -n "$SDK" ]] || { echo "need --sdk /path/to/pulp-sdk (cmake --install a Pulp build)"; exit 2; }
 PULP_REPO="${PULP_REPO:-}"
 [[ -n "$PULP_REPO" && -x "$PULP_REPO/tools/ci/governed-build.sh" ]] || {

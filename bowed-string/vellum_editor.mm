@@ -1,0 +1,1378 @@
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <objc/runtime.h>
+#include <mutex>
+#include <algorithm>
+
+#include <pulp/audio/audio_file.hpp>
+#include <pulp/format/editor_automation.hpp>
+#include <pulp/format/contract_editor_session.hpp>
+#include <pulp/format/editor_host.hpp>
+#include <vellum/app_host/application_host.hpp>
+
+#include "bowed_string_instrument.hpp"
+
+#include <array>
+#include <chrono>
+#include <thread>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <span>
+
+@interface PhysicalStudioInstrumentPicker : NSPopUpButton
+@property(nonatomic, copy) void (^onSelection)(NSInteger);
+- (void)selectInstrument:(id)sender;
+@end
+
+@implementation PhysicalStudioInstrumentPicker
+- (void)selectInstrument:(id)sender {
+    (void)sender;
+    if (self.onSelection) self.onSelection(self.selectedTag);
+}
+@end
+
+namespace pulp::examples {
+namespace {
+
+NSDictionary* dictionary(NSData* bytes, NSJSONReadingOptions options = 0) {
+    id value = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:options error:nullptr] : nil;
+    return [value isKindOfClass:NSDictionary.class] ? value : nil;
+}
+
+class StudioEditor final : public format::Editor, public format::EditorAutomation {
+public:
+    StudioEditor(BowedStringInstrument& instrument, format::ParamPort& params)
+        : instrument_(&instrument), params_(params) {}
+
+    bool supports_parent(format::NativeParentKind kind) const override {
+        return kind == format::NativeParentKind::cocoa_view;
+    }
+
+    bool attach(const format::NativeParent& parent) override {
+        if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
+        auto* container = (__bridge NSView*)parent.handle;
+        if (!mount(container, @"physical-studio", current_values(), std::nullopt)) return false;
+        if ([NSBundle.mainBundle pathForResource:@"physical-studio-violin" ofType:@"js"]) {
+            const auto y = container.isFlipped ? 10 : 764;
+            picker_ = [[PhysicalStudioInstrumentPicker alloc]
+                initWithFrame:NSMakeRect(210, y, 164, 26) pullsDown:NO];
+            picker_.target = picker_;
+            picker_.action = @selector(selectInstrument:);
+            for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
+                                       BowedStringProfile::viola, BowedStringProfile::double_bass,
+                                       BowedStringProfile::cello_section, BowedStringProfile::violin_section,
+                                       BowedStringProfile::viola_section, BowedStringProfile::double_bass_section}) {
+                [picker_ addItemWithTitle:[NSString stringWithUTF8String:bowed_string_voicing(profile).name]];
+                picker_.lastItem.tag = static_cast<NSInteger>(profile);
+            }
+            [picker_ setAccessibilityLabel:@"Instrument"];
+            picker_.onSelection = ^(NSInteger selection) {
+                const auto profile = static_cast<BowedStringProfile>(selection);
+                if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
+            };
+            [container addSubview:picker_];
+        }
+        return true;
+    }
+
+    bool select_profile(BowedStringProfile profile) {
+        if (!picker_ || !view_.superview || !instrument_) return false;
+        if (profile == active_profile_) return true;
+        saved_values_[static_cast<std::size_t>(active_profile_)] = current_values();
+        const auto voicing = bowed_string_voicing(profile);
+        auto values = saved_values_[static_cast<std::size_t>(profile)].value_or(Values{
+            0.8f, 0.5f, voicing.decay / 100, voicing.tone / 100,
+            voicing.force / 100, voicing.position / 100, 0, 0.5f, 0, 0.6f, 0.48f, 0.8f, 0.3f, 0.5f, 0.22f, 0.0f, 0.35f, 0.6f, 0.0f, 0.4f, 0.5f, 0.0f, 0.0f, 0.0f,
+        });
+        const auto artwork_profile = voicing.section
+            ? static_cast<BowedStringProfile>(static_cast<int>(profile) -
+                                              static_cast<int>(BowedStringProfile::cello_section))
+            : profile;
+        NSString* resource = artwork_profile == BowedStringProfile::cello ? @"physical-studio"
+            : [NSString stringWithFormat:@"physical-studio-%s", bowed_string_voicing(artwork_profile).id];
+        if (!mount(view_.superview, resource, values, profile)) return false;
+        active_profile_ = profile;
+        [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
+        return true;
+    }
+
+    bool has_instrument_picker() const { return picker_ != nil; }
+
+    bool verify_picker_selection(BowedStringProfile profile) {
+        [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
+        [picker_ sendAction:picker_.action to:picker_.target];
+        return active_profile_ == profile;
+    }
+
+    void detach() override {
+        remove_picker();
+        observer_lifetime_.reset();
+        [view_ removeFromSuperview];
+        view_ = nil;
+        release_notes();
+    }
+
+    void invalidate() override {
+        remove_picker();
+        observer_lifetime_.reset();
+        instrument_ = nullptr;
+        notes_.fill(false);
+        view_ = nil;
+    }
+
+    format::EditorSize size() const override { return {1280, 800, scale_}; }
+
+    bool set_size(const format::EditorSize& size) override {
+        if (size.width != 1280 || size.height != 800) return false;
+        scale_ = size.scale;
+        return true;
+    }
+
+    format::EditorAutomation* automation() override { return this; }
+
+    bool capture_png(std::vector<std::uint8_t>& png) override {
+        std::string error;
+        if (vellum::app_host::capture_application_view(view_, png, error)) return true;
+        NSLog(@"Physical Studio capture: %s", error.c_str());
+        return false;
+    }
+
+    bool note_held(int note) const { return notes_[static_cast<std::size_t>(note)]; }
+    std::string_view mode() const { return mode_; }
+
+private:
+    using Values = std::array<float, kBowWolf + 1>;
+
+    Values current_values() const {
+        Values values{};
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = params_.get_normalized(static_cast<state::ParamID>(i));
+        return values;
+    }
+
+    void remove_picker() {
+        picker_.onSelection = nil;
+        [picker_ removeFromSuperview];
+        picker_ = nil;
+    }
+
+    static NSArray<NSString*>* playing_styles() {
+        return @[@"Arco", @"Pizzicato", @"Tremolo", @"Harmonics"];
+    }
+
+    bool mount(NSView* container, NSString* resource, const Values& values,
+               std::optional<BowedStringProfile> profile) {
+        NSString* bundle = [NSBundle.mainBundle pathForResource:resource ofType:@"js"];
+        NSString* seed = [NSBundle.mainBundle pathForResource:[resource stringByAppendingString:@".snapshot"] ofType:@"json"];
+        if (!bundle || !seed) return false;
+        auto* snapshot = dictionary([NSData dataWithContentsOfFile:seed], NSJSONReadingMutableContainers);
+        auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
+        if (![model isKindOfClass:NSMutableDictionary.class]) return false;
+        model[@"bowSpeed"] = @(values[kBowSpeed]);
+        model[@"rosinGrip"] = @(values[kBowGrip]);
+        model[@"bowAttack"] = @(values[kBowAttack]);
+        const auto style = static_cast<NSUInteger>(std::clamp(
+            std::lround(values[kBowPlayingStyle] * 3.0f), 0L, 3L));
+        model[@"playingStyle"] = playing_styles()[style];
+        model[@"bowWidth"] = @(values[kBowWidth]);
+        model[@"bowChangeNoise"] = @(values[kBowChangeNoise]);
+        model[@"pickupDistance"] = @(values[kBowDistance]);
+        model[@"stereoWidth"] = @(values[kBowStereoWidth]);
+        model[@"roomMix"] = @(values[kBowRoom]);
+        model[@"roomEarly"] = @(values[kBowEarly]);
+        model[@"roomTail"] = @(values[kBowTail]);
+        model[@"sympatheticRing"] = @(values[kBowSympathetic]);
+        model[@"stiffness"] = @(values[kBowStiffness]);
+        model[@"fingerNoise"] = @(values[kBowFingerNoise]);
+        model[@"bodySize"] = @(values[kBowBodySize]);
+        model[@"wood"] = @(values[kBowWood]);
+        model[@"resonance"] = @(values[kBowResonance]);
+        model[@"wolfTone"] = @(values[kBowWolf]);
+        model[@"pressure"] = @(values[kBowForce]);
+        model[@"position"] = @(values[kBowPosition]);
+        model[@"damping"] = @(1.0f - values[kBowDecay]);
+        model[@"vibrato"] = @(values[kBowVibrato]);
+        model[@"vibratoRate"] = @(values[kBowVibratoRate]);
+        model[@"portamento"] = @(values[kBowPortamento]);
+        model[@"expression"] = @(values[kBowExpression]);
+        model[@"bend"] = @0.5;
+        model[@"notes"] = @[];
+        NSData* state = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nullptr];
+        if (!state) return false;
+
+        auto enabled = std::make_shared<bool>(false);
+        const std::weak_ptr<bool> lifetime = enabled;
+        std::string error;
+        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
+            bundle.fileSystemRepresentation,
+            {static_cast<const char*>(state.bytes), state.length},
+            [this, lifetime](std::string_view next_model) {
+                if (const auto active = lifetime.lock(); active && *active) apply_model(next_model);
+            }, error);
+        if (!next) {
+            NSLog(@"Physical Studio: %s", error.c_str());
+            return false;
+        }
+        observer_lifetime_ = std::move(enabled);
+        [view_ removeFromSuperview];
+        if (profile) {
+            release_notes();
+            for (std::size_t i = 0; i < values.size(); ++i)
+                params_.set_normalized(static_cast<state::ParamID>(i), values[i]);
+            instrument_->set_editor_profile(*profile);
+        }
+        speed_ = values[kBowSpeed];
+        grip_ = values[kBowGrip];
+        attack_ = values[kBowAttack];
+        playing_style_ = style;
+        width_ = values[kBowWidth];
+        change_ = values[kBowChangeNoise];
+        distance_ = values[kBowDistance];
+        width_mix_ = values[kBowStereoWidth];
+        room_ = values[kBowRoom];
+        room_early_ = values[kBowEarly];
+        room_tail_ = values[kBowTail];
+        sympathetic_ = values[kBowSympathetic];
+        stiffness_ = values[kBowStiffness];
+        finger_noise_ = values[kBowFingerNoise];
+        body_size_ = values[kBowBodySize];
+        wood_ = values[kBowWood];
+        resonance_ = values[kBowResonance];
+        wolf_tone_ = values[kBowWolf];
+        pressure_ = values[kBowForce];
+        position_ = values[kBowPosition];
+        damping_ = 1.0f - values[kBowDecay];
+        vibrato_ = values[kBowVibrato];
+        vibrato_rate_ = values[kBowVibratoRate];
+        portamento_ = values[kBowPortamento];
+        expression_ = values[kBowExpression];
+        bend_ = 0.5f;
+        mode_ = "easy";
+        pluck_id_ = 0;
+        *observer_lifetime_ = true;
+        view_ = next;
+        [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
+        [container.window makeFirstResponder:view_];
+        return true;
+    }
+
+    void release_notes() {
+        if (instrument_) for (std::size_t note = 0; note < notes_.size(); ++note) {
+            if (notes_[note]) instrument_->release_editor_note(static_cast<int>(note));
+        }
+        notes_.fill(false);
+    }
+
+    void apply_model(std::string_view json) {
+        if (!instrument_) return;
+        auto* bytes = [NSData dataWithBytes:json.data() length:json.size()];
+        NSDictionary* model = dictionary(bytes)[@"state"][@"model"];
+        const auto normalized = [&](NSString* name) {
+            id value = model[name];
+            if (![value isKindOfClass:NSNumber.class] ||
+                !std::isfinite([value floatValue]) || [value floatValue] < 0 || [value floatValue] > 1) {
+                throw std::runtime_error("invalid Physical Studio parameter value");
+            }
+            return [value floatValue];
+        };
+        const float speed = normalized(@"bowSpeed");
+        const float grip = normalized(@"rosinGrip");
+        const float attack = normalized(@"bowAttack");
+        const float width = normalized(@"bowWidth");
+        const float change = normalized(@"bowChangeNoise");
+        const float distance = normalized(@"pickupDistance");
+        const float width_mix = normalized(@"stereoWidth");
+        const float room = normalized(@"roomMix");
+        const float room_early = normalized(@"roomEarly");
+        const float room_tail = normalized(@"roomTail");
+        const float sympathetic = normalized(@"sympatheticRing");
+        const float stiffness = normalized(@"stiffness");
+        const float finger_noise = normalized(@"fingerNoise");
+        const float body_size = normalized(@"bodySize");
+        const float wood = normalized(@"wood");
+        const float resonance = normalized(@"resonance");
+        const float wolf_tone = normalized(@"wolfTone");
+        const float pressure = normalized(@"pressure");
+        const float position = normalized(@"position");
+        const float damping = normalized(@"damping");
+        const float vibrato = normalized(@"vibrato");
+        const float vibrato_rate = normalized(@"vibratoRate");
+        const float portamento = normalized(@"portamento");
+        const float expression = normalized(@"expression");
+        const float bend = normalized(@"bend");
+        id notes = model[@"notes"];
+        std::array<bool, 128> next_notes{};
+        if (![notes isKindOfClass:NSArray.class] || [notes count] > next_notes.size()) {
+            throw std::runtime_error("invalid Physical Studio note list");
+        }
+        for (id note in notes) {
+            if (![note isKindOfClass:NSNumber.class] || [note intValue] < 0 ||
+                [note intValue] >= static_cast<int>(next_notes.size()) ||
+                [note doubleValue] != [note intValue]) {
+                throw std::runtime_error("invalid Physical Studio MIDI note");
+            }
+            next_notes[static_cast<std::size_t>([note intValue])] = true;
+        }
+        const auto style = [playing_styles() indexOfObject:model[@"playingStyle"] ?: NSNull.null];
+        if (style == NSNotFound) throw std::runtime_error("Invalid Physical Studio playing style");
+        if (style != playing_style_) {
+            playing_style_ = style;
+            params_.set_normalized(kBowPlayingStyle, static_cast<float>(style) / 3.0f);
+        }
+        if (speed != speed_) {
+            speed_ = speed;
+            params_.set_normalized(kBowSpeed, speed_);
+        }
+        if (grip != grip_) {
+            grip_ = grip;
+            params_.set_normalized(kBowGrip, grip_);
+        }
+        if (attack != attack_) {
+            attack_ = attack;
+            params_.set_normalized(kBowAttack, attack_);
+        }
+        if (width != width_) {
+            width_ = width;
+            params_.set_normalized(kBowWidth, width_);
+        }
+        if (change != change_) {
+            change_ = change;
+            params_.set_normalized(kBowChangeNoise, change_);
+        }
+        if (distance != distance_) {
+            distance_ = distance;
+            params_.set_normalized(kBowDistance, distance_);
+        }
+        if (width_mix != width_mix_) {
+            width_mix_ = width_mix;
+            params_.set_normalized(kBowStereoWidth, width_mix_);
+        }
+        if (room != room_) {
+            room_ = room;
+            params_.set_normalized(kBowRoom, room_);
+        }
+        if (room_early != room_early_) {
+            room_early_ = room_early;
+            params_.set_normalized(kBowEarly, room_early_);
+        }
+        if (room_tail != room_tail_) {
+            room_tail_ = room_tail;
+            params_.set_normalized(kBowTail, room_tail_);
+        }
+        if (sympathetic != sympathetic_) {
+            sympathetic_ = sympathetic;
+            params_.set_normalized(kBowSympathetic, sympathetic_);
+        }
+        if (stiffness != stiffness_) {
+            stiffness_ = stiffness;
+            params_.set_normalized(kBowStiffness, stiffness_);
+        }
+        if (finger_noise != finger_noise_) {
+            finger_noise_ = finger_noise;
+            params_.set_normalized(kBowFingerNoise, finger_noise_);
+        }
+        if (body_size != body_size_) {
+            body_size_ = body_size;
+            params_.set_normalized(kBowBodySize, body_size_);
+        }
+        if (wood != wood_) {
+            wood_ = wood;
+            params_.set_normalized(kBowWood, wood_);
+        }
+        if (resonance != resonance_) {
+            resonance_ = resonance;
+            params_.set_normalized(kBowResonance, resonance_);
+        }
+        if (wolf_tone != wolf_tone_) {
+            wolf_tone_ = wolf_tone;
+            params_.set_normalized(kBowWolf, wolf_tone_);
+        }
+        if (pressure != pressure_) {
+            pressure_ = pressure;
+            params_.set_normalized(kBowForce, pressure_);
+        }
+        if (position != position_) {
+            position_ = position;
+            params_.set_normalized(kBowPosition, position_);
+        }
+        if (damping != damping_) {
+            damping_ = damping;
+            params_.set_normalized(kBowDecay, 1.0f - damping_);
+        }
+        if (vibrato != vibrato_) {
+            vibrato_ = vibrato;
+            params_.set_normalized(kBowVibrato, vibrato_);
+        }
+        if (vibrato_rate != vibrato_rate_) {
+            vibrato_rate_ = vibrato_rate;
+            params_.set_normalized(kBowVibratoRate, vibrato_rate_);
+        }
+        if (portamento != portamento_) {
+            portamento_ = portamento;
+            params_.set_normalized(kBowPortamento, portamento_);
+        }
+        if (expression != expression_) {
+            expression_ = expression;
+            params_.set_normalized(kBowExpression, expression_);
+        }
+        if (bend != bend_) {
+            bend_ = bend;
+            instrument_->bend_editor_notes(bend_);
+        }
+        for (std::size_t note = 0; note < notes_.size(); ++note) {
+            if (notes_[note] && !next_notes[note])
+                instrument_->release_editor_note(static_cast<int>(note));
+            else if (!notes_[note] && next_notes[note])
+                instrument_->play_editor_note(static_cast<int>(note), 0.8f);
+        }
+        const auto pluck_id = [model[@"pluckId"] unsignedLongLongValue];
+        if (pluck_id != pluck_id_) {
+            NSDictionary* pluck = model[@"pluck"];
+            const int note = [pluck[@"note"] intValue];
+            const float position = [pluck[@"position"] floatValue];
+            if (note >= 0 && note < 128 && std::isfinite(position) &&
+                position >= 0.02f && position <= 0.5f &&
+                instrument_->pluck_editor_note(note, position)) {
+                pluck_id_ = pluck_id;
+            }
+        }
+        notes_ = next_notes;
+        mode_ = [model[@"mode"] isEqual:@"pro"] ? "pro" : "easy";
+    }
+
+    BowedStringInstrument* instrument_;
+    format::ParamPort& params_;
+    NSView* view_ = nil;
+    std::array<bool, 128> notes_{};
+    unsigned long long pluck_id_ = 0;
+    NSUInteger playing_style_ = 0;
+    float speed_ = 0;
+    float grip_ = 0;
+    float attack_ = 0;
+    float width_ = 0;
+    float change_ = 0;
+    float distance_ = 0;
+    float width_mix_ = 0;
+    float room_ = 0;
+    float room_early_ = 0;
+    float room_tail_ = 0;
+    float sympathetic_ = 0;
+    float stiffness_ = 0;
+    float finger_noise_ = 0;
+    float body_size_ = 0;
+    float wood_ = 0;
+    float resonance_ = 0;
+    float wolf_tone_ = 0;
+    float pressure_ = 0;
+    float position_ = 0;
+    float damping_ = 0;
+    float vibrato_ = 0;
+    float vibrato_rate_ = 0;
+    float portamento_ = 0;
+    float expression_ = 0.6f;
+    float bend_ = 0.5f;
+    double scale_ = 1;
+    std::string_view mode_ = "easy";
+    std::shared_ptr<bool> observer_lifetime_;
+    PhysicalStudioInstrumentPicker* picker_ = nil;
+    BowedStringProfile active_profile_ = BowedStringProfile::cello;
+    std::array<std::optional<Values>, 8> saved_values_{};
+};
+
+class StudioEditorFactory final : public format::EditorFactory {
+public:
+    bool supports(format::EditorRole role) const override {
+        return role == format::EditorRole::editor;
+    }
+
+    std::unique_ptr<format::Editor> create(format::Processor& processor,
+        format::EditorContext& context, format::EditorRole role) override {
+        if (!supports(role)) return nullptr;
+        return std::make_unique<StudioEditor>(
+            static_cast<BowedStringInstrument&>(processor), context.params());
+    }
+};
+
+class VellumBowedString final : public BowedStringInstrument {
+public:
+    explicit VellumBowedString(BowedStringProfile profile) : BowedStringInstrument(profile) {}
+    format::EditorFactory* editor_factory() override { return &factory_; }
+private:
+    StudioEditorFactory factory_;
+};
+
+}  // namespace
+
+std::unique_ptr<format::Processor> create_vellum_bowed_string() {
+    NSString* seed = [NSBundle.mainBundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+    auto* snapshot = dictionary(seed ? [NSData dataWithContentsOfFile:seed] : nil);
+    NSString* instrument = snapshot[@"state"][@"model"][@"instrument"];
+    auto profile = BowedStringProfile::cello;
+    if ([instrument isEqual:@"violin"]) profile = BowedStringProfile::violin;
+    else if ([instrument isEqual:@"viola"]) profile = BowedStringProfile::viola;
+    else if ([instrument isEqual:@"double-bass"]) profile = BowedStringProfile::double_bass;
+    return std::make_unique<VellumBowedString>(profile);
+}
+
+static int render_section_ab(StudioEditor& editor, format::Processor& processor,
+                             const std::filesystem::path& output,
+                             std::span<const uint8_t> notes, bool dynamics, state::StateStore* sweep) {
+    constexpr int sample_rate = 48000;
+    constexpr int block_size = 512;
+    const int frames = (dynamics ? 3 : 10) * sample_rate;
+    const int hold = frames / 2;
+    format::PrepareContext prepare;
+    prepare.sample_rate = sample_rate;
+    prepare.max_buffer_size = block_size;
+    format::ProcessContext context;
+    context.sample_rate = sample_rate;
+    for (const auto profile : {BowedStringProfile::cello_section, BowedStringProfile::violin_section,
+                               BowedStringProfile::viola_section, BowedStringProfile::double_bass_section}) {
+        if (sweep && profile != BowedStringProfile::cello_section) continue;
+        const auto voicing = bowed_string_voicing(profile);
+        if (!editor.has_instrument_picker() || !editor.verify_picker_selection(profile))
+            throw std::runtime_error("Could not select " + std::string(voicing.name));
+        constexpr std::array<int, 5> levels{19, 38, 64, 89, 114};
+        constexpr std::array<int, 5> settings{15, 30, 50, 70, 85};
+        for (const uint8_t note : notes) for (int step = 0; step < (sweep ? 10 : 5); ++step) {
+            const int cc = sweep ? 89 : levels[step];
+            const int setting = settings[step % 5];
+            if (sweep) {
+                sweep->set_normalized(kBowPosition, step < 5 ? setting / 100.f : voicing.position / 100.f);
+                sweep->set_normalized(kBowForce, step >= 5 ? setting / 100.f : voicing.force / 100.f);
+            }
+            if (!dynamics && cc != levels.front()) continue;
+            processor.prepare(prepare);
+            audio::AudioFileData samples;
+            samples.sample_rate = sample_rate;
+            samples.channels.assign(2, std::vector<float>(frames));
+            float peak = 0.0f;
+            for (int pos = -block_size; pos < frames; pos += block_size) {
+                const int count = std::min(block_size, frames - pos);
+                std::array<float, block_size> left{}, right{};
+                float* channels[] = {left.data(), right.data()};
+                midi::MidiBuffer midi_in, midi_out;
+                if (pos < 0) {
+                    if (dynamics) {
+                        midi_in.add(midi::MidiEvent::cc(0, 1, 0));
+                        midi_in.add(midi::MidiEvent::cc(0, 7, 100));
+                        midi_in.add(midi::MidiEvent::cc(0, 11, cc));
+                    } else for (const uint8_t controller : {7, 11, 2})
+                        midi_in.add(midi::MidiEvent::cc(0, controller, 100));
+                } else if (pos == 0) {
+                    midi_in.add(midi::MidiEvent::note_on(0, note, 100));
+                } else if (pos <= hold && hold < pos + count) {
+                    auto release = midi::MidiEvent::note_off(0, note, 0);
+                    release.sample_offset = hold - pos;
+                    midi_in.add(release);
+                }
+                context.num_samples = count;
+                audio::BufferView<float> buffer(channels, 2, count);
+                processor.process(buffer, {}, midi_in, midi_out, context);
+                for (int channel = 0; channel < 2; ++channel) {
+                    for (int frame = 0; frame < count; ++frame) {
+                        const float value = channels[channel][frame];
+                        if (!std::isfinite(value) || std::abs(value) >= 1.0f)
+                            throw std::runtime_error("Invalid section audio");
+                        if (pos >= 0) samples.channels[channel][pos + frame] = value;
+                        if (pos >= 0 && pos < hold) peak = std::max(peak, std::abs(value));
+                    }
+                }
+            }
+            const auto path = sweep ? output / (std::string(step < 5 ? "position-" : "pressure-") +
+                std::to_string(setting) + ".wav") : output / (std::string(voicing.id) + "-" + std::to_string(note) + (dynamics ? "-cc11-" + std::to_string(cc) : "") + ".wav");
+            if (peak <= 0.001f || samples.channels[0] == samples.channels[1])
+                throw std::runtime_error("Expected a sounding stereo section");
+            if (!audio::write_wav_file(path.string(), samples, audio::WavBitDepth::Float32))
+                throw std::runtime_error("Could not write section WAV");
+            std::cout << voicing.name << " MIDI " << int(note) << " peak " << peak << '\n';
+        }
+    }
+    return 0;
+}
+
+int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> section_notes, bool dynamics, bool presentation, bool burst, bool controls, bool cello_sweep, bool sustained) {
+    const bool render_sections = !section_notes.empty();
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        const std::filesystem::path output(output_directory);
+        std::filesystem::create_directories(output);
+        auto processor = create_vellum_bowed_string();
+        state::StateStore store;
+        processor->set_state_store(&store);
+        processor->define_parameters(store);
+        store.set_normalized(kBowForce, 0.55f);
+        store.set_normalized(kBowPosition, 0.4f);
+        store.set_normalized(kBowVibrato, 0.35f);
+        store.set_normalized(kBowVibratoRate, 0.5f);
+        store.set_normalized(kBowPortamento, 0.2f);
+        format::PrepareContext prepare;
+        prepare.sample_rate = 48000;
+        prepare.max_buffer_size = render_sections ? 512 : 128;
+        processor->prepare(prepare);
+        auto session = format::ContractEditorSession::create(
+            *processor, store, *processor->editor_factory(), {.offscreen = !presentation || burst},
+            format::ContractEditorSession::IdleSource::host_driven);
+        const auto frame = NSMakeRect(0, 0, 1280, 800);
+        auto* window = [[NSWindow alloc] initWithContentRect:frame
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
+        auto* parent = [[NSView alloc] initWithFrame:frame];
+        window.contentView = parent;
+        if (!session || !session->attach({format::NativeParentKind::cocoa_view, (__bridge void*)parent}))
+            return 1;
+        auto& editor = static_cast<StudioEditor&>(*session->editor());
+        if (render_sections) {
+            try {
+                return render_section_ab(editor, *processor, output, section_notes, dynamics, cello_sweep ? &store : nullptr);
+            } catch (const std::exception& error) {
+                std::cerr << error.what() << '\n';
+                return 1;
+            }
+        }
+        using vellum::app_host::PointerPhase;
+        using Clock = std::chrono::steady_clock;
+        const auto trace_epoch = Clock::now();
+        struct TraceSlice {
+            const char* name;
+            long long start_us;
+            long long duration_us;
+        };
+        std::vector<TraceSlice> slices;
+        const auto trace = [&](const char* name, Clock::time_point start) {
+            const auto micros = [](auto duration) {
+                return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+            };
+            slices.push_back({name, micros(start - trace_epoch), micros(Clock::now() - start)});
+        };
+        NSView* mouse_target = nil;
+        const auto pointer = [&](PointerPhase phase, float x, float y) {
+            const auto started = Clock::now();
+            const NSPoint location = [parent convertPoint:NSMakePoint(x, frame.size.height - y)
+                                                  toView:nil];
+            const auto send_mouse = [&](NSEventType type, NSInteger clicks) {
+                return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+                    timestamp:0 windowNumber:window.windowNumber context:nil
+                    eventNumber:0 clickCount:clicks pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+            };
+            if (phase == PointerPhase::down) {
+                mouse_target = [parent hitTest:location];
+                if (!mouse_target || mouse_target == parent)
+                    throw std::runtime_error("Cocoa hit testing missed the imported editor");
+                [mouse_target mouseDown:send_mouse(NSEventTypeLeftMouseDown, 1)];
+            } else if (phase == PointerPhase::move) {
+                [mouse_target mouseDragged:send_mouse(NSEventTypeLeftMouseDragged, 1)];
+            } else if (phase == PointerPhase::up) {
+                [mouse_target mouseUp:send_mouse(NSEventTypeLeftMouseUp, 1)];
+                mouse_target = nil;
+            } else {
+                throw std::runtime_error("Unsupported Cocoa test gesture");
+            }
+            trace(phase == PointerPhase::down ? "mouseDown"
+                : phase == PointerPhase::move ? "mouseDragged" : "mouseUp", started);
+        };
+        if (presentation) {
+            // Diagnostic process only. Observe actual Metal presentation, independently
+            // of display-link ticks and synchronous event-handler timings.
+            struct Frames {
+                std::mutex mutex;
+                std::vector<double> times;
+                int requested = 0;
+                int acquired = 0;
+                int callbacks = 0;
+            };
+            auto frames = std::make_shared<Frames>();
+            auto method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
+            if (!method) return 1;
+            auto original = method_getImplementation(method);
+            auto hook = imp_implementationWithBlock(^id<CAMetalDrawable>(CAMetalLayer* layer) {
+                auto drawable = reinterpret_cast<id<CAMetalDrawable>(*)(id, SEL)>(original)(
+                    layer, @selector(nextDrawable));
+                {
+                    std::lock_guard guard(frames->mutex);
+                    ++frames->requested;
+                    if (drawable) ++frames->acquired;
+                }
+                [drawable addPresentedHandler:^(id<MTLDrawable> item) {
+                    std::lock_guard guard(frames->mutex);
+                    ++frames->callbacks;
+                    if (item.presentedTime > 0) frames->times.push_back(item.presentedTime);
+                }];
+                return drawable;
+            });
+            if (!burst) method_setImplementation(method, hook);
+            [window center];
+            if (!burst) [window orderFrontRegardless];
+            const auto pump = [](double until) {
+                do {
+                    @autoreleasepool {
+                        NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]
+                            inMode:NSDefaultRunLoopMode dequeue:YES];
+                        if (event) [NSApp sendEvent:event];
+                        [NSApp updateWindows];
+                    }
+                } while (CACurrentMediaTime() < until);
+            };
+            pump(CACurrentMediaTime() + 0.5);
+            const double epoch = CACurrentMediaTime();
+            const auto offset = std::chrono::duration_cast<std::chrono::microseconds>(
+                Clock::now() - trace_epoch).count();
+            std::ofstream values(output / "pressure.csv");
+            values << "step,expected,actual\n";
+            int changes = 0;
+            bool bow_verified = false;
+            try {
+                if (sustained) {
+                    // Run the instrument at audio cadence concurrently with UI
+                    // presentation. This diagnostic does not open an audio device.
+                    const auto frame_bytes = [&](const std::string& name) {
+                        const auto start = Clock::now();
+                        std::vector<std::uint8_t> bytes;
+                        if (!editor.capture_png(bytes))
+                            throw std::runtime_error("Failed to capture sustained bow frame");
+                        std::ofstream file(output / name, std::ios::binary);
+                        file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                        if (!file) throw std::runtime_error("Could not write sustained bow frame");
+                        trace("sustainedBowCapture", start);
+                        return bytes;
+                    };
+                    float peak = 0.0f;
+                    std::jthread audio([&](std::stop_token stop) {
+                        constexpr int block = 128;
+                        std::array<float, block> left{}, right{};
+                        float* channels[] = {left.data(), right.data()};
+                        audio::BufferView<float> out(channels, 2, block);
+                        format::ProcessContext context;
+                        context.sample_rate = 48000;
+                        context.num_samples = block;
+                        const auto interval = std::chrono::duration_cast<Clock::duration>(
+                            std::chrono::duration<double>(block / 48000.0));
+                        auto deadline = Clock::now();
+                        while (!stop.stop_requested()) {
+                            midi::MidiBuffer events, replies;
+                            processor->process(out, {}, events, replies, context);
+                            for (float sample : left) peak = std::max(std::abs(sample), peak);
+                            deadline += interval;
+                            std::this_thread::sleep_until(deadline);
+                        }
+                    });
+                    pointer(PointerPhase::down, 800, 267);
+                    pointer(PointerPhase::move, 836, 305);
+                    if (!editor.note_held(57)) throw std::runtime_error("Bow did not engage A3");
+                    if (burst) {
+                        std::vector<std::vector<std::uint8_t>> frames_seen;
+                        for (int i = 0; i < 12; ++i) {
+                            pump(epoch + (i + 1) * 0.1);
+                            auto image = frame_bytes("hold-" + std::to_string(i) + ".png");
+                            if (std::find(frames_seen.begin(), frames_seen.end(), image) == frames_seen.end())
+                                frames_seen.push_back(std::move(image));
+                        }
+                        if (frames_seen.size() < 6)
+                            throw std::runtime_error("Held string animation did not keep moving");
+                        std::cout << frames_seen.size() << " distinct held frames\n";
+                    } else {
+                        pump(epoch + 3.0);
+                    }
+                    pointer(PointerPhase::up, 836, 305);
+                    if (burst) {
+                        pump(CACurrentMediaTime() + 0.1);
+                        const auto released = frame_bytes("released.png");
+                        pump(CACurrentMediaTime() + 0.1);
+                        if (released != frame_bytes("settled.png"))
+                            throw std::runtime_error("String motion persisted after release");
+                    }
+                    audio.request_stop();
+                    audio.join();
+                    if (editor.note_held(57) || peak < 0.001f)
+                        throw std::runtime_error("Bow trace did not sound and release A3");
+                    std::cout << "Sustained A3 peak " << peak << '\n';
+                    bow_verified = true;
+                } else {
+                    pointer(PointerPhase::down, 89, 567);
+                    for (int i = 1; i <= 96; ++i) {
+                        auto before = store.get_normalized(kBowForce);
+                        // Interleave unrelated hover motion with captured drags.
+                        if (i % 6 == 0) {
+                            [mouse_target mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved
+                                location:[parent convertPoint:NSMakePoint(300, 400) toView:nil]
+                                modifierFlags:0 timestamp:0 windowNumber:window.windowNumber
+                                context:nil eventNumber:0 clickCount:0 pressure:0]];
+                            if (store.get_normalized(kBowForce) != before)
+                                throw std::runtime_error("Hover modified captured bow pressure");
+                        }
+                        const int step = 24 - std::abs(i % 48 - 24);
+                        pointer(PointerPhase::move, 89, 567 - step * 3);
+                        const float actual = store.get_normalized(kBowForce);
+                        const float expected = 0.55f + step * 0.015f;
+                        values << i << ',' << expected << ',' << actual << '\n';
+                        changes += before != actual && std::abs(expected - actual) < 1e-4;
+                        if (!burst) pump(epoch + i / 60.0);
+                    }
+                    pointer(PointerPhase::up, 89, 567);
+                }
+            } catch (const std::exception& e) {
+                std::cerr << e.what() << '\n';
+                changes = 0;
+            }
+            const double end = CACurrentMediaTime();
+            pump(end + 0.4);
+            if (!burst) method_setImplementation(method, original);
+            imp_removeBlock(hook);
+            const bool visible = window.isVisible;
+            const bool unoccluded = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+            [window orderOut:nil];
+            std::lock_guard guard(frames->mutex);
+            std::sort(frames->times.begin(), frames->times.end());
+            std::ofstream log(output / "drag.json");
+            log << "[";
+            for (const auto& slice : slices)
+                log << R"({"ph":"X","pid":1,"tid":1,"name":")" << slice.name
+                    << R"(","ts":)" << slice.start_us - offset << R"(,"dur":)" << slice.duration_us << "},";
+            double last = 0;
+            int presented = 0;
+            for (double t : frames->times) {
+                if (t < epoch || t > end) continue;
+                if (last) log << R"({"ph":"X","pid":1,"tid":2,"name":"presentationInterval","ts":)"
+                    << std::llround((last-epoch)*1e6) << R"(,"dur":)" << (std::llround((t-epoch)*1e6) - std::llround((last-epoch)*1e6)) << "},";
+                last = t;
+                ++presented;
+            }
+            log << R"({"ph":"X","pid":1,"tid":3,"name":")" << (sustained ? "sustainedBow" : "drag")
+                << R"(","ts":0,"dur":)"
+                << std::llround((end-epoch)*1e6) << "}]";
+            log.close();
+            if (!sustained) std::cerr << changes << " changes, ";
+            if (!burst) std::cerr << presented << " presentations in " << end-epoch << " s\n";
+            if (!burst) {
+                std::cerr << "Window visible=" << visible << " unoccluded=" << unoccluded
+                          << " | drawable requests=" << frames->requested
+                          << " acquired=" << frames->acquired
+                          << " callbacks=" << frames->callbacks << '\n';
+            }
+            return log && values && (burst || presented >= 2) && (sustained ? bow_verified : changes == 96) ? 0 : 1;
+        }
+        const auto click = [&](float x, float y) {
+            pointer(PointerPhase::down, x, y);
+            pointer(PointerPhase::up, x, y);
+        };
+        const auto capture = [&](const char* name) {
+            const auto started = Clock::now();
+            std::vector<std::uint8_t> png;
+            if (!editor.capture_png(png)) throw std::runtime_error("frame capture failed");
+            std::ofstream stream(output / name, std::ios::binary);
+            stream.write(reinterpret_cast<const char*>(png.data()), png.size());
+            if (!stream) throw std::runtime_error("frame write failed");
+            trace("Skia capture and PNG write", started);
+            return png;
+        };
+        std::array<float, 128> left{}, right{};
+        float* buffers[] = {left.data(), right.data()};
+        pulp::audio::BufferView<float> out(buffers, 2, left.size());
+        const pulp::audio::BufferView<const float> in(nullptr, 0, left.size());
+        format::ProcessContext context;
+        context.sample_rate = 48000;
+        context.num_samples = left.size();
+        const auto render = [&](int blocks) {
+            float peak = 0;
+            for (int block = 0; block < blocks; ++block) {
+                midi::MidiBuffer midi_in, midi_out;
+                processor->process(out, in, midi_in, midi_out, context);
+                for (float sample : left) {
+                    if (!std::isfinite(sample)) throw std::runtime_error("non-finite audio");
+                    peak = std::max(peak, std::abs(sample));
+                }
+            }
+            return peak;
+        };
+        try {
+            const auto idle = capture("easy.png");
+            if (controls) {
+                click(1211, 26);
+                struct Control { state::ParamID id; const char* name; float x, y; };
+                for (const Control c : {Control{kBowSpeed, "speed", 207, 626},
+                                        Control{kBowPosition, "position", 828, 626}, Control{kBowGrip, "grip", 828, 672},
+                                        Control{kBowAttack, "attack", 828, 718},
+                                        Control{kBowWidth, "width", 207, 672},
+                                        Control{kBowChangeNoise, "change", 207, 718},
+                                        Control{kBowDistance, "distance", 828, 626},
+                                        Control{kBowStereoWidth, "stereo-width", 207, 672},
+                                        Control{kBowRoom, "room", 207, 626},
+                                        Control{kBowEarly, "early", 828, 672},
+                                        Control{kBowTail, "tail", 207, 718},
+                                        Control{kBowSympathetic, "sympathetic", 207, 672},
+                                        Control{kBowStiffness, "stiffness", 207, 626},
+                                        Control{kBowFingerNoise, "finger", 828, 672},
+                                        Control{kBowBodySize, "body-size", 207, 626},
+                                        Control{kBowWood, "wood", 828, 626},
+                                        Control{kBowResonance, "resonance", 207, 672},
+                                        Control{kBowWolf, "wolf-tone", 828, 672}}) {
+                    const bool body = c.id >= kBowBodySize;
+                    const bool strings = c.id >= kBowSympathetic && !body;
+                    const bool space = c.id >= kBowDistance && !strings && !body;
+                    const bool needs_room = c.id == kBowEarly || c.id == kBowTail;
+                    if (space) click(260, 578);
+                    if (strings) click(134, 578);
+                    if (body) click(194, 578);
+                    if (needs_room) click(430, 626);
+                    const auto set = [&](float value) {
+                        click(c.x + 279 * value, c.y);
+                        if (std::abs(store.get_normalized(c.id) - value) > 0.005f)
+                            throw std::runtime_error(std::string("Unbound bow control: ") + c.name);
+                    };
+                    const float original = store.get_normalized(c.id);
+                    std::vector<float> baseline;
+                    for (int take = 0; take < 3; ++take) {
+                        set(take == 1 ? 0.85f : 0.15f);
+                        processor->prepare(prepare);
+                        audio::AudioFileData samples;
+                        samples.sample_rate = 48000;
+                        const bool measure_stereo = c.id == kBowStereoWidth;
+                        samples.channels.resize(measure_stereo ? 2 : 1);
+                        double side_energy = 0;
+                        auto& data = samples.channels.front();
+                        for (int block = 0; block < 750; ++block) {
+                            midi::MidiBuffer events, replies;
+                            if (block == 0) events.add(midi::MidiEvent::note_on(0, 57, 100));
+                            if (block == 375) events.add(midi::MidiEvent::note_off(0, 57, 0));
+                            processor->process(out, in, events, replies, context);
+                            data.insert(data.end(), left.begin(), left.end());
+                            if (measure_stereo) {
+                                samples.channels[1].insert(samples.channels[1].end(), right.begin(), right.end());
+                                for (size_t i = 0; i < left.size(); ++i)
+                                    side_energy += std::pow(left[i] - right[i], 2);
+                            }
+                        }
+                        if (measure_stereo && (take == 1 ? side_energy < 0.001 : side_energy != 0))
+                            throw std::runtime_error("Stereo width did not change side energy");
+                        double energy = 0, difference = 0;
+                        if (!take) baseline = data;
+                        for (size_t n = 0; n < data.size(); ++n) {
+                            if (!std::isfinite(data[n]) || std::abs(data[n]) > 1)
+                                throw std::runtime_error("Invalid bow sweep audio");
+                            energy += data[n] * data[n];
+                            difference += std::pow(data[n] - baseline[n], 2);
+                        }
+                        std::cout << c.name << " take " << take << " delta RMS "
+                                  << std::sqrt(difference / data.size()) << std::endl;
+                        if (energy < 0.01 || (take == 1 ? difference < 0.001 : difference != 0))
+                            throw std::runtime_error("Silent, inert or non-repeatable bow control");
+                        const auto stem = std::string(c.name) + "-" + std::to_string(take);
+                        if (!audio::write_wav_file((output / (stem + ".wav")).string(), samples,
+                                                   audio::WavBitDepth::Float32))
+                            throw std::runtime_error("Could not save bow control audio");
+                        capture((stem + ".png").c_str());
+                    }
+                    set(original);
+                    click(c.x + 397, c.y);
+                    click(1141, 26);
+                    pointer(PointerPhase::down, 589, 567);
+                    const int end_y = original < 0.2f ? 527 : 607;
+                    pointer(PointerPhase::move, 589, end_y);
+                    pointer(PointerPhase::up, 589, end_y);
+                    const float expected = original + (end_y == 527 ? 0.2f : -0.2f);
+                    if (std::abs(store.get_normalized(c.id) - expected) > 0.006f)
+                        throw std::runtime_error(std::string("Unbound pinned dial: ") + c.name);
+                    click(1211, 26);
+                    if (space) click(260, 578);
+                    if (strings) click(134, 578);
+                    if (body) click(194, 578);
+                    click(c.x + 397, c.y);
+                    set(original);
+                    if (needs_room) click(207, 626);
+                }
+                return 0;
+            }
+            const auto instrument_name = processor->descriptor().name;
+            if (instrument_name == "Cello") {
+                constexpr std::array<float, 4> style_x{731, 878, 1022, 1166};
+                auto before = idle;
+                for (const auto style : {1, 2, 3, 0}) {
+                    click(style_x[style], 595);
+                    const auto frame = capture(("playing-style-" + std::to_string(style) + ".png").c_str());
+                    if (std::abs(store.get_normalized(kBowPlayingStyle) - style / 3.0f) > 1e-5 ||
+                        frame == before)
+                        throw std::runtime_error("Playing style did not reach the native parameter and frame");
+                    before = frame;
+                }
+            }
+            if (instrument_name != "Cello") {
+                const bool bass = instrument_name == "Double Bass";
+                const int keyboard_note = bass ? 36 : 60;
+                const int bow_note = bass ? 43 : instrument_name == "Viola" ? 69 : 76;
+                const float bow_x = bass ? 736 : 790;
+                click(1211, 26);
+                if (editor.mode() != "pro" || capture("profile-pro.png") == idle)
+                    throw std::runtime_error("String profile Pro Studio did not open");
+                click(1141, 26);
+                pointer(PointerPhase::down, 89, 567);
+                pointer(PointerPhase::move, 89, 527);
+                pointer(PointerPhase::up, 89, 527);
+                if (std::abs(store.get_normalized(kBowForce) - 0.75f) > 1e-5 ||
+                    capture("profile-pressure.png") == idle)
+                    throw std::runtime_error("String profile Bow Pressure did not update the processor and frame");
+                pointer(PointerPhase::down, 437, 766);
+                if (!editor.note_held(keyboard_note) || render(192) <= 0.001f)
+                    throw std::runtime_error("String profile mouse key did not sound its note");
+                capture("profile-key-held.png");
+                pointer(PointerPhase::up, 437, 766);
+                if (editor.note_held(keyboard_note)) throw std::runtime_error("String profile mouse key stuck");
+                render(750);
+                capture("profile-bow-rest.png");
+                pointer(PointerPhase::down, bow_x, 273);
+                pointer(PointerPhase::move, bow_x + 30, 306);
+                if (!editor.note_held(bow_note))
+                    throw std::runtime_error("String profile bow did not capture its highest open string");
+                capture("profile-bow-held.png");
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
+                capture("profile-bow-vibrating.png");
+                const auto sounding = render(192);
+                pointer(PointerPhase::up, bow_x + 30, 306);
+                if (editor.note_held(bow_note)) throw std::runtime_error("String profile bow left its note held");
+                render(750);
+                if (sounding <= 0.001f || render(16) >= 0.001f)
+                    throw std::runtime_error("String profile bow did not sound and release");
+                capture("profile-bow-released.png");
+                std::cout << instrument_name << ": Pro Studio, pressure, mouse note " << keyboard_note
+                          << ", bowed note " << bow_note << " peak "
+                          << sounding << "; released to silence\n";
+                return 0;
+            }
+            click(1211, 26);
+            const auto pro = capture("pro.png");
+            if (editor.mode() != "pro" || pro == idle)
+                throw std::runtime_error("Pro Studio did not change the rendered editor");
+            auto previous_group = pro;
+            for (const auto& [x, frame_name] : std::array{
+                    std::pair{134, "pro-strings.png"},
+                    std::pair{201, "pro-body.png"},
+                    std::pair{260, "pro-space.png"}}) {
+                click(x, 578);
+                const auto current_group = capture(frame_name);
+                if (current_group == previous_group)
+                    throw std::runtime_error("Pro Studio tab did not change its rendered panel");
+                if (x == 134) {
+                    const float before = store.get_normalized(kBowDecay);
+                    const float thumb_x = 828 + (1.0f - before) * 278;
+                    pointer(PointerPhase::down, thumb_x, 626);
+                    pointer(PointerPhase::move, 1000, 626);
+                    pointer(PointerPhase::up, 1000, 626);
+                    const float decay = store.get_normalized(kBowDecay);
+                    if (decay < 0.37f || decay > 0.40f ||
+                        capture("pro-string-damping-after.png") == current_group)
+                        throw std::runtime_error("Dragging String damping did not change decay and the rendered slider");
+                }
+                previous_group = current_group;
+            }
+            click(72, 578);
+            if (capture("pro-bow-return.png") != pro)
+                throw std::runtime_error("Bow tab did not restore the original Pro Studio panel");
+            click(1141, 26);
+            if (editor.mode() != "easy" || capture("easy-return.png") != idle)
+                throw std::runtime_error("Easy did not restore the rendered editor");
+            std::vector<std::uint8_t> selected_style;
+            for (const auto& [x, frame_name] : std::array{
+                    std::pair{876, "style-pizzicato.png"},
+                    std::pair{1020, "style-tremolo.png"},
+                    std::pair{1165, "style-harmonics.png"}}) {
+                click(x, 596);
+                const auto current = capture(frame_name);
+                if (current == idle || current == selected_style)
+                    throw std::runtime_error("Playing-style button did not change its rendered selection");
+                selected_style = current;
+            }
+            click(731, 596);
+            if (capture("style-arco.png") != idle)
+                throw std::runtime_error("Arco did not restore the original selection");
+            click(580, 588);
+            if (editor.mode() != "pro" || capture("add-control-pro.png") != pro)
+                throw std::runtime_error("Add control did not open Pro Studio in the same editor");
+            click(640, 545);
+            if (capture("add-control-return.png") != idle)
+                throw std::runtime_error("Returning from Add control did not restore Easy");
+            if (!window.firstResponder || window.firstResponder == parent ||
+                window.firstResponder == window)
+                throw std::runtime_error("Physical Studio did not take keyboard focus");
+            const auto send_key = [&](NSEventType type, BOOL repeat, NSString* key = @"a",
+                                      unsigned short key_code = 0) {
+                auto* event = [NSEvent keyEventWithType:type location:NSZeroPoint
+                    modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil
+                    characters:key charactersIgnoringModifiers:key isARepeat:repeat keyCode:key_code];
+                [window sendEvent:event];
+            };
+            send_key(NSEventTypeKeyDown, NO);
+            if (!editor.note_held(48) || capture("key-held.png") == idle || render(192) <= 0.001f)
+                throw std::runtime_error("QWERTY A did not light the keyboard and play C3");
+            send_key(NSEventTypeKeyDown, YES);
+            send_key(NSEventTypeKeyUp, NO);
+            if (editor.note_held(48))
+                throw std::runtime_error("QWERTY release left C3 held");
+            if (capture("key-released.png") != idle)
+                throw std::runtime_error("QWERTY release did not restore the frame");
+            render(750);
+            if (render(16) >= 0.001f)
+                throw std::runtime_error("QWERTY audio did not release");
+            send_key(NSEventTypeKeyDown, NO);
+            if (!editor.note_held(48) || ![window makeFirstResponder:nil] || editor.note_held(48))
+                throw std::runtime_error("Focus loss did not release QWERTY C3");
+            [window makeFirstResponder:parent.subviews.firstObject];
+            click(981, 658);
+            if (capture("octave-up.png") == idle)
+                throw std::runtime_error("Octave up did not update the imported keyboard");
+            send_key(NSEventTypeKeyDown, NO);
+            if (!editor.note_held(60) || editor.note_held(48))
+                throw std::runtime_error("Shifted QWERTY A did not play C4");
+            send_key(NSEventTypeKeyDown, NO, @"z", 6);
+            send_key(NSEventTypeKeyUp, NO, @"z", 6);
+            if (!editor.note_held(60))
+                throw std::runtime_error("Octave shift changed a held note");
+            send_key(NSEventTypeKeyUp, NO);
+            if (editor.note_held(60) || capture("octave-return.png") != idle)
+                throw std::runtime_error("Octave return did not release C4 and restore the frame");
+            click(880, 658);
+            if (capture("range-map-high.png") == idle)
+                throw std::runtime_error("Keyboard range map did not change the keyboard");
+            send_key(NSEventTypeKeyDown, NO);
+            if (!editor.note_held(72))
+                throw std::runtime_error("High end of range map did not move QWERTY A to C5");
+            send_key(NSEventTypeKeyUp, NO);
+            click(515, 658);
+            if (capture("range-map-return.png") != idle)
+                throw std::runtime_error("Keyboard range map did not restore the original octave");
+            pointer(PointerPhase::down, 437, 766);
+            if (!editor.note_held(48) || capture("mouse-key-held.png") == idle ||
+                render(192) <= 0.001f)
+                throw std::runtime_error("Clicking the visible C3 key did not light it and sound");
+            pointer(PointerPhase::up, 437, 766);
+            if (editor.note_held(48) || capture("mouse-key-released.png") != idle)
+                throw std::runtime_error("Mouse release did not clear the visible C3 key");
+            pointer(PointerPhase::down, 1183, 697);
+            if (!editor.note_held(82) || render(192) <= 0.001f)
+                throw std::runtime_error("Mouse did not play the upper black key");
+            pointer(PointerPhase::up, 1183, 697);
+            if (editor.note_held(82))
+                throw std::runtime_error("Mouse release left the upper black key held");
+            render(750);
+            if (render(16) >= 0.001f)
+                throw std::runtime_error("Mouse key audio did not release");
+            pointer(PointerPhase::down, 89, 567);
+            pointer(PointerPhase::move, 89, 527);
+            pointer(PointerPhase::up, 89, 527);
+            if (std::abs(store.get_normalized(kBowForce) - 0.75f) > 1e-5 ||
+                capture("pressure.png") == idle)
+                throw std::runtime_error("Bow Pressure drag did not change both processor and frame");
+            pointer(PointerPhase::down, 189, 567);
+            pointer(PointerPhase::move, 189, 527);
+            pointer(PointerPhase::up, 189, 527);
+            if (std::abs(store.get_normalized(kBowPosition) - 0.6f) > 1e-5)
+                throw std::runtime_error("Bow Position drag did not reach the processor");
+            const auto positioned = capture("position.png");
+            pointer(PointerPhase::down, 289, 567);
+            pointer(PointerPhase::move, 289, 527);
+            pointer(PointerPhase::up, 289, 527);
+            if (std::abs(store.get_normalized(kBowVibrato) - 0.55f) > 1e-5 ||
+                capture("vibrato.png") == positioned)
+                throw std::runtime_error("Vibrato drag did not change both processor and frame");
+            pointer(PointerPhase::down, 389, 567);
+            pointer(PointerPhase::move, 389, 527);
+            pointer(PointerPhase::up, 389, 527);
+            if (std::abs(store.get_normalized(kBowVibratoRate) - 0.7f) > 1e-5)
+                throw std::runtime_error("Vibrato Speed drag did not reach the processor");
+            const auto vibrato = capture("vibrato-speed.png");
+            pointer(PointerPhase::down, 489, 567);
+            pointer(PointerPhase::move, 489, 527);
+            pointer(PointerPhase::up, 489, 527);
+            if (std::abs(store.get_normalized(kBowPortamento) - 0.4f) > 1e-5 ||
+                capture("portamento.png") == vibrato)
+                throw std::runtime_error("Portamento drag did not change both processor and frame");
+            if (render(4) != 0) throw std::runtime_error("processor sounded before contact");
+            capture("bow-rest.png");
+            pointer(PointerPhase::down, 800, 267);
+            pointer(PointerPhase::move, 836, 305);
+            if (!editor.note_held(57)) throw std::runtime_error("bow did not engage A3");
+            capture("bow-held.png");
+            // Let the embedded application's animation timer run before
+            // capturing the vibrating string, while the bow is still held.
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
+            capture("bow-vibrating.png");
+            const auto held_peak = render(192);
+            pointer(PointerPhase::up, 836, 305);
+            if (editor.note_held(57)) throw std::runtime_error("bow release left A3 held");
+            capture("bow-released.png");
+            render(750);
+            const auto released_peak = render(16);
+            if (held_peak <= 0.001f || released_peak >= 0.001f)
+                throw std::runtime_error("bow audio did not start and release");
+            const auto pluck_idle = capture("pizzicato-idle.png");
+            click(537, 267);
+            if (editor.note_held(57))
+                throw std::runtime_error("Fingerboard tap started a sustained bow note");
+            if (capture("pizzicato.png") == pluck_idle)
+                throw std::runtime_error("Fingerboard tap did not change the rendered string");
+            const auto pluck_peak = render(100);
+            render(750);
+            if (pluck_peak <= 0.001f || render(16) >= 0.001f)
+                throw std::runtime_error("Fingerboard pizzicato did not sound and decay");
+            click(1211, 26);
+            const auto initial_slider = capture("pro-position-before.png");
+            // Start inside the painted thumb so decorative descendants cannot
+            // hide an input-routing regression behind a passing track click.
+            pointer(PointerPhase::down, 867, 626);
+            pointer(PointerPhase::move, 1000, 626);
+            pointer(PointerPhase::up, 1000, 626);
+            const auto slider_position = store.get_normalized(kBowPosition);
+            if (slider_position < 0.60f || slider_position > 0.63f ||
+                capture("pro-position-after.png") == initial_slider)
+                throw std::runtime_error("Dragging the Pro Bow Position thumb did not update the processor and panel");
+            click(1141, 26);
+            pointer(PointerPhase::down, 189, 567);
+            pointer(PointerPhase::move, 189, 527);
+            pointer(PointerPhase::up, 189, 527);
+            if (std::abs(store.get_normalized(kBowPosition) - slider_position - 0.2f) > 1e-5)
+                throw std::runtime_error("Easy Bow Position did not continue from the Pro slider value");
+            const auto unpinned = capture("easy-position-after-pro.png");
+            click(1211, 26);
+            click(1225, 626);
+            click(1141, 26);
+            if (capture("pinned-position.png") == unpinned)
+                throw std::runtime_error("Pin did not expose the captured Easy layout");
+            pointer(PointerPhase::down, 589, 567);
+            pointer(PointerPhase::move, 589, 607);
+            pointer(PointerPhase::up, 589, 607);
+            if (std::abs(store.get_normalized(kBowPosition) - slider_position) > 1e-5)
+                throw std::runtime_error("Pinned Bow Position dial did not update the processor");
+            capture("pinned-position-drag.png");
+            click(1211, 26);
+            click(1225, 626);
+            click(1141, 26);
+            pointer(PointerPhase::down, 189, 567);
+            pointer(PointerPhase::move, 189, 527);
+            pointer(PointerPhase::up, 189, 527);
+            if (capture("position-unpinned.png") != unpinned)
+                throw std::runtime_error("Unpin did not restore the unpinned Easy layout");
+            click(1211, 26);
+            click(1225, 626); // Bow position
+            click(134, 578);
+            click(1225, 626); // String damping
+            click(72, 578);
+            click(604, 626); // Bow speed
+            const auto three_pins = capture("pro-three-pins.png");
+            click(604, 672); // Fourth pin must be refused.
+            if (capture("pro-pin-limit.png") != three_pins)
+                throw std::runtime_error("Pro Studio did not enforce the three-pin limit");
+            click(1141, 26);
+            const auto pinned_dials = capture("easy-three-pins.png");
+            const float decay_before_pin = store.get_normalized(kBowDecay);
+            pointer(PointerPhase::down, 689, 567);
+            pointer(PointerPhase::move, 689, 527);
+            pointer(PointerPhase::up, 689, 527);
+            if (std::abs(store.get_normalized(kBowDecay) - decay_before_pin + 0.2f) > 1e-5 ||
+                capture("easy-three-pins-dragged.png") == pinned_dials)
+                throw std::runtime_error("Pinned String damping did not update decay and its dial");
+            if (editor.has_instrument_picker()) {
+                pointer(PointerPhase::down, 437, 766);
+                if (!editor.note_held(48) || render(192) <= 0.001f)
+                    throw std::runtime_error("Expected a sounding Cello note before switching");
+                const float cello_force = store.get_normalized(kBowForce);
+                auto previous = capture("switch-initial.png");
+                for (const auto profile : {BowedStringProfile::violin, BowedStringProfile::viola,
+                                           BowedStringProfile::double_bass, BowedStringProfile::cello_section,
+                                           BowedStringProfile::violin_section, BowedStringProfile::viola_section,
+                                           BowedStringProfile::double_bass_section, BowedStringProfile::cello}) {
+                    const auto voicing = bowed_string_voicing(profile);
+                    if (!editor.verify_picker_selection(profile))
+                        throw std::runtime_error("Instrument picker could not mount the imported profile");
+                    const float force = profile == BowedStringProfile::cello ? cello_force : voicing.force / 100;
+                    if (editor.note_held(48) || render(16) >= 0.001f ||
+                        std::abs(store.get_normalized(kBowForce) - force) > 1e-5)
+                        throw std::runtime_error("Instrument switch retained a voice or missed the new voicing");
+                    const auto frame = capture((std::string("switch-") + voicing.id + ".png").c_str());
+                    if (frame == previous)
+                        throw std::runtime_error("Instrument switch did not repaint the imported stage");
+                    previous = frame;
+                    const int note = profile == BowedStringProfile::double_bass ||
+                                     profile == BowedStringProfile::double_bass_section ? 36
+                        : profile == BowedStringProfile::cello || profile == BowedStringProfile::cello_section ? 48 : 60;
+                    send_key(NSEventTypeKeyDown, NO);
+                    if (!editor.note_held(note) || render(192) <= 0.001f)
+                        throw std::runtime_error("The switched instrument did not play its QWERTY note");
+                    if ((left != right) != voicing.section)
+                        throw std::runtime_error("The switched instrument did not match its solo or section stereo behavior");
+                    send_key(NSEventTypeKeyUp, NO);
+                    if (editor.note_held(note))
+                        throw std::runtime_error("The switched instrument did not release its QWERTY note");
+                    render(750);
+                    const bool cello = note == 48;
+                    const bool bass = note == 36;
+                    const float bow_x = cello ? 800 : bass ? 736 : 790;
+                    const float bow_y = cello ? 267 : 273;
+                    const int open_string = cello ? 57 : bass ? 43
+                        : profile == BowedStringProfile::viola ||
+                          profile == BowedStringProfile::viola_section ? 69 : 76;
+                    const auto bow_frame = [&](const char* state) {
+                        return capture((std::string("switch-") + voicing.id + "-bow-" + state + ".png").c_str());
+                    };
+                    bow_frame("rest");
+                    pointer(PointerPhase::down, bow_x, bow_y);
+                    pointer(PointerPhase::move, bow_x + 30, bow_y + 33);
+                    if (!editor.note_held(open_string) || render(192) <= 0.001f)
+                        throw std::runtime_error("Bowing the switched profile missed its top string");
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
+                    bow_frame("vibrating");
+                    pointer(PointerPhase::up, bow_x + 30, bow_y + 33);
+                    if (editor.note_held(open_string))
+                        throw std::runtime_error("The switched profile left its bowed string held");
+                    bow_frame("released");
+                    render(750);
+                }
+            }
+            const auto wheel_idle = capture("performance-wheels-idle.png");
+            pointer(PointerPhase::down, 32, 723);
+            pointer(PointerPhase::move, 32, 683);
+            if (capture("pitch-bend-held.png") == wheel_idle)
+                throw std::runtime_error("Pitch bend wheel did not move");
+            pointer(PointerPhase::up, 32, 683);
+            if (capture("pitch-bend-centered.png") != wheel_idle)
+                throw std::runtime_error("Pitch bend wheel did not spring back");
+            pointer(PointerPhase::down, 67, 732);
+            pointer(PointerPhase::move, 67, 696);
+            pointer(PointerPhase::up, 67, 696);
+            if (store.get_normalized(kBowVibrato) < 0.73f ||
+                capture("modulation-wheel.png") == wheel_idle)
+                throw std::runtime_error("Modulation wheel did not update vibrato and its indicator");
+            send_key(NSEventTypeKeyDown, NO);
+            const auto loud = render(192);
+            pointer(PointerPhase::down, 110, 710);
+            pointer(PointerPhase::move, 110, 770);
+            pointer(PointerPhase::up, 110, 770);
+            const auto expression_frame = capture("expression-pedal-low.png");
+            render(100);
+            if (store.get_normalized(kBowExpression) > 0.06f || loud <= 0.001f ||
+                render(50) >= loud * 0.5f || expression_frame == wheel_idle)
+                throw std::runtime_error("Expression pedal did not move and attenuate the held note");
+            send_key(NSEventTypeKeyUp, NO);
+            std::cout << "Fingerboard pizzicato peak " << pluck_peak << '\n';
+            std::cout << "Easy -> Pro Studio -> Easy; QWERTY C3 press/release/focus loss; pressure 0.75; position 0.6 before bow; A3 peak "
+                      << held_peak << "; released peak " << released_peak << '\n';
+        } catch (const std::exception& exception) {
+            std::cerr << exception.what() << '\n';
+            return 1;
+        }
+        std::ofstream timing(output / "perfetto-interaction.json");
+        timing << "{\"traceEvents\":[";
+        const char* separator = "";
+        for (const auto& slice : slices) {
+            timing << separator << "{\"name\":\"" << slice.name
+                   << "\",\"cat\":\"BowedString verifier\",\"ph\":\"X\",\"pid\":1,\"tid\":1,\"ts\":"
+                   << slice.start_us << ",\"dur\":" << slice.duration_us << '}';
+            separator = ",";
+        }
+        timing << "]}\n";
+        if (!timing) return 1;
+        return 0;
+    }
+}
+
+}  // namespace pulp::examples

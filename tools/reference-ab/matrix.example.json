@@ -34,7 +34,7 @@
       "reference_plugin": "${PHYS_MOD_CELLO_REFERENCE_PLUGIN}",
       "reference_license": "private-installed-reference",
       "status": "pending-activation",
-      "reference_unique_id": "aumu:ClSc:AuMo"
+      "reference_unique_id": "${PHYS_MOD_CELLO_REFERENCE_ID}"
     }
   ]
 }

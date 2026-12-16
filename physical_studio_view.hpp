@@ -99,8 +99,10 @@ struct InstrumentUiState {
 class StageGestureView final : public view::View {
 public:
     StageGestureView(state::StateStore& store, state::ParamID position,
-                     state::ParamID force)
-        : store_(store), position_(position), force_(force) {
+                     state::ParamID force, std::function<void(int, float)> note_on,
+                     std::function<void(int)> note_off)
+        : store_(store), position_(position), force_(force),
+          note_on_(std::move(note_on)), note_off_(std::move(note_off)) {
         // Automation and MIDI can change the gesture parameters without a
         // pointer event.  Keep this small native overlay on the frame pump so
         // the authored bow/vibration indicator remains in sync with DSP state.
@@ -149,22 +151,29 @@ public:
     void on_mouse_event(const view::MouseEvent& event) override {
         if (event.phase == view::MousePhase::release ||
             (event.phase == view::MousePhase::automatic && !event.is_down)) {
-            dragging_ = false;
+            const auto note = std::exchange(gesture_note_, std::nullopt);
+            if (note && note_off_) note_off_(*note);
             return;
         }
-        if (event.phase == view::MousePhase::press ||
-            (event.phase == view::MousePhase::automatic && event.is_down))
-            dragging_ = true;
-        if (!dragging_) return;
-
         const auto bounds = local_bounds();
-        const float x = std::clamp(event.position.x / std::max(bounds.width, 1.0f),
-                                   0.0f, 1.0f);
-        const float y = std::clamp(1.0f - event.position.y /
-                                             std::max(bounds.height, 1.0f),
-                                   0.0f, 1.0f);
-        store_.set_normalized(position_, x);
-        store_.set_normalized(force_, y);
+        const float x = event.position.x / std::max(bounds.width, 1.0f);
+        const float y = event.position.y / std::max(bounds.height, 1.0f);
+        const bool press = event.phase == view::MousePhase::press ||
+                           (event.phase == view::MousePhase::automatic && event.is_down &&
+                            !gesture_note_);
+        if (press && !gesture_note_) {
+            // Coordinates are relative to the imported cello stage bounds.
+            // The bow region covers the string ends immediately before the bridge.
+            if (x < 0.65f || x > 0.80f || y < 0.36f || y > 0.53f) return;
+            constexpr int strings[] = {57, 50, 43, 36};
+            const int string_index = std::clamp(
+                static_cast<int>(std::lround((y - 0.39f) / 0.036f)), 0, 3);
+            gesture_note_ = strings[string_index];
+            if (note_on_) note_on_(*gesture_note_, 0.8f);
+        }
+        if (!gesture_note_) return;
+        store_.set_normalized(position_, std::clamp(x, 0.0f, 1.0f));
+        store_.set_normalized(force_, std::clamp(1.0f - y, 0.0f, 1.0f));
         // The stage is a native view layered over the imported capture.  A
         // parameter write alone does not guarantee that a host schedules a
         // repaint, especially while the editor is driven by automation.  Ask
@@ -177,32 +186,31 @@ private:
     state::StateStore& store_;
     state::ParamID position_;
     state::ParamID force_;
-    bool dragging_ = false;
+    std::function<void(int, float)> note_on_;
+    std::function<void(int)> note_off_;
+    std::optional<int> gesture_note_;
     bool note_active_ = false;
     float phase_ = 0.0f;
 };
 
+// The authored capture supplies the key art until the imported keyboard
+// has a native paint binding. Suppress drawing at the widget, so pointer
+// routing doesn't depend on whole-view opacity.
+class ImportedKeyboard final : public view::MidiKeyboard {
+public:
+    void paint(canvas::Canvas&) override {}
+};
+
 class ImportedKnob final : public view::Knob {
 public:
-    ImportedKnob() { set_overflow(view::View::Overflow::visible); }
-
-    void paint(canvas::Canvas& canvas) override {
-        const auto bounds = local_bounds();
-        const float cx = bounds.width * 0.5f;
-        const float cy = bounds.height * 0.5f;
-        const float radius = std::min(bounds.width, bounds.height) * 0.36f;
-        constexpr float start = 2.356f;
-        constexpr float sweep = 4.713f;
-        canvas.set_line_width(4.0f);
-        canvas.set_stroke_color(canvas::Color::rgba8(0xF0, 0x9A, 0x5B));
-        canvas.stroke_arc(cx, cy, radius, start, start + sweep * value());
-        const float angle = start + sweep * value();
-        canvas.set_line_width(2.0f);
-        canvas.set_stroke_color(canvas::Color::rgba8(0xF2, 0xF2, 0xF2));
-        canvas.stroke_line(cx, cy,
-                           cx + std::cos(angle) * radius * 0.62f,
-                           cy + std::sin(angle) * radius * 0.62f);
+    ImportedKnob() {
+        set_overflow(view::View::Overflow::visible);
+        // The Claude control uses 200 logical pixels for the full value range.
+        slider().set_drag_sensitivity(200);
     }
+
+    // The captured knob already carries its pointer and arc.
+    void paint(canvas::Canvas&) override {}
 };
 
 class EmbeddedImageView final : public view::View {
@@ -277,6 +285,8 @@ public:
         flex().gap = has_imported_surface ? 0.0f : 18.0f;
 
         if (has_imported_surface) {
+            // The authored cello keyboard starts at C2, with A playing C3.
+            typing_.set_base_note(48);
             auto surface = std::make_unique<EmbeddedImageView>(
                 imported_asset_data, imported_asset_size);
             surface->set_id("imported-surface");
@@ -311,38 +321,28 @@ public:
             // interaction at the coordinates authored by the design. Keeping
             // the hit targets separate lets the renderer replace the capture
             // with vector layers later without changing DSP bindings.
-            const float knob_top = 625.0f;
-            const float knob_size = 82.0f;
-            const float knob_left[] = {178.0f, 368.0f, 558.0f, 748.0f, 938.0f, 1128.0f};
-            std::size_t index = 0;
-            for (const auto& [id, label] : controls) {
-                if (index >= std::size(knob_left)) break;
-                auto knob = std::make_unique<ImportedKnob>();
-                knob->set_id("imported-control:" + std::to_string(id));
-                knob->set_label(std::string(label));
-                knob->set_position(view::View::Position::absolute);
-                knob->set_left(knob_left[index]);
-                knob->set_top(knob_top);
-                knob->set_bounds({0, 0, knob_size, knob_size});
-                bindings_.push_back(view::bind_parameter(*knob, store_, id));
-                auto* control_view = knob.get();
-                imported_knobs_.push_back(control_view);
-                add_child(std::move(knob));
-                control_views_.emplace_back(std::string(label), control_view);
-                ++index;
+            // This legacy cello surface has two authored Easy controls
+            // backed by the current processor. Keep the remaining positions
+            // unbound until their corresponding engine parameters exist.
+            if (controls.size() > 5) {
+                for (const auto index : {4, 5}) {
+                    const auto& [id, label] = controls.begin()[index];
+                    auto knob = std::make_unique<ImportedKnob>();
+                    knob->set_id("imported-control:" + std::to_string(id));
+                    knob->set_label(std::string(label));
+                    knob->set_position(view::View::Position::absolute);
+                    bindings_.push_back(view::bind_parameter(*knob, store_, id));
+                    auto* control_view = knob.get();
+                    imported_knobs_.push_back(control_view);
+                    add_child(std::move(knob));
+                    control_views_.emplace_back(std::string(label), control_view);
+                }
             }
-            auto keyboard = std::make_unique<view::MidiKeyboard>();
+            auto keyboard = std::make_unique<ImportedKeyboard>();
             keyboard->set_id("performance-keyboard");
-            keyboard->set_range(36, 96);
+            keyboard->set_range(36, 84);
             keyboard->set_position(view::View::Position::absolute);
-            keyboard->set_left(145.0f);
-            keyboard->set_top(702.0f);
-            keyboard->set_bounds({0, 0, 1110.0f, 94.0f});
-            keyboard->set_highlight_color(canvas::Color::rgba8(0xF0, 0x9A, 0x5B));
-            // The imported capture already contains the authored keyboard.
-            // Keep this native keyboard as the interaction owner only so it
-            // does not paint a second, misregistered keyboard over the design.
-            keyboard->set_opacity(0.0f);
+
             keyboard->on_note_on = on_note_on_;
             keyboard->on_note_off = on_note_off_;
             auto* keyboard_view = keyboard.get();
@@ -351,7 +351,8 @@ public:
             control_views_.emplace_back("keyboard", keyboard_view);
             auto stage = std::make_unique<StageGestureView>(
                 store_, controls.size() > 5 ? controls.begin()[5].first : 0,
-                controls.size() > 4 ? controls.begin()[4].first : 0);
+                controls.size() > 4 ? controls.begin()[4].first : 0,
+                on_note_on_, on_note_off_);
             stage->set_id("stage-gesture");
             stage->set_position(view::View::Position::absolute);
             stage->set_left(180.0f);
@@ -403,6 +404,7 @@ public:
     }
 
     void on_focus_changed(bool gained) override {
+        view::View::on_focus_changed(gained);
         if (!gained) typing_.all_notes_off();
     }
 
@@ -477,12 +479,13 @@ private:
         imported_surface_->flex().preferred_height = design_h * scale;
         imported_surface_->set_position(view::View::Position::absolute);
         imported_surface_->set_bounds({ox, oy, design_w * scale, design_h * scale});
-        const float knob_left[] = {178.0f, 368.0f, 558.0f, 748.0f, 938.0f, 1128.0f};
-        const float knob_size = 82.0f * scale;
+        const float knob_left[] = {59.0f, 159.0f};
+        const float knob_size = 60.0f * scale;
         for (std::size_t i = 0; i < imported_knobs_.size() && i < std::size(knob_left); ++i)
-            imported_knobs_[i]->set_bounds({ox + knob_left[i] * scale, oy + 625.0f * scale, knob_size, knob_size});
+            imported_knobs_[i]->set_bounds({ox + knob_left[i] * scale, oy + 539.0f * scale,
+                                            knob_size, knob_size});
         if (imported_keyboard_)
-            imported_keyboard_->set_bounds({ox + 145.0f * scale, oy + 702.0f * scale, 1110.0f * scale, 94.0f * scale});
+            imported_keyboard_->set_bounds({ox + 149.0f * scale, oy + 674.0f * scale, 1110.0f * scale, 99.0f * scale});
         if (imported_stage_)
             imported_stage_->set_bounds({ox + 180.0f * scale, oy + 120.0f * scale, 900.0f * scale, 460.0f * scale});
     }

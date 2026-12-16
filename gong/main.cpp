@@ -7,6 +7,10 @@
 #include <iostream>
 #include <thread>
 
+#ifdef PHYSMOD_GONG_USE_VELLUM
+int run_gong(int, char**);
+int main(int argc, char** argv) { return run_gong(argc, argv); }
+#else
 namespace { std::atomic<bool> quit{false}; void stop(int) { quit.store(true); } }
 int main() {
     std::signal(SIGINT, stop);
@@ -22,3 +26,5 @@ int main() {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+
+#endif

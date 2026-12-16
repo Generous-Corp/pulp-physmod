@@ -2,6 +2,26 @@ cmake_minimum_required(VERSION 3.24)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/release-version.txt" PHYSMOD_VERSION LIMIT_COUNT 1)
 project(PulpPhysmodInstruments VERSION "${PHYSMOD_VERSION}" LANGUAGES CXX)
 
+set(PHYSMOD_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum application JS for the BowedString standalone editor")
+set(PHYSMOD_VELLUM_STRING_BUNDLES "" CACHE PATH
+    "Optional directory containing violin.js, viola.js, and double-bass.js with their sidecars")
+set(PHYSMOD_TRUMPET_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum JS for the experimental Trumpet standalone")
+set(PHYSMOD_TRUMPET_VARIANT_BUNDLES "" CACHE PATH
+    "Directory containing the alternate brass editor bundles with image sidecars")
+set(PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum JS for the Prepared Piano standalone")
+set(PHYSMOD_MODAL_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum JS for the Modal Bars standalone")
+set(PHYSMOD_KIT_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum JS for the Studio Kit standalone")
+set(PHYSMOD_GONG_VELLUM_BUNDLE "" CACHE FILEPATH
+    "Generated Vellum JS for Gong and Drum")
+if(APPLE AND (PHYSMOD_GONG_VELLUM_BUNDLE OR PHYSMOD_KIT_VELLUM_BUNDLE OR PHYSMOD_MODAL_VELLUM_BUNDLE OR PHYSMOD_VELLUM_BUNDLE OR PHYSMOD_TRUMPET_VELLUM_BUNDLE OR PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE))
+    enable_language(OBJCXX)
+endif()
+
 # One release version feeds the processor descriptors, manual VST3 factories,
 # format bundle metadata, and installer. Keep host-visible versions in lockstep.
 add_compile_definitions(PULP_PHYSMOD_VERSION="${PROJECT_VERSION}")
@@ -36,6 +56,12 @@ add_subdirectory(modal-instrument) # mallets + strings
 add_subdirectory(prepared-piano)   # struck string + collision preparation
 add_subdirectory(bowed-string)     # waveguide + friction bow
 add_subdirectory(gong)             # inharmonic plate + nonlinear bloom
+set(PHYSMOD_PMS_SOURCE "" CACHE PATH "PMS source checkout for modeled wind engines")
+if(PHYSMOD_PMS_SOURCE)
+    add_subdirectory(trumpet)
+    add_subdirectory(woodwind)
+endif()
+
 
 option(PHYSMOD_BUILD_TESTS "Build instrument smoke tests" ON)
 if(PHYSMOD_BUILD_TESTS)

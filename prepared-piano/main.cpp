@@ -7,6 +7,10 @@
 #include <iostream>
 #include <thread>
 
+#if defined(PHYSMOD_PREPARED_PIANO_VELLUM)
+int run_prepared_piano(int argc, char** argv);
+int main(int argc, char** argv) { return run_prepared_piano(argc, argv); }
+#else
 namespace { std::atomic<bool> quit{false}; void stop(int) { quit.store(true); } }
 int main() {
     std::signal(SIGINT, stop);
@@ -22,3 +26,4 @@ int main() {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+#endif

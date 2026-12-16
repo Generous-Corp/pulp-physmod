@@ -67,13 +67,330 @@
       },
       "binding": "kModalLevel",
       "status": "implemented"
+    },
+    {
+      "id": "hardness",
+      "hostId": 3,
+      "name": "Hardness",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.68,
+        "unit": ""
+      },
+      "binding": "kModalHardness",
+      "status": "implemented"
+    },
+    {
+      "id": "decay",
+      "hostId": 4,
+      "name": "Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.52,
+        "unit": ""
+      },
+      "binding": "kModalDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "material",
+      "hostId": 5,
+      "name": "Material",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.3,
+        "unit": ""
+      },
+      "binding": "kModalMaterial",
+      "status": "implemented"
+    },
+    {
+      "id": "width",
+      "hostId": 6,
+      "name": "Width",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalWidth",
+      "status": "implemented"
+    },
+    {
+      "id": "room",
+      "hostId": 7,
+      "name": "Room",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalRoom",
+      "status": "implemented"
+    },
+    {
+      "id": "distance",
+      "hostId": 8,
+      "name": "Distance",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.4,
+        "unit": ""
+      },
+      "binding": "kModalDistance",
+      "status": "implemented"
+    },
+    {
+      "id": "tail",
+      "hostId": 9,
+      "name": "Tail",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalTail",
+      "status": "implemented"
+    },
+    {
+      "id": "tuning_ratio",
+      "hostId": 10,
+      "name": "Tuning ratio",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalTuningRatio",
+      "status": "implemented"
+    },
+    {
+      "id": "bar_damping",
+      "hostId": 11,
+      "name": "Bar damping",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.3,
+        "unit": ""
+      },
+      "binding": "kModalBarDamping",
+      "status": "implemented"
+    },
+    {
+      "id": "overtone_tilt",
+      "hostId": 12,
+      "name": "Overtone tilt",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.55,
+        "unit": ""
+      },
+      "binding": "kModalOvertoneTilt",
+      "status": "implemented"
+    },
+    {
+      "id": "detune",
+      "hostId": 13,
+      "name": "Detune",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalDetune",
+      "status": "implemented"
+    },
+    {
+      "id": "tube_level",
+      "hostId": 14,
+      "name": "Tube level",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalTubeLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "tube_tuning",
+      "hostId": 15,
+      "name": "Tube tuning",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalTubeTuning",
+      "status": "implemented"
+    },
+    {
+      "id": "tube_damping",
+      "hostId": 16,
+      "name": "Tube damping",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.3,
+        "unit": ""
+      },
+      "binding": "kModalTubeDamping",
+      "status": "implemented"
+    },
+    {
+      "id": "mallet_mass",
+      "hostId": 17,
+      "name": "Mallet mass",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.45,
+        "unit": ""
+      },
+      "binding": "kModalMalletMass",
+      "status": "implemented"
+    },
+    {
+      "id": "contact_time",
+      "hostId": 18,
+      "name": "Contact time",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.3,
+        "unit": ""
+      },
+      "binding": "kModalContactTime",
+      "status": "implemented"
+    },
+    {
+      "id": "dead_stroke",
+      "hostId": 19,
+      "name": "Dead stroke",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalDeadStroke",
+      "status": "implemented"
+    },
+    {
+      "id": "roll_speed",
+      "hostId": 20,
+      "name": "Roll speed",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalRollSpeed",
+      "status": "implemented"
+    },
+    {
+      "id": "pitch_bend",
+      "hostId": 21,
+      "name": "Pitch bend",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.5,
+        "unit": ""
+      },
+      "binding": "kModalPitchBend",
+      "status": "implemented"
+    },
+    {
+      "id": "modulation",
+      "hostId": 22,
+      "name": "Modulation",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalModulation",
+      "status": "implemented"
+    },
+    {
+      "id": "let_ring",
+      "hostId": 23,
+      "name": "Let ring",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kModalLetRing",
+      "status": "implemented"
     }
   ],
   "layout": {
     "controls": [
+      "hardness",
       "strike_position",
-      "pickup_position",
-      "level"
+      "decay",
+      "material",
+      "tube_level"
     ]
   },
   "stage": {

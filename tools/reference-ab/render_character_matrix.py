@@ -1,0 +1,101 @@
+"""Render a held-note matrix of local plug-ins through the Pulp offline host.
+
+The JSON input names a reference plug-in, labeled candidate plug-ins and rows
+with MIDI note, velocity and optional initial plain-domain parameters per label.
+The output matrix feeds section_character.py. Each render holds the note for
+1.5 seconds and captures another 1.5 seconds after note-off.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+import numpy as np
+import soundfile as sf
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('pulp', type=Path)
+    parser.add_argument('matrix', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    config = json.loads(args.matrix.read_text())
+    labels = ['reference', *config['candidates']]
+    if len(labels) < 2 or len(set(labels)) != len(labels) or not config['rows']:
+        parser.error('Specify a reference, candidate and at least one row')
+    plugins = [config['reference'], *config['candidates'].values()]
+    base = args.matrix.resolve().parent
+    for plugin in plugins:
+        path = (base / plugin['path']).resolve()
+        fmt = plugin['format']
+        # AU registration can resolve a different binary with the same component
+        # ID. Require a path-based format until the host can prove AU identity.
+        if fmt not in ('clap', 'vst3') or path.suffix != f'.{fmt}':
+            parser.error(f'Expected a CLAP or VST3 bundle: {path}')
+        if not path.is_dir():
+            parser.error(f'Bundle does not exist: {path}')
+        if plugin.get('id'):
+            command = [str(args.pulp.resolve()), 'audio', 'plugin-inspect', '--plugin', str(path),
+                       '--format', fmt, '--id', plugin['id']]
+            inspection = subprocess.run(command, capture_output=True, text=True, timeout=45)
+            if inspection.returncode:
+                parser.error(f'Could not inspect {path}: {inspection.stderr.strip()}')
+            selected_id = json.loads(inspection.stdout)['plugin']['unique_id']
+            if selected_id != plugin['id']:
+                parser.error(f'{path} selected {selected_id!r}; requested {plugin["id"]!r}')
+    args.output.mkdir(parents=True, exist_ok=False)
+    output = args.output.resolve()
+    rows = []
+    evidence = []
+    for index, row in enumerate(config['rows']):
+        note = row['note']
+        velocity = row.get('velocity', 100)
+        params = row.get('parameters', {})
+        if type(note) is not int or not 0 <= note <= 127:
+            raise ValueError('Expected a MIDI note from 0 through 127')
+        if type(velocity) is not int or not 1 <= velocity <= 127:
+            raise ValueError('Expected a MIDI velocity from 1 through 127')
+        if set(params) - set(labels):
+            raise ValueError(f'Unknown parameter labels in row {index + 1}')
+        comparison = {'name': row['name'], 'note': note, 'velocity': velocity,
+                      'reference': [], 'candidates': {}}
+        if 'sweep' in row:
+            comparison['sweep'] = row['sweep']
+        for lane, (label, plugin) in enumerate(zip(labels, plugins)):
+            bundle = (base / plugin['path']).resolve()
+            for repeat in range(3 if label == 'reference' else 1):
+                path = output / f'row-{index+1}-lane-{lane}-take-{repeat+1}.wav'
+                command = [str(args.pulp.resolve()), 'audio', 'render', '--plugin', str(bundle),
+                           '--format', plugin['format'], '--out', str(path), '--in-channels', '0',
+                           '--sample-rate', '48000', '--duration-ms', '3000',
+                           '--wav-format', 'float32', '--midi', f'note:{note},{velocity},0,72000']
+                if plugin.get('id'):
+                    command += ['--id', plugin['id']]
+                for param, value in params.get(label, {}).items():
+                    if not np.isfinite(float(value)):
+                        raise ValueError(f'Non-finite value for {label} parameter {param}')
+                    command += ['--initial-param', f'{param}={value}']
+                with path.with_suffix('.log').open('w') as log:
+                    subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT,
+                                   timeout=45)
+                signal, rate = sf.read(path)
+                if rate != 48000 or signal.shape != (144000, 2) or not np.isfinite(signal).all():
+                    raise ValueError(f'Malformed render: {path}')
+                if np.sqrt(np.mean(signal[24000:67200]**2)) <= 1e-6:
+                    raise ValueError(f'No sustained audio: {path}')
+                evidence.append({'label': label, 'command': command, 'file': path.name,
+                                 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+                if label == 'reference':
+                    comparison['reference'].append(path.name)
+                else:
+                    comparison['candidates'][label] = path.name
+        rows.append(comparison)
+    (output/'render-receipt.json').write_text(json.dumps(evidence, indent=2) + '\n')
+    (output/'character-matrix.json').write_text(json.dumps(rows, indent=2) + '\n')
+    print(output/'character-matrix.json')
+
+
+if __name__ == '__main__':
+    main()

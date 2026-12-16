@@ -167,6 +167,20 @@ public:
         }
     }
 
+    // Audio-thread settings for new strikes. Neutral values retain the
+    // released plug-in's spectrum and energy transfer rate.
+    void set_plate_response(double irregularity, double transfer_rate) {
+        irregularity_ = std::clamp(irregularity, -0.9, 0.9);
+        transfer_rate_ = std::clamp(transfer_rate, 0.25, 4.0);
+    }
+
+    // Called by the combined percussion processor on the audio thread.
+    // A damper contact shortens existing rings as well as future strikes.
+    void damp_ringing_plate(double decay_scale) {
+        for (auto& voice : voices_)
+            if (voice.active()) voice.set_decay_scale(decay_scale);
+    }
+
     /// @internal Test hook: number of voices currently ringing.
     int active_voice_count() const {
         int n = 0;
@@ -216,7 +230,8 @@ private:
         const float amp = kStrikeGain * (static_cast<float>(velocity) / 127.0f) * area_norm;
 
         GongVoice& v = pick_voice();
-        v.retune(ratio);
+        v.retune(ratio, irregularity_);
+        v.set_transfer_rate(transfer_rate_);
         v.set_decay_scale(decay);
         v.set_bloom(bloom);
         v.arm(amp, contact, note, next_age_++, spectrum_.max_t60_s * decay);
@@ -235,6 +250,7 @@ private:
     static constexpr int kHardContactSamples = 8;
     static constexpr int kSoftContactSamples = 80;
 
+    double irregularity_ = 0, transfer_rate_ = 1;
     PlateSpectrum spectrum_;
     std::vector<GongVoice> voices_;
     std::vector<float> mix_;   ///< per-block mono accumulator
