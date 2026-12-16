@@ -930,7 +930,8 @@ private:
         const bool cello = active_profile_ == BowedStringProfile::cello_section;
         const double cello_amount = cello ? 0.30 * std::clamp((45.0 - note) / 9.0, 0.0, 1.0) : 0.0;
         const double body_amount = bass_amount + viola_amount + cello_amount;
-        const double direct_reduction = cello ? 0.0 : 0.68;
+        // Blend the direct pickup back in above the lowest cello notes.
+        const double direct_reduction = cello ? 0.20 * std::clamp((39.0 - note) / 3.0, 0.0, 1.0) : 0.68;
         const double body_frequency = cello ? 340.0 : viola ? 445.0 :
             std::clamp(121.0 + (note - 31.0) * 3, 121.0, 146.0);
         voices_[idx].set_low_body_mode(body_frequency, body_amount, direct_reduction);
