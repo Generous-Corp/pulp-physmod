@@ -243,8 +243,9 @@ public:
         motion_left_ = 0;
     }
 
-    void set_low_body_mode(double frequency, double amount) noexcept {
+    void set_low_body_mode(double frequency, double amount, double direct_reduction = 0.68) noexcept {
         body_mode_amount_ = amount;
+        body_mode_direct_reduction_ = direct_reduction;
         if (amount > 0)
             body_mode_g_ = std::tan(3.141592653589793 * frequency / sample_rate_);
     }
@@ -441,7 +442,7 @@ public:
         const double low = body_low_state_ + g * band;
         body_band_state_ = 2 * band - body_band_state_;
         body_low_state_ = 2 * low - body_low_state_;
-        return pickup * (1 - 0.68 * body_mode_amount_) + body_mode_amount_ * band;
+        return pickup * (1 - body_mode_direct_reduction_ * body_mode_amount_) + body_mode_amount_ * band;
     }
 
     /// Denormal housekeeping at block boundaries (call once per block, never
@@ -558,7 +559,7 @@ private:
     double projection_phase_ = 1.0, projection_step_ = 0.0;
     double contact_tilt_ = 0.0;
     double change_tilt_ = 0.0;
-    double body_mode_amount_ = 0, body_mode_g_ = 0;
+    double body_mode_amount_ = 0, body_mode_g_ = 0, body_mode_direct_reduction_ = 0.68;
     double body_band_state_ = 0, body_low_state_ = 0;
     int quiet_hold_ = 0;
     bool bowing_ = false;

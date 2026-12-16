@@ -927,10 +927,13 @@ private:
         // A narrow body resonance supports notes close to the viola's A string.
         const double distance_from_a = (note - 69.0) / 0.85;
         const double viola_amount = viola ? 0.22 * std::exp(-0.5 * distance_from_a * distance_from_a) : 0.0;
-        const double body_amount = bass_amount + viola_amount;
-        const double body_frequency = viola ? 445.0 :
+        const bool cello = active_profile_ == BowedStringProfile::cello_section;
+        const double cello_amount = cello ? 0.30 * std::clamp((45.0 - note) / 9.0, 0.0, 1.0) : 0.0;
+        const double body_amount = bass_amount + viola_amount + cello_amount;
+        const double direct_reduction = cello ? 0.0 : 0.68;
+        const double body_frequency = cello ? 340.0 : viola ? 445.0 :
             std::clamp(121.0 + (note - 31.0) * 3, 121.0, 146.0);
-        voices_[idx].set_low_body_mode(body_frequency, body_amount);
+        voices_[idx].set_low_body_mode(body_frequency, body_amount, direct_reduction);
         voices_[idx].set_frequency(f0);
         // Bow position knob and the slide gesture combine; slide biases toward
         // the bridge (brighter). beta in [0.02, 0.5].
@@ -940,7 +943,7 @@ private:
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             const double offset = kSectionOffsets[side];
-            member.set_low_body_mode(body_frequency, body_amount);
+            member.set_low_body_mode(body_frequency, body_amount, direct_reduction);
             member.set_frequency(f0 * std::exp2(offset * 0.055 / 12.0));
             member.set_bow_position(std::clamp(beta + offset * 0.012, kBetaMin, kBetaMax));
         }
