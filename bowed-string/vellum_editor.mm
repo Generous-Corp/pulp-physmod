@@ -732,6 +732,20 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 } while (CACurrentMediaTime() < until);
             };
             pump(CACurrentMediaTime() + 0.5);
+            // A drawable callback can arrive even when no pixels reached the desktop.
+            // Latch visibility loss so uncovering the window cannot rescue a partial trace.
+            const auto visible_on_desktop = ^BOOL {
+                return window.isVisible && (window.occlusionState & NSWindowOcclusionStateVisible);
+            };
+            __block BOOL uninterrupted = !burst && visible_on_desktop();
+            id observer = nil;
+            if (!burst) {
+                observer = [NSNotificationCenter.defaultCenter
+                    addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window
+                    queue:nil usingBlock:^(NSNotification*) {
+                        if (!visible_on_desktop()) uninterrupted = NO;
+                    }];
+            }
             const double epoch = CACurrentMediaTime();
             const auto offset = std::chrono::duration_cast<std::chrono::microseconds>(
                 Clock::now() - trace_epoch).count();
@@ -838,6 +852,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             imp_removeBlock(hook);
             const bool visible = window.isVisible;
             const bool unoccluded = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+            if (observer) [NSNotificationCenter.defaultCenter removeObserver:observer];
+            const bool complete_view = uninterrupted && visible && unoccluded;
             [window orderOut:nil];
             std::lock_guard guard(frames->mutex);
             std::sort(frames->times.begin(), frames->times.end());
@@ -857,17 +873,21 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             }
             log << R"({"ph":"X","pid":1,"tid":3,"name":")" << (sustained ? "sustainedBow" : "drag")
                 << R"(","ts":0,"dur":)"
-                << std::llround((end-epoch)*1e6) << "}]";
+                << std::llround((end-epoch)*1e6)
+                << R"(,"args":{"live":)" << (burst ? "false" : "true")
+                << R"(,"continuouslyVisible":)" << (complete_view ? "true" : "false")
+                << R"(,"presentations":)" << presented << "}}]";
             log.close();
             if (!sustained) std::cerr << changes << " changes, ";
             if (!burst) std::cerr << presented << " presentations in " << end-epoch << " s\n";
             if (!burst) {
+                if (!complete_view) std::cerr << "Invalid live trace: window hidden or occluded during measurement\n";
                 std::cerr << "Window visible=" << visible << " unoccluded=" << unoccluded
                           << " | drawable requests=" << frames->requested
                           << " acquired=" << frames->acquired
                           << " callbacks=" << frames->callbacks << '\n';
             }
-            return log && values && (burst || presented >= 2) && (sustained ? bow_verified : changes == 96) ? 0 : 1;
+            return log && values && (burst || (complete_view && presented >= 2)) && (sustained ? bow_verified : changes == 96) ? 0 : 1;
         }
         const auto click = [&](float x, float y) {
             pointer(PointerPhase::down, x, y);

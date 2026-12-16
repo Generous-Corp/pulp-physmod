@@ -298,7 +298,9 @@ PYTHON
 
 With the desktop unlocked, run one BowedString app from the candidate payload
 with `--trace-bow "$presentation_evidence"` to capture sustained input and live
-Metal presentation. Keep its frame intervals alongside the offscreen drag
+Metal presentation. Require a successful exit and both `args.live` and
+`args.continuouslyVisible` on the sustainedBow trace event. A hidden or
+occluded run retains diagnostic data but fails verification. Keep its frame intervals alongside the offscreen drag
 dispatch timing and record the executable hash for both runs.
 
 ## Prepared Piano reference capture
