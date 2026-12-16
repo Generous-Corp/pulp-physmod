@@ -547,9 +547,14 @@ void verify_prepared_piano(const char* directory) {
     processor.enqueue_editor_midi(midi::MidiEvent::note_on(0, 69, 100));
     const auto modulated = render_for(processor, nullptr, 48);
     const auto modulation_frame = capture("modulation-wheel-latched.png");
-    click(64, 775);
+    // Start on the wheel and drag through its lower stop. The bottom edge
+    // shifts with the label font, and a click below the track misses it.
+    pointer(Phase::down, 64, 688);
+    pointer(Phase::move, 64, 782);
+    pointer(Phase::up, 64, 782);
+    const auto reset_wheel = capture("modulation-wheel-reset.png");
     if (straight == modulated || !audible(modulated) ||
-        modulation_frame == capture("modulation-wheel-reset.png"))
+        modulation_frame == reset_wheel || reset_wheel != centered_wheel)
         throw std::runtime_error("Modulation wheel did not latch or change the ringing pitch");
     std::cout << "Held A4 pitch wheel: " << centered_pitch << " -> " << bent_pitch
               << " -> " << recovered_pitch << " Hz\n";
