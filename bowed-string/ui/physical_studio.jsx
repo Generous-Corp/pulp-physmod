@@ -133,6 +133,10 @@ const controlByNode = new Map(Object.entries(controls).map(([slot, definition]) 
 ]));
 
 function updatePaint(node, model, vibration, control = null, keyboard = false, inRangeMap = false, playingStyle = null) {
+    if (model.sound && presetLabels.has(node.text))
+        return { ...node, text: sounds[model.sound].name, properties: {
+            ...node.properties, text: { ...node.properties.text, textAlign: 'center' },
+        } };
     const wheel = model.mode === 'easy' &&
         (model.pins.length ? pinnedWheelParts : easyWheelParts).get(node.id);
     if (wheel) {
@@ -402,10 +406,40 @@ function bindKeyboard(node, bindings, inKeyboard = false) {
     for (const child of node.children) bindKeyboard(child, bindings, inKeyboard);
 }
 
+// The design supplies a preset strip without handlers. Keep the user's original
+// sound as the first slot and change only the body and room controls.
+const presetLabels = new Set();
+const sounds = [
+    null,
+    { name: 'Amber · Concert Hall', bodySize: 0.8, wood: 0.72, resonance: 0.67, roomMix: 0.26 },
+    { name: 'Clear · Close Studio', bodySize: 0.42, wood: 0.22, resonance: 0.38, roomMix: 0.04 },
+];
+function cycleSound(model, direction) {
+    const start = model.originalSound ?? Object.fromEntries(
+        ['bodySize', 'wood', 'resonance', 'roomMix'].map(field => [field, model[field]]));
+    const sound = ((model.sound ?? 0) + direction + sounds.length) % sounds.length;
+    const { name, ...settings } = sounds[sound] ?? start;
+    return { ...model, ...settings, sound, originalSound: sound ? start : null };
+}
+actions.previousSound = model => cycleSound(model, -1);
+actions.nextSound = model => cycleSound(model, 1);
+
 function modeBindings(document, controls, isPro = false) {
     const generated = [...controls];
     const bind = (resolvedNodeId, event, action) =>
         generated.push({ resolvedNodeId, event, action });
+    const scan = node => {
+        const buttons = node.children.filter(child => child.name === 'button');
+        const label = button => button?.properties?.attributes?.['aria-label'];
+        if (label(buttons[0]) === 'Previous preset' && label(buttons[2]) === 'Next preset') {
+            bind(buttons[0].id, 'press', 'previousSound');
+            bind(buttons[1].id, 'press', 'nextSound');
+            bind(buttons[2].id, 'press', 'nextSound');
+            presetLabels.add(buttonText(buttons[1]));
+        }
+        node.children.forEach(scan);
+    };
+    scan(document.root);
     for (const event of ['keyDown', 'keyUp']) bind(document.root.id, event, event);
     if (findBounds(document.root, isStage)) {
         const hit = findBounds(document.root, node => node.properties?.browserHitRegion &&
@@ -675,9 +709,9 @@ function Studio({ model }) {
         let timer;
         const tick = () => {
             setTime(Date.now());
-            timer = setTimeout(tick, 32);
+            timer = setTimeout(tick, 16);
         };
-        timer = setTimeout(tick, 32);
+        timer = setTimeout(tick, 16);
         return () => clearTimeout(timer);
     }, [playing]);
     const pro = model.mode === 'pro' && proDocuments[model.proGroup];

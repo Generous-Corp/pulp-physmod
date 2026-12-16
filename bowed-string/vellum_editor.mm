@@ -176,6 +176,10 @@ private:
         auto* snapshot = dictionary([NSData dataWithContentsOfFile:seed], NSJSONReadingMutableContainers);
         auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
         if (![model isKindOfClass:NSMutableDictionary.class]) return false;
+        if (profile) {
+            NSDictionary* preset = saved_presets_[static_cast<std::size_t>(*profile)];
+            if (preset) [model addEntriesFromDictionary:preset];
+        }
         model[@"bowSpeed"] = @(values[kBowSpeed]);
         model[@"rosinGrip"] = @(values[kBowGrip]);
         model[@"bowAttack"] = @(values[kBowAttack]);
@@ -323,6 +327,10 @@ private:
         }
         const auto style = [playing_styles() indexOfObject:model[@"playingStyle"] ?: NSNull.null];
         if (style == NSNotFound) throw std::runtime_error("Invalid Physical Studio playing style");
+        auto& preset = saved_presets_[static_cast<std::size_t>(active_profile_)];
+        if ([model[@"sound"] integerValue] != [preset[@"sound"] integerValue])
+            preset = [model[@"sound"] integerValue] ? @{@"sound": model[@"sound"],
+                                                        @"originalSound": model[@"originalSound"]} : nil;
         if (style != playing_style_) {
             playing_style_ = style;
             params_.set_normalized(kBowPlayingStyle, static_cast<float>(style) / 3.0f);
@@ -485,6 +493,7 @@ private:
     PhysicalStudioInstrumentPicker* picker_ = nil;
     BowedStringProfile active_profile_ = BowedStringProfile::cello;
     std::array<std::optional<Values>, 8> saved_values_{};
+    NSDictionary* __strong saved_presets_[8]{};
 };
 
 class StudioEditorFactory final : public format::EditorFactory {
@@ -916,6 +925,18 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         };
         try {
             const auto idle = capture("easy.png");
+            const float initial_wood = store.get_normalized(kBowWood);
+            const auto check_sound = [&](float x, float wood, const char* frame) {
+                click(x, 26);
+                if (capture(frame) == idle || !(std::abs(store.get_normalized(kBowWood) - wood) < 1e-5f))
+                    throw std::runtime_error(std::string("Preset did not repaint and change wood: ") + frame);
+            };
+            check_sound(776, 0.72f, "preset-next.png");
+            check_sound(640, 0.22f, "preset-label.png");
+            check_sound(504, 0.72f, "preset-previous.png");
+            click(504, 26);
+            if (!(std::abs(store.get_normalized(kBowWood) - initial_wood) < 1e-5f))
+                throw std::runtime_error("Preset did not restore original wood");
             if (controls) {
                 click(1211, 26);
                 struct Control { state::ParamID id; const char* name; float x, y; };
@@ -1327,6 +1348,13 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     if (frame == previous)
                         throw std::runtime_error("Instrument switch did not repaint the imported stage");
                     previous = frame;
+                    const float saved_wood = store.get_normalized(kBowWood);
+                    click(776, 26);
+                    if (!(std::abs(store.get_normalized(kBowWood) - 0.72f) < 1e-5f))
+                        throw std::runtime_error("Switched profile did not load preset");
+                    click(504, 26);
+                    if (!(std::abs(store.get_normalized(kBowWood) - saved_wood) < 1e-5f))
+                        throw std::runtime_error("Switched profile did not restore preset");
                     const int note = profile == BowedStringProfile::double_bass ||
                                      profile == BowedStringProfile::double_bass_section ? 36
                         : profile == BowedStringProfile::cello || profile == BowedStringProfile::cello_section ? 48 : 60;

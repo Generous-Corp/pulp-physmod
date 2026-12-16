@@ -104,8 +104,13 @@ python3 tools/qa/capture_imported_editor.py "$vellum" "$export/Instrument.dc.htm
 ```
 
 This runs `pulp import-design --project` with
-`--fail-on-unbound-interactions` for each state. Use a Pulp CLI that routes
-`--project` to Vellum and a Vellum CLI that supports the strict flag. A
+`--fail-on-unbound-interactions` for each state. Bowed strings also require
+`--fail-on-unbound-buttons` and `--fail-on-unresolved-svg`. The design's
+preset buttons have no authored events. The native overlay adds previous,
+cycle and next actions for body and room settings. Check that removing the
+previous preset binding fails with `unbound_browser_buttons` before any
+materialization. Use a Pulp CLI that routes `--project` to Vellum and a
+Vellum CLI that supports these flags. A
 `could not infer the design source` error from the legacy importer's
 `--file` help indicates that the installed Pulp CLI lacks project routing.
 For a development run, point `--pulp` at the rebuilt `pulp-cpp`, or set

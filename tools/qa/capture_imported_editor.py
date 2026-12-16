@@ -938,7 +938,9 @@ def main():
                 subprocess.run([
                     str(args.pulp.resolve()), "import-design", "--project", str(project),
                     "--interaction-plan", str(plan_path),
-                    "--fail-on-unbound-interactions", "--json", str(entry),
+                    "--fail-on-unbound-interactions",
+                    *(["--fail-on-unbound-buttons", "--fail-on-unresolved-svg"] if plans is PLANS else []),
+                    "--json", str(entry),
                 ], env=cli_env, stdout=report, check=True)
             print(f"{name}: {project}", flush=True)
             continue

@@ -141,6 +141,16 @@ function verifyEditor(runtime, overlays) {
         coverage[name] = collectBrowserInteractionCoverage(design, bindings);
         if (strictInteractions && coverage[name].status === 'bound') {
             const requirements = collectBrowserInteractionCoverage(design, []).missing;
+            if (easy.stringGeometry) {
+                const buttons = nodes(design.root).filter(node => node.name === 'button' &&
+                    node.properties.layout?.display !== 'none' &&
+                    !['hidden', 'collapse'].includes(node.properties.computedStyles?.visibility));
+                for (const { id } of buttons) {
+                    if (!requirements.some(req => req.type === 'press' && req.owners[0] === id))
+                        requirements.push({ owners: [id], type: 'press' });
+                }
+                coverage[name].buttonCount = buttons.length;
+            }
             const overlay = emptyAuthoredOverlay(design.source.key);
             overlay.bindings = requirements.map(({ owners: [nodeId], type: event }) => {
                 const binding = bindings.find(candidate =>
@@ -170,6 +180,17 @@ function verifyEditor(runtime, overlays) {
     };
 
     audit('Easy', easy);
+    if (easy.stringGeometry) {
+        const before = model();
+        const press = action => act(nodes(rendered.tree).find(node =>
+            node.events?.press === 'named:' + action).id, 'press', null);
+        press('nextSound');
+        assert.equal(model().wood, 0.72);
+        assert.ok(nodes(rendered.tree).some(node => node.text === 'Amber · Concert Hall'));
+        press('previousSound');
+        for (const field of ['bodySize', 'wood', 'resonance', 'roomMix'])
+            assert.equal(model()[field], before[field]);
+    }
     if (percussion) {
         const target = 'main/browser-svg-anchor-percussion-stage:hit-region';
         const control = action => {
