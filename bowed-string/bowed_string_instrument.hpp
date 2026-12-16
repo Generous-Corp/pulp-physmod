@@ -868,14 +868,16 @@ private:
             side_voices_[0][idx].begin_stroke_motion((stroke ^ 0x85ebca6bu) | 1u, motion_depth);
             side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u, motion_depth);
         }
-        const double projection_rise = active_profile_ == BowedStringProfile::cello_section ? 0.050 : 0.0;
-        voices_[idx].bow_on(projection_rise);
+        const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
+        const double projection_rise = cello_section ? 0.050 : 0.0;
+        const double contact_gain = cello_section ? 3.0 : 0.0;
+        voices_[idx].bow_on(projection_rise, contact_gain);
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             member.set_bow_velocity(speed * (1.0 + kSectionOffsets[side] * 0.08));
             member.set_decay(current_decay_);
             member.set_tremolo(tremolo);
-            member.bow_on(projection_rise);
+            member.bow_on(projection_rise, contact_gain);
         }
     }
 

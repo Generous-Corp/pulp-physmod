@@ -182,6 +182,7 @@ public:
         body_band_state_ = body_low_state_ = 0;
         contact_low_ = 0.0;
         projection_phase_ = 1.0;
+        stroke_phase_ = 1.0;
         motion_seed_ = 0;
         tremolo_ = false;
         motion_depth_ = 0.0;
@@ -298,9 +299,16 @@ public:
         tremolo_phase_ = 0.25;
     }
 
-    void bow_on(double projection_rise_seconds = 0.0) noexcept {
+    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0) noexcept {
         if (projection_rise_seconds > 0.0 && is_silent()) {
             projection_phase_ = 0.0;
+            // Close to the bridge the sustained oscillation takes longer to
+            // develop. Project the initial contact through the pickup only.
+            constexpr double duration = 0.165;
+            stroke_phase_ = contact_gain > 0.0 ? -0.025 / duration : 1.0;
+            stroke_level_ = 0.0;
+            stroke_step_ = 1.0 / (sample_rate_ * duration);
+            stroke_gain_ = contact_gain * std::clamp((0.34 - beta_) / 0.21, 0.0, 1.0);
             projection_step_ = 1.0 / std::max(1.0, sample_rate_ * projection_rise_seconds);
         }
         bowing_ = true;
@@ -435,6 +443,18 @@ public:
             pickup *= 0.04 + 0.96 * phase * phase * phase * (4.0 - 3.0 * phase);
             projection_phase_ = std::min(1.0, phase + projection_step_);
         }
+        if (stroke_phase_ < 1.0) {
+            const double t = std::max(0.0, stroke_phase_);
+            const double decay = 1.0 - t;
+            // A short, smooth rise and a longer decay leave the first
+            // 25 ms and the settled tone untouched.
+            // Normalize t²(1-t)⁴ at its maximum, t = 1/3.
+            const double pulse = (729.0 / 16.0) * t * t * decay * decay * decay * decay;
+            // Lifting the bow early must never start a second swell.
+            stroke_level_ = bowing_ ? pulse : std::min(pulse, stroke_level_ * (1.0 - bow_ramp_));
+            pickup *= 1.0 + stroke_gain_ * stroke_level_;
+            stroke_phase_ = std::min(1.0, stroke_phase_ + stroke_step_);
+        }
         if (body_mode_amount_ <= 0) return pickup;
         const double g = body_mode_g_;
         const double band = (body_band_state_ + g * (pickup - body_low_state_)) /
@@ -556,6 +576,7 @@ private:
     double dispersion_ = 0, dispersion_memory_ = 0;
     double contact_low_ = 0.0;
     double contact_coefficient_ = 0.0;
+    double stroke_phase_ = 1.0, stroke_step_ = 0.0, stroke_gain_ = 0.0, stroke_level_ = 0.0;
     double projection_phase_ = 1.0, projection_step_ = 0.0;
     double contact_tilt_ = 0.0;
     double change_tilt_ = 0.0;
