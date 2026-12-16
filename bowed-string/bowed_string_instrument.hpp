@@ -996,6 +996,10 @@ private:
             // Bring back the upper body response over the tenor register.
             const float upper = bass ? std::clamp((note - 47.0f) / 10.0f, 0.0f, 1.0f) *
                 0.40f : 0.0f;
+            // Spread the upper cello players while keeping the low register centered.
+            // Apply equal and opposite gains per voice so chords retain their mono sum.
+            const float spread = active_profile_ == BowedStringProfile::cello_section
+                ? 0.35f * std::clamp((note - 43.0f) / 14.0f, 0.0f, 1.0f) : 0.0f;
             auto& finger = finger_transients_[voice];
             const auto render_span = [&](int begin, int end) {
                 for (int sample = begin; sample < end && finger.remaining > 0; ++sample)
@@ -1012,6 +1016,11 @@ private:
                     for (int sample = begin; sample < end; ++sample) {
                         const float pickup = register_gain * static_cast<float>(member.process());
                         destination[sample] += pickup;
+                        if (spread > 0.0f) {
+                            const float difference = spread * pickup;
+                            destination[sample] += difference;
+                            side_mix_[1 - side][offset + sample] -= difference;
+                        }
                         if (upper > 0) bass_upper_mix_[side + 1][offset + sample] += upper * pickup;
                     }
                 }
