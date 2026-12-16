@@ -284,6 +284,11 @@ public:
         cello_g_ = static_cast<float>(std::tan(std::numbers::pi * 116.0 / sample_rate_));
         cello_norm_ = 1.0f / (1.0f + cello_g_ * (cello_g_ + 0.27f));
         pickup_dc_ = static_cast<float>(-std::expm1(-2.0 * std::numbers::pi * 18.0 / sample_rate_));
+        // Fixed body resonances follow the bridge, independent of the string pitch.
+        cello_modes_[0].prepare(sample_rate_, 455., 3., 4.);
+        cello_modes_[1].prepare(sample_rate_, 670., 4., -2.4);
+        cello_modes_[2].prepare(sample_rate_, 1200., 2., -3.);
+        cello_modes_[3].prepare(sample_rate_, 2520., 2.2, 3.);
         cello_bridge_g_ = static_cast<float>(std::tan(std::numbers::pi * 1550.0 / sample_rate_));
         cello_bridge_norm_ = 1.0f / (1.0f + cello_bridge_g_ * (cello_bridge_g_ + 0.55f));
         cello_presence_g_ = static_cast<float>(std::tan(std::numbers::pi *
@@ -789,7 +794,10 @@ private:
             const float presence_low = stages[11] + cello_presence_g_ * presence;
             stages[10] = 2.0f * presence - stages[10];
             stages[11] = 2.0f * presence_low - stages[11];
-            return std::tanh(1.05f * radiation - 0.30f * bridge_band + 0.19f * presence);
+            float output = 1.05f * radiation - 0.30f * bridge_band + 0.19f * presence;
+            for (std::size_t i = 0; i < cello_modes_.size(); ++i)
+                output = cello_modes_[i].process(output, stages[12 + 2*i], stages[13 + 2*i]);
+            return std::tanh(output);
         }
         return active_profile_ == BowedStringProfile::viola_section
             ? 0.40f * stages[1] : stages[1];
@@ -1119,7 +1127,23 @@ private:
     float cello_g_ = 0, cello_norm_ = 0, pickup_dc_ = 0, cello_treble_ = 0;
     float cello_bridge_g_ = 0, cello_bridge_norm_ = 0;
     float cello_presence_g_ = 0, cello_presence_norm_ = 0;
-    std::array<std::array<float, 12>, 2> section_radiation_{};
+    struct BodyMode {
+        float g{}, norm{}, mix{};
+        void prepare(double rate, double hz, double q, double gain_db) {
+            g = static_cast<float>(std::tan(std::numbers::pi * std::min(hz, 0.4 * rate) / rate));
+            norm = 1.0f / (1.0f + g * (g + static_cast<float>(1.0 / q)));
+            mix = static_cast<float>((std::pow(10.0, gain_db / 20.0) - 1.0) / q);
+        }
+        float process(float x, float& s1, float& s2) const noexcept {
+            const float band = norm * (s1 + g * (x - s2));
+            const float low = s2 + g * band;
+            s1 = 2.0f * band - s1;
+            s2 = 2.0f * low - s2;
+            return x + mix * band;
+        }
+    };
+    std::array<BodyMode, 4> cello_modes_{};
+    std::array<std::array<float, 12 + 2 * 4>, 2> section_radiation_{};
     float bass_radiation_ = 0.0f;
     float radiation_coefficient_ = 0.0f;
     bool section_ = false;
