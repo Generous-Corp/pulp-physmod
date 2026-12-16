@@ -82,10 +82,16 @@ public:
         if (profile == active_profile_) return true;
         saved_values_[static_cast<std::size_t>(active_profile_)] = current_values();
         const auto voicing = bowed_string_voicing(profile);
-        auto values = saved_values_[static_cast<std::size_t>(profile)].value_or(Values{
-            0.8f, 0.5f, voicing.decay / 100, voicing.tone / 100,
-            voicing.force / 100, voicing.position / 100, 0, 0.5f, 0, 0.6f, 0.48f, 0.8f, 0.3f, 0.5f, 0.22f, 0.0f, 0.35f, 0.6f, 0.0f, 0.4f, 0.5f, 0.0f, 0.0f, 0.0f,
-        });
+        const auto& saved = saved_values_[static_cast<std::size_t>(profile)];
+        Values values{};
+        if (saved) {
+            values = *saved;
+        } else {
+            state::StateStore defaults;
+            BowedStringInstrument(profile).define_parameters(defaults);
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] = defaults.get_normalized(static_cast<state::ParamID>(i));
+        }
         const auto artwork_profile = voicing.section
             ? static_cast<BowedStringProfile>(static_cast<int>(profile) -
                                               static_cast<int>(BowedStringProfile::cello_section))
@@ -1296,7 +1302,9 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 pointer(PointerPhase::down, 437, 766);
                 if (!editor.note_held(48) || render(192) <= 0.001f)
                     throw std::runtime_error("Expected a sounding Cello note before switching");
-                const float cello_force = store.get_normalized(kBowForce);
+                std::array<float, kBowWolf + 1> cello_values{};
+                for (state::ParamID id = 0; id <= kBowWolf; ++id)
+                    cello_values[id] = store.get_normalized(id);
                 auto previous = capture("switch-initial.png");
                 for (const auto profile : {BowedStringProfile::violin, BowedStringProfile::viola,
                                            BowedStringProfile::double_bass, BowedStringProfile::cello_section,
@@ -1305,9 +1313,15 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     const auto voicing = bowed_string_voicing(profile);
                     if (!editor.verify_picker_selection(profile))
                         throw std::runtime_error("Instrument picker could not mount the imported profile");
-                    const float force = profile == BowedStringProfile::cello ? cello_force : voicing.force / 100;
-                    if (editor.note_held(48) || render(16) >= 0.001f ||
-                        std::abs(store.get_normalized(kBowForce) - force) > 1e-5)
+                    state::StateStore defaults;
+                    BowedStringInstrument(profile).define_parameters(defaults);
+                    for (state::ParamID id = 0; id <= kBowWolf; ++id) {
+                        const float expected = profile == BowedStringProfile::cello
+                            ? cello_values[id] : defaults.get_normalized(id);
+                        if (!(std::abs(store.get_normalized(id) - expected) <= 1e-5f))
+                            throw std::runtime_error("Picker changed parameter " + std::to_string(id));
+                    }
+                    if (editor.note_held(48) || render(16) >= 0.001f)
                         throw std::runtime_error("Instrument switch retained a voice or missed the new voicing");
                     const auto frame = capture((std::string("switch-") + voicing.id + ".png").c_str());
                     if (frame == previous)
