@@ -266,6 +266,10 @@ checks those bindings through Pulp with unresolved interactions, buttons,
 and SVGs treated as errors. Use the bundle in the proof directory after the
 command succeeds. The capture options above also select the artwork or
 wrapper and its matching Pro Studio views.
+For a wrapper that imports one supported Instrument profile, the tool selects
+the matching editor from the `profile` attribute. This works when the wrapper
+is renamed. An explicit artwork option selects the corresponding instrument.
+The tool rejects ambiguous or unsupported wrappers before running Chromium.
 
 ## Installer verification
 

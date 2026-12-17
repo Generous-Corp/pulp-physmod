@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Capture and materialize the Physical Studio editor with Vellum's browser importer."""
 import argparse
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -825,6 +826,50 @@ def stage_solo_plate(html, plate_path):
     }
 
 
+
+class InstrumentImportParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.profiles = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "dc-import":
+            values = dict(attrs)
+            if values.get("name") == "Instrument":
+                self.profiles.append(values.get("profile"))
+
+
+def select_source_profile(args):
+    source = InstrumentImportParser()
+    source.feed(args.source.read_text(encoding="utf-8"))
+    source.close()
+    if len(source.profiles) > 1:
+        raise ValueError("Choose an export with a single Instrument import")
+    wrapper_profiles = {
+        "bowed": ("solo_plate",),
+        "reed": ("trumpet", "trumpet_plate", "woodwind_plate"),
+        "piano": ("prepared_piano",),
+        "modal": ("modal",),
+        "perc": ("percussion",),
+        "kit": ("kit",),
+    }
+    requested = next((flag for flags in wrapper_profiles.values() for flag in flags
+                      if getattr(args, flag)), None)
+    if not source.profiles:
+        if requested in {"prepared_piano", "modal", "percussion", "kit"}:
+            raise ValueError(f"Expected an Instrument wrapper for --{requested.replace('_', '-')}")
+        return None
+
+    profile = source.profiles[0]
+    if profile not in wrapper_profiles:
+        raise ValueError(f"No native Physical Studio editor for wrapper profile {profile!r}")
+    flags = wrapper_profiles[profile]
+    if requested and requested not in flags:
+        raise ValueError(f"Requested editor conflicts with Instrument wrapper profile {profile!r}")
+    if not requested and profile != "bowed":
+        setattr(args, flags[0], True)
+    return profile
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("vellum_checkout", type=Path)
@@ -845,6 +890,10 @@ def main():
     parser.add_argument("--bundle", metavar="NAME.js",
                         help="discover bindings, run strict Pulp imports, and build the verified editor")
     args = parser.parse_args()
+    try:
+        args.wrapper_profile = select_source_profile(args)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if args.bundle:
         if not args.pulp or args.binding_overlays:
             parser.error("--bundle requires --pulp and discovers its own binding overlays")
@@ -905,12 +954,8 @@ def capture(args, output, overlays):
     receipt = stage_html_source(args.source.resolve(), annotated)
     entry = annotated / receipt["entry"]
     annotated_source = entry
-    if args.prepared_piano or args.modal or args.kit or args.percussion:
-        profile = "piano" if args.prepared_piano else "modal" if args.modal else "perc" if args.percussion else "kit"
-        wrapper = entry.read_text(encoding="utf-8")
-        if not re.search(rf'<dc-import\b[^>]*\bname="Instrument"\s+profile="{profile}"', wrapper):
-            raise ValueError(f"Expected a wrapper importing Instrument with profile={profile!r}")
-        annotated_source = annotated / "Instrument.dc.html"
+    if args.wrapper_profile:
+        annotated_source = entry.with_name("Instrument.dc.html")
     html = annotated_source.read_text(encoding="utf-8")
     for original, marked in ANNOTATIONS:
         if html.count(original) != 1:
