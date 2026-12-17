@@ -1,4 +1,4 @@
-"""Compare the native instrument picker and hosted cello section on the same A2 sweep."""
+"""Compare the native instrument picker and hosted cello section on the same bow-control sweep."""
 import argparse
 import hashlib
 import json
@@ -26,13 +26,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("pulp", "app", "clap", "output"):
         parser.add_argument(name, type=lambda value: Path(value).resolve())
+    parser.add_argument("--note", type=int, choices=range(128), metavar="MIDI",
+                        help="test a specific MIDI note instead of the default A2")
     args = parser.parse_args()
+    note = 45 if args.note is None else args.note
     binary = args.app / "Contents/MacOS/BowedString"
     files = [binary, args.clap / "Contents/MacOS/BowedString", args.pulp]
     hashes = {str(path): digest(path) for path in files}
     args.output.mkdir(parents=True, exist_ok=False)
     native = args.output / "native"
-    subprocess.run([binary, "--render-cello-controls", native], check=True, timeout=120)
+    native_command = [str(binary), "--render-cello-controls", str(native)]
+    if args.note is not None:
+        native_command.append(str(note))
+    subprocess.run(native_command, check=True, timeout=120)
     results = {}
     for control, parameter in (("position", 5), ("pressure", 4)):
         for value in (15, 30, 50, 70, 85):
@@ -42,7 +48,7 @@ def main():
                 str(args.pulp), "audio", "render", "--plugin", str(args.clap), "--format", "clap",
                 "--id", "com.pulp.bowed-string.cello-section", "--out", str(wave),
                 "--in-channels", "0", "--sample-rate", "48000", "--duration-ms", "3000",
-                "--wav-format", "float32", "--midi", "note:45,100,0,72000",
+                "--wav-format", "float32", "--midi", f"note:{note},100,0,72000",
                 "--initial-param", "9=70.07874", "--initial-param", f"{parameter}={value}",
             ]
             with wave.with_suffix(".log").open("w") as log:
@@ -65,7 +71,7 @@ def main():
                 raise ValueError(f"Repeated {source} render during {control} sweep")
     if any(not np.all(np.asarray(item["relative_error"]) < 0.01) for item in results.values()):
         raise ValueError("Native and hosted audio differ by at least 1% RMS")
-    (args.output / "receipt.json").write_text(json.dumps(dict(hashes=hashes, takes=results), indent=2))
+    (args.output / "receipt.json").write_text(json.dumps(dict(note=note, hashes=hashes, native_command=native_command, takes=results), indent=2))
 
 
 if __name__ == "__main__":

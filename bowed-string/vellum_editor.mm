@@ -579,16 +579,19 @@ static int render_section_ab(StudioEditor& editor, format::Processor& processor,
             const int cc = sweep ? 89 : levels[step];
             const int setting = settings[step % 5];
             if (sweep) {
+                sweep->set_normalized(kBowExpression, 0.60f);
                 sweep->set_normalized(kBowPosition, step < 5 ? setting / 100.f : voicing.position / 100.f);
                 sweep->set_normalized(kBowForce, step >= 5 ? setting / 100.f : voicing.force / 100.f);
             }
             if (!dynamics && cc != levels.front()) continue;
             processor.prepare(prepare);
+            // Match the host's initial parameter write at the start of the sweep.
+            if (sweep) sweep->set_normalized(kBowExpression, cc / 127.0f);
             audio::AudioFileData samples;
             samples.sample_rate = sample_rate;
             samples.channels.assign(2, std::vector<float>(frames));
             float peak = 0.0f;
-            for (int pos = -block_size; pos < frames; pos += block_size) {
+            for (int pos = sweep ? 0 : -block_size; pos < frames; pos += block_size) {
                 const int count = std::min(block_size, frames - pos);
                 std::array<float, block_size> left{}, right{};
                 float* channels[] = {left.data(), right.data()};

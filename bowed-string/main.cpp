@@ -22,8 +22,22 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
 
 int main(int argc, char** argv) {
 #ifdef PHYSMOD_VELLUM_EDITOR
-    if (argc == 3 && std::string_view(argv[1]) == "--render-cello-controls") {
-        constexpr uint8_t notes[] = {45}; // A2 matches the measured reference pitch.
+    if (argc >= 2 && std::string_view(argv[1]) == "--render-cello-controls") {
+        if (argc != 3 && argc != 4) {
+            std::cerr << "Usage: --render-cello-controls <directory> [MIDI note]\n";
+            return 2;
+        }
+        int note = 45;
+        if (argc == 4) {
+            const std::string_view token(argv[3]);
+            const auto end = token.data() + token.size();
+            const auto parsed = std::from_chars(token.data(), end, note);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || note < 0 || note > 127) {
+                std::cerr << "Invalid MIDI note for --render-cello-controls: " << token << '\n';
+                return 2;
+            }
+        }
+        const uint8_t notes[] = {static_cast<uint8_t>(note)};
         return pulp::examples::verify_vellum_editor(argv[2], notes, true, false, false, false, true);
     }
     if (argc == 3 && std::string_view(argv[1]) == "--verify-bow-controls")

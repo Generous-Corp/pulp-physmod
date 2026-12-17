@@ -688,7 +688,9 @@ uv run --no-project --with numpy --with soundfile python tools/qa/verify_cello_c
 ```
 
 The offscreen picker selects Cello Section and renders A2 at five bow positions
-and five pressures. Each stereo channel must stay within 1% relative RMS error
+and five pressures. With a rebuilt standalone, pass `--note 36` for C2 or
+`--note 43` for G2 to check the same settings in the low register.
+Each stereo channel must stay within 1% relative RMS error
 of its hosted counterpart. The receipt records binary and audio hashes after
 the sweep passes. This checks agreement between two builds of the same model.
 It cannot establish listener preference or acoustic realism.
