@@ -717,6 +717,25 @@ function verifyEditor(runtime, overlays) {
         return coverage;
     }
     if (trumpet) {
+        const base = model().base;
+        const [low, high] = easy.trumpetGeometry?.range ?? [52, 82];
+        const shift = base < 60 ? 12 : -12;
+        const shiftedWhiteKeys = nodes(rendered.tree).map(node => {
+            const match = /performance-keyboard:\d+_note-(\d+)$/.exec(node.id);
+            if (!match || ![0, 2, 4, 5, 7, 9, 11].includes(Number(match[1]) % 12)) return null;
+            return { id: node.id, note: Number(match[1]) };
+        }).filter(Boolean);
+        assert.ok(shiftedWhiteKeys.some(({ note }) =>
+            (note >= low && note <= high) !== (note + shift >= low && note + shift <= high)));
+        act(easy.root.id, 'keyDown', { key: shift > 0 ? 'x' : 'z' });
+        const shiftedNodes = new Map(nodes(rendered.tree).map(node => [node.id, node]));
+        for (const { id, note } of shiftedWhiteKeys) {
+            const dimmed = /#74747a/i.test(JSON.stringify(shiftedNodes.get(id)));
+            assert.equal(dimmed, note + shift < low || note + shift > high,
+                'White-key shading after octave change for MIDI ' + (note + shift));
+        }
+        act(easy.root.id, 'keyDown', { key: shift > 0 ? 'z' : 'x' });
+        assert.equal(model().base, base);
         if (woodwind) {
             const stage = 'main/browser-svg-anchor-trumpet-stage:hit-region';
             act(stage, 'press', { x: 640, y: 320 });

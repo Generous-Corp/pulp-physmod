@@ -15,6 +15,7 @@ const geometry = importedDesign.trumpetGeometry ?? {
     valves: [329, 363, 397].map(x => ({ x, y: 110, radius: 20, travel: 14, stemHeight: 32 })),
     bell: { x: 742, y: 190, radius: 95, hitLeft: 690 },
 };
+const [lowNote, highNote] = geometry.range ?? [52, 82];
 const valveIntervals = geometry.valveIntervals ?? [2, 1, 3, 5];
 const woodwind = geometry.woodwind;
 const bounds = new Map();
@@ -41,7 +42,13 @@ const keyNote = node => {
     return match ? Number(match[1]) : null;
 };
 
+const isBlackKey = note => [1, 3, 6, 8, 10].includes(note % 12);
+let ivoryFill;
 function collectBounds(node, x = 0, y = 0) {
+    const note = keyNote(node);
+    const fill = node.properties?.path?.fill;
+    if (ivoryFill === undefined && note !== null && !isBlackKey(note) && fill?.kind === 'linear')
+        ivoryFill = fill;
     const layout = node.properties?.layout ?? {};
     const position = { ...layout, x: x + (layout.x ?? 0), y: y + (layout.y ?? 0) };
     bounds.set(node.id, position);
@@ -301,10 +308,21 @@ function repaint(node, model, performance, selectedArticulation, knob, inRange =
             if (d && nodePath) next = { ...node, properties: { ...node.properties, path: { ...nodePath, d } } };
         }
     }
-    if (inKeyboard && model.note !== null && keyNote(node) !== null && keyNote(node) + offset === model.note) {
-        const properties = nodePath ? { ...node.properties, path: { ...nodePath, fill: '#f2b544' } }
-            : { ...node.properties, paint: { ...node.properties.paint, backgroundColor: '#f2b544' } };
-        next = { ...node, properties };
+    const keyboardNote = inKeyboard ? keyNote(node) : null;
+    if (keyboardNote !== null) {
+        const note = keyboardNote + offset;
+        const active = note === model.note;
+        const inInstrumentRange = note >= lowNote && note <= highNote;
+        const black = isBlackKey(note);
+        if (offset && black && !node.id.endsWith(':shape'))
+            next = { ...next, compositing: { ...next.compositing, opacity: inInstrumentRange ? 1 : 0.55 } };
+        if (nodePath && (active || (offset && !black && ivoryFill))) {
+            const fill = active ? '#f2b544' : inInstrumentRange ? ivoryFill : '#74747a';
+            next = { ...next, properties: { ...next.properties, path: { ...nodePath, fill } } };
+        } else if (!nodePath && active) {
+            const paint = { ...next.properties.paint, backgroundColor: '#f2b544' };
+            next = { ...next, properties: { ...next.properties, paint } };
+        }
     }
     if (node.id === 'main/trumpet-slide-image' && geometry.slide) {
         const layout = node.properties.layout;
