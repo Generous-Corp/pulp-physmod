@@ -1,5 +1,5 @@
-// Offline smoke test for the installed BowedString AUv2. No audio device is opened.
-// swift tools/qa/verify_bowed_au.swift [--preview|--section]
+// Offline smoke test for BowedString AUv2 without opening an audio device.
+// swift tools/qa/verify_bowed_au.swift [--preview|--section [component-path]]
 import AVFoundation
 import Foundation
 import MachO
@@ -14,17 +14,48 @@ func code(_ value: String) -> UInt32 {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.isEmpty || arguments == ["--preview"] || arguments == ["--section"] else {
-    fail("Usage: swift verify_bowed_au.swift [--preview|--section]")
+let section = arguments.first == "--section"
+guard arguments.isEmpty || arguments == ["--preview"] || (section && arguments.count <= 2) else {
+    fail("Usage: swift verify_bowed_au.swift [--preview|--section [component-path]]")
+}
+let noteOption = ProcessInfo.processInfo.environment["PHYSMOD_AU_NOTE"] ?? "57"
+guard let note = UInt8(noteOption), note <= 127 else {
+    fail("PHYSMOD_AU_NOTE must be a MIDI note from 0 through 127")
 }
 let preview = arguments == ["--preview"]
-let section = arguments == ["--section"]
 let executable = section ? "CelloSectionPreview" : "BowedString"
 let expectedName = preview ? "BowedString Preview" : executable
-let descriptor = AudioComponentDescription(
+let requestedBinary: URL? = arguments.count == 2
+    ? URL(fileURLWithPath: arguments[1]).appendingPathComponent("Contents/MacOS/CelloSectionPreview")
+        .resolvingSymlinksInPath()
+    : nil
+var descriptor = AudioComponentDescription(
     componentType: kAudioUnitType_MusicDevice,
     componentSubType: code(section ? "PCsp" : (preview ? "PBpv" : "PBoS")),
     componentManufacturer: code("Pulp"), componentFlags: 0, componentFlagsMask: 0)
+
+if let binary = requestedBinary {
+    let componentURL = binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    guard let bundle = Bundle(url: componentURL),
+          let components = bundle.object(forInfoDictionaryKey: "AudioComponents") as? [[String: Any]],
+          components.count == 1, let info = components.first,
+          info["type"] as? String == "aumu", info["subtype"] as? String == "PCsp",
+          info["manufacturer"] as? String == "Pulp",
+          let name = info["name"] as? String,
+          let version = info["version"] as? UInt32,
+          let factoryName = info["factoryFunction"] as? String else {
+        fail("Invalid Cello Section Preview component metadata: \(componentURL.path)")
+    }
+    guard let image = dlopen(binary.path, RTLD_NOW | RTLD_LOCAL) else {
+        fail("Could not load requested AU: \(String(cString: dlerror()))")
+    }
+    guard let symbol = dlsym(image, factoryName) else { fail("Missing AU factory: \(factoryName)") }
+    // Register an alternate subtype for this process so the installed preview
+    // cannot be selected through the same four-character registration code.
+    descriptor.componentSubType = code("PCqa")
+    let factory = unsafeBitCast(symbol, to: AudioComponentFactoryFunction.self)
+    _ = AudioComponentRegister(&descriptor, name as CFString, version, factory)
+}
 
 func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     guard synth.name == expectedName, synth.manufacturerName == "Pulp" else {
@@ -35,6 +66,10 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
         return String(cString: name)
     }.filter { $0.hasSuffix("/\(expectedName).component/Contents/MacOS/\(executable)") }
     guard images.count == 1 else { fail("Cannot identify a unique loaded AU binary: \(images)") }
+    if let binary = requestedBinary,
+       URL(fileURLWithPath: images[0]).resolvingSymlinksInPath() != binary {
+        fail("Loaded AU differs from requested binary: \(images[0])")
+    }
     print("Loaded \(images[0])")
     let engine = AVAudioEngine()
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -54,8 +89,8 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     var peaks = [Float](repeating: 0, count: 4)
     var sustainEnergy = 0.0
     for block in 0..<340 {
-        if block == 10 { synth.startNote(57, withVelocity: 100, onChannel: 0) }
-        if block == 150 { synth.stopNote(57, onChannel: 0) }
+        if block == 10 { synth.startNote(note, withVelocity: 100, onChannel: 0) }
+        if block == 150 { synth.stopNote(note, onChannel: 0) }
         guard try engine.renderOffline(512, to: buffer) == .success, buffer.frameLength == 512 else {
             fail("Incomplete block \(block)")
         }
@@ -71,7 +106,7 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
         }
     }
     let rms = sqrt(sustainEnergy / (100 * 512 * 2))
-    print("\(synth.name) v\(synth.version) 48 kHz A3: sustain RMS \(rms), pre/note/release/tail peaks \(peaks)")
+    print("\(synth.name) v\(synth.version) 48 kHz MIDI \(note): sustain RMS \(rms), pre/note/release/tail peaks \(peaks)")
     guard peaks[0] < 0.001, rms > 0.001, peaks.max()! < 1, peaks[3] < 0.001 else {
         fail("Expected quiet start, sustained note without clipping and quiet tail")
     }

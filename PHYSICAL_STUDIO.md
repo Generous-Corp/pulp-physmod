@@ -704,7 +704,13 @@ solo instrument. This local target defaults to off. Its identifier is
 the desktop picker and CLAP descriptor.
 
 After installing the preview component, check it with `auval -v aumu PCsp Pulp`
-and `swift tools/qa/verify_bowed_au.swift --section`. To compare both formats
+and `swift tools/qa/verify_bowed_au.swift --section`. To test a freshly built
+component in isolation, pass its path as the next argument. The verifier loads
+that exact factory with a process-local subtype, so the installed component
+stays available to other hosts. Set `PHYSMOD_AU_NOTE` to choose a MIDI note
+(default 57). Use the same note in the CLAP render.
+
+To compare both formats
 from a fresh output directory, run the following from the repository root.
 
 ```sh
