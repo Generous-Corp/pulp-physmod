@@ -105,20 +105,31 @@ def main():
                         help='Seconds held before an equally long release (default: 1.5)')
     parser.add_argument('--judgment', choices=('similarity', 'realism'), default='similarity',
                         help='Ask for the closest match or the most convincing instrument')
-    parser.add_argument('--named', action='store_true', help='Show the track names for a direct A/B comparison')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--named', action='store_true', help='Show the track names for a direct A/B comparison')
+    modes.add_argument('--both', action='store_true', help='Link the labeled and blind pages in one output folder')
     args = parser.parse_args()
     requested_frames = args.hold_seconds * 48000
     if not isfinite(requested_frames) or requested_frames < 3:
         parser.error('Hold duration must be finite and cover at least three samples')
     hold_frames = round(requested_frames)
-    similarity = args.judgment == 'similarity'
     matrix_data = args.matrix.read_bytes()
     rows = json.loads(matrix_data)
     if not rows:
         parser.error('The comparison matrix is empty')
     if args.match_sweep_at is not None and not isfinite(args.match_sweep_at):
         parser.error('The anchor step must be finite')
-    args.output.mkdir(parents=True, exist_ok=False)
+    if args.both:
+        blind = args.output / 'blind'
+        write_page(args, args.output, rows, matrix_data, hold_frames, True, 'blind/', 'Blind test')
+        write_page(args, blind, rows, matrix_data, hold_frames, False, '../', 'Labeled A/B')
+    else:
+        write_page(args, args.output, rows, matrix_data, hold_frames, args.named)
+
+
+def write_page(args, output, rows, matrix_data, hold_frames, named, other_page=None, other_label=None):
+    output.mkdir(parents=True, exist_ok=False)
+    similarity = args.judgment == 'similarity'
     random = SystemRandom()
     page = ['''<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -127,6 +138,7 @@ def main():
 body { font: 1rem system-ui; background: #181919; color: #fff5e0;
        max-width: 48rem; margin: 3rem auto; padding: 0 1rem; }
 section { border-top: 1px solid #777; padding: 1rem 0; }
+a { color: #ffd097; }
 button, summary { cursor: pointer; }
 button { font: inherit; margin: .25rem; padding: .5rem; }
 audio { position: sticky; top: .5rem; width: 100%; }
@@ -136,7 +148,9 @@ audio { position: sticky; top: .5rem; width: 100%; }
 <audio controls aria-label="Selected take"></audio>
 <p id="status" role="status"></p>
 ''']
-    if not args.named:
+    if other_page:
+        page.append(f'<nav aria-label="Listening mode"><a href="{other_page}">{other_label}</a></nav>')
+    if not named:
         page.append('<button type="button" id="export">Export choices</button>')
     level_note = ('Sustain levels are matched within each row.' if args.match_sweep_at is None else
                   f'Each lane is matched at sweep step {args.match_sweep_at:g}. '
@@ -145,7 +159,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
     mappings = {}
     sections = {}
     group_ids, reveal_groups = {}, {}
-    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames, named=args.named):
+    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames, named=named):
         reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
         page_body = []
         heading = escape(str(row['name']))
@@ -155,16 +169,16 @@ audio { position: sticky; top: .5rem; width: 100%; }
         mappings[index] = [dict(label=label, reference_repeat=is_repeat)
                            for label, _, _, is_repeat in takes[1:]]
         for lane, ((label, _, _, _), clip) in enumerate(zip(takes, clips)):
-            if lane == 0 and not (similarity or args.named):
+            if lane == 0 and not (similarity or named):
                 continue
-            name = label if lane == 0 or args.named else f'Take {lane}'
+            name = label if lane == 0 or named else f'Take {lane}'
             filename = f'{index}-{lane}.wav'
-            sf.write(args.output / filename, clip, 48000, subtype='PCM_24')
+            sf.write(output / filename, clip, 48000, subtype='PCM_24')
             page_body.append(f'<button type="button" data-src="{filename}">{escape(name)}</button>')
-            if lane and not args.named:
+            if lane and not named:
                 options.append(f'<option value="{lane}">{name}</option>')
                 reveals.append(f'<li>{name} · {escape(label)}</li>')
-        if not args.named:
+        if not named:
             question = 'Closest to reference' if similarity else 'Most convincing instrument'
             page_body.append(f'<p><label>{question} <select><option value="">Choose a take</option>'
                         + ''.join(options) + '</select></label></p>')
@@ -173,7 +187,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
         page_body.append('</section>')
         sections[index] = '\n'.join(page_body)
     page.extend(sections[index] for index in range(1, len(rows) + 1))
-    metadata = dict(named=args.named, judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
+    metadata = dict(named=named, judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
                     hold_frames=hold_frames,
                     sweep_anchor=args.match_sweep_at,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
@@ -194,7 +208,7 @@ const sections = [...document.querySelectorAll('section')];
 const choices = sections.map(section => section.querySelector('select'));
 const reveals = sections.map(section => section.querySelector('details'));
 for (const [index, reveal] of reveals.entries()) {
-  reveal.addEventListener('toggle', () => {
+  reveal?.addEventListener('toggle', () => {
     if (!reveal.open) return;
     for (const [other, choice] of choices.entries()) {
       if (session.reveal_groups[index] === session.reveal_groups[other]) choice.disabled = true;
@@ -233,7 +247,7 @@ for (const button of document.querySelectorAll('button[data-src]')) {
   });
 }
 </script></html>''')
-    (args.output / 'index.html').write_text('\n'.join(page), encoding='utf-8')
+    (output / 'index.html').write_text('\n'.join(page), encoding='utf-8')
 
 
 if __name__ == '__main__':

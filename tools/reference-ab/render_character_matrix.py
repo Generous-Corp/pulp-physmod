@@ -1,7 +1,7 @@
 """Render a held-note matrix of local plug-ins through the Pulp offline host.
 
 The JSON input names a reference plug-in, labeled candidate plug-ins and rows
-with MIDI note, velocity and optional initial plain-domain parameters per label.
+with MIDI note, velocity and optional initial or timed plain-domain parameters per label.
 The output matrix feeds section_character.py. Each render holds the note for
 1.5 seconds by default and captures an equally long release after note-off.
 """
@@ -62,11 +62,12 @@ def main():
         note = row['note']
         velocity = row.get('velocity', 100)
         params = row.get('parameters', {})
+        automation = row.get('automation', {})
         if type(note) is not int or not 0 <= note <= 127:
             raise ValueError('Expected a MIDI note from 0 through 127')
         if type(velocity) is not int or not 1 <= velocity <= 127:
             raise ValueError('Expected a MIDI velocity from 1 through 127')
-        if set(params) - set(labels):
+        if (set(params) | set(automation)) - set(labels):
             raise ValueError(f'Unknown parameter labels in row {index + 1}')
         comparison = {'name': row['name'], 'note': note, 'velocity': velocity,
                       'reference': [], 'candidates': {}}
@@ -88,6 +89,13 @@ def main():
                     if not np.isfinite(float(value)):
                         raise ValueError(f'Non-finite value for {label} parameter {param}')
                     command += ['--initial-param', f'{param}={value}']
+                for event in automation.get(label, []):
+                    param, value, frame = event['id'], event['value'], event['frame']
+                    if not np.isfinite(float(value)):
+                        raise ValueError(f'Non-finite automation for {label} parameter {param}')
+                    if type(frame) is not int or not 0 <= frame < 2 * hold_frames:
+                        raise ValueError(f'Automation frame outside the render for {label} parameter {param}')
+                    command += ['--param', f'{param}={value}@{frame}']
                 with path.with_suffix('.log').open('w') as log:
                     subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT,
                                    timeout=45)

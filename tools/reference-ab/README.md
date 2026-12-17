@@ -47,7 +47,12 @@ A matrix can use the same bundle for multiple candidates:
 Paths are relative to the matrix location. For a bundle with multiple
 instruments, set the plug-in's `id` to its host descriptor ID. The renderer
 checks that the host selects that ID before rendering. Supply parameter IDs
-and values in each plug-in's plain units. The analysis expects a sustained
+and values in each plug-in's plain units.
+Each row can also schedule changes at specific sample frames. For example,
+`"automation": {"Build B": [{"id": 4, "value": 20, "frame": 5760}]}` requests a
+change to parameter 4 at 120 ms in a 48 kHz render. A plug-in can apply events
+at block boundaries, so check the resulting WAV if timing matters. Use `parameters` to set the starting
+value and `automation` for changes during the take. The analysis expects a sustained
 pitched note at the specified MIDI pitch.
 
 ```sh
@@ -135,6 +140,8 @@ still match and reveal individually.
 Pick the closest take before revealing the labels. ViSQOL scores estimate
 similarity to a reference. Use the listening page to judge tone and realism. Use `--named` when you want
 to see the track labels during playback.
+Pass `--both` to generate one entry page with named buttons and a link to
+switch directly to the blind test. The blind page links back to labeled A/B.
 
 Choose the closest take in each row, then use **Export choices** to save a
 local JSON ballot. The ballot records the matrix digest, any sweep anchor,
