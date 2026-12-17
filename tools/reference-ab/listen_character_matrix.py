@@ -40,7 +40,7 @@ def sweep_key(row, note):
     return control, note, row.get('velocity')
 
 
-def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False):
+def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False, raw_levels=False):
     """Match the sustain at one step per sweep, then keep its gain at every step."""
     groups = {}
     for index, row in enumerate(rows, 1):
@@ -84,6 +84,13 @@ def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False):
             gains[index] = [sustain_rms(clip, path) for clip, (_, path, _, _) in
                             zip(clips[index], choices)]
 
+        if raw_levels:
+            for index, row in group:
+                if any(np.abs(clip).max() >= 1 for clip in clips[index]):
+                    raise ValueError(f'Full-scale take at row {index}; PCM export would clip')
+                yield key, index, row, takes[index], clips[index]
+            continue
+
         # One headroom trim per sweep preserves both the matched anchor and the
         # original within-lane level differences, including quieter steps.
         levels = gains[anchor_index]
@@ -99,8 +106,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('matrix', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--match-sweep-at', type=float, metavar='STEP',
+    levels = parser.add_mutually_exclusive_group()
+    levels.add_argument('--match-sweep-at', type=float, metavar='STEP',
                         help='Match each lane at this step and preserve level changes across the sweep')
+    levels.add_argument('--raw-levels', action='store_true',
+                        help='Preserve the input levels across tracks and rows')
     parser.add_argument('--hold-seconds', type=float, default=1.5,
                         help='Seconds held before an equally long release (default: 1.5)')
     parser.add_argument('--judgment', choices=('similarity', 'realism'), default='similarity',
@@ -152,14 +162,20 @@ audio { position: sticky; top: .5rem; width: 100%; }
         page.append(f'<nav aria-label="Listening mode"><a href="{other_page}">{other_label}</a></nav>')
     if not named:
         page.append('<button type="button" id="export">Export choices</button>')
-    level_note = ('Sustain levels are matched within each row.' if args.match_sweep_at is None else
-                  f'Each lane is matched at sweep step {args.match_sweep_at:g}. '
-                  'Track order stays fixed within a sweep. Rows outside sweeps are matched individually.')
+    if args.raw_levels:
+        level_note = 'The clips preserve each instrument’s recorded output level.'
+    elif args.match_sweep_at is None:
+        level_note = 'Sustain levels are matched within each row.'
+    else:
+        level_note = (f'Each lane is matched at sweep step {args.match_sweep_at:g}. '
+                      'Track order stays fixed within a sweep. Rows outside sweeps are matched individually.')
     page.append(f'<p>{level_note}</p>')
     mappings = {}
     sections = {}
     group_ids, reveal_groups = {}, {}
-    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames, named=named):
+    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at,
+                                                       random, hold_frames, named=named,
+                                                       raw_levels=args.raw_levels):
         reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
         page_body = []
         heading = escape(str(row['name']))
@@ -188,7 +204,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
         sections[index] = '\n'.join(page_body)
     page.extend(sections[index] for index in range(1, len(rows) + 1))
     metadata = dict(named=named, judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
-                    hold_frames=hold_frames,
+                    hold_frames=hold_frames, raw_levels=args.raw_levels,
                     sweep_anchor=args.match_sweep_at,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
                     take_order=[mappings[index] for index in range(1, len(rows) + 1)])

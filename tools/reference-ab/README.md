@@ -19,6 +19,8 @@ Run `python3 tools/reference-ab/listen_character_matrix.py takes.json listening 
 and open `listening/index.html`. Each named button plays a level-matched take.
 The WAVs must be 48 kHz stereo with equal hold and release durations. The
 blind page uses at least two distinct reference takes.
+Pass `--raw-levels` when comparing output levels. The page preserves the level
+of each recording and rejects takes that would clip during export.
 
 Use local CLAP, VST3, or macOS Audio Unit builds to compare an instrument with another build or
 with different parameter settings. The host repeats the reference three times
