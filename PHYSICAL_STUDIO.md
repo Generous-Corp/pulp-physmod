@@ -130,7 +130,9 @@ and pass that directory as `-DPHYSMOD_VELLUM_STRING_BUNDLES`. Use the Cello
 capture as the primary `PHYSMOD_VELLUM_BUNDLE`. The verifier switches all eight
 solo and section entries inside its single hidden window. It checks voice
 release, artwork, QWERTY playback and bowing after each switch, and captures
-the string stage at rest, while vibrating and after release.
+the string stage at rest, while vibrating and after release. The picker keeps
+each profile’s Easy pins for the lifetime of the editor. The verifier returns
+to every profile and drags its restored Bow Speed pin.
 
 When staging a plate, keep the playable string span and its shadow together in
 the live SVG. Keep the body and the string segments outside the playable span

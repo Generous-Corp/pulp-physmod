@@ -177,8 +177,10 @@ private:
         auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
         if (![model isKindOfClass:NSMutableDictionary.class]) return false;
         if (profile) {
-            NSDictionary* preset = saved_presets_[static_cast<std::size_t>(*profile)];
+            const auto index = static_cast<std::size_t>(*profile);
+            NSDictionary* preset = saved_presets_[index];
             if (preset) [model addEntriesFromDictionary:preset];
+            if (saved_pins_[index]) model[@"pins"] = saved_pins_[index];
         }
         model[@"outputLevel"] = @(values[kBowLevel]);
         model[@"tuning"] = @(values[kBowTune]);
@@ -336,7 +338,15 @@ private:
         }
         const auto style = [playing_styles() indexOfObject:model[@"playingStyle"] ?: NSNull.null];
         if (style == NSNotFound) throw std::runtime_error("Invalid Physical Studio playing style");
-        auto& preset = saved_presets_[static_cast<std::size_t>(active_profile_)];
+        id pins = model[@"pins"] ?: @[];
+        if (![pins isKindOfClass:NSArray.class] || [pins count] > 3)
+            throw std::runtime_error("Invalid Physical Studio pins");
+        for (id pin in pins)
+            if (![pin isKindOfClass:NSString.class])
+                throw std::runtime_error("Invalid Physical Studio pin");
+        const auto profile = static_cast<std::size_t>(active_profile_);
+        if (![saved_pins_[profile] isEqual:pins]) saved_pins_[profile] = [pins copy];
+        auto& preset = saved_presets_[profile];
         if ([model[@"sound"] integerValue] != [preset[@"sound"] integerValue])
             preset = [model[@"sound"] integerValue] ? @{@"sound": model[@"sound"],
                                                         @"originalSound": model[@"originalSound"]} : nil;
@@ -518,6 +528,7 @@ private:
     BowedStringProfile active_profile_ = BowedStringProfile::cello;
     std::array<std::optional<Values>, 8> saved_values_{};
     NSDictionary* __strong saved_presets_[8]{};
+    NSArray<NSString*>* __strong saved_pins_[8]{};
 };
 
 class StudioEditorFactory final : public format::EditorFactory {
@@ -1455,10 +1466,12 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 for (state::ParamID id = 0; id <= kBowWolf; ++id)
                     cello_values[id] = store.get_normalized(id);
                 auto previous = capture("switch-initial.png");
-                for (const auto profile : {BowedStringProfile::violin, BowedStringProfile::viola,
-                                           BowedStringProfile::double_bass, BowedStringProfile::cello_section,
-                                           BowedStringProfile::violin_section, BowedStringProfile::viola_section,
-                                           BowedStringProfile::double_bass_section, BowedStringProfile::cello}) {
+                constexpr std::array profiles{BowedStringProfile::violin, BowedStringProfile::viola,
+                    BowedStringProfile::double_bass, BowedStringProfile::cello_section,
+                    BowedStringProfile::violin_section, BowedStringProfile::viola_section,
+                    BowedStringProfile::double_bass_section, BowedStringProfile::cello};
+                std::array<float, profiles.size()> saved_speeds{};
+                for (const auto profile : profiles) {
                     const auto voicing = bowed_string_voicing(profile);
                     if (!editor.verify_picker_selection(profile))
                         throw std::runtime_error("Instrument picker could not mount the imported profile");
@@ -1519,7 +1532,31 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     if (string_span(bow_frame("released")) != resting_span)
                         throw std::runtime_error("The switched profile left pixels in the resting string span");
                     render(750);
+                    if (profile != BowedStringProfile::cello) {
+                        click(1211, 26);
+                        click(604, 626); // Pin Bow speed.
+                        click(1141, 26);
+                    }
+                    saved_speeds[static_cast<std::size_t>(profile)] = store.get_normalized(kBowSpeed);
                 }
+                for (const auto profile : profiles) {
+                    if (!editor.verify_picker_selection(profile))
+                        throw std::runtime_error("Instrument picker could not restore the pinned profile");
+                    const float before = store.get_normalized(kBowSpeed);
+                    if (std::abs(before - saved_speeds[static_cast<std::size_t>(profile)]) > 1e-5f)
+                        throw std::runtime_error("Instrument picker did not preserve Bow speed");
+                    // Cello already has two other pins ahead of Bow speed.
+                    const float x = profile == BowedStringProfile::cello ? 789 : 589;
+                    const float end_y = before < 0.5f ? 527 : 607;
+                    pointer(PointerPhase::down, x, 567);
+                    pointer(PointerPhase::move, x, end_y);
+                    const float after = store.get_normalized(kBowSpeed);
+                    pointer(PointerPhase::up, x, end_y);
+                    if (std::abs(after - before - (end_y == 527 ? 0.2f : -0.2f)) > 0.006f)
+                        throw std::runtime_error(std::string("Restored Bow speed pin did not drag for ") +
+                                                 bowed_string_voicing(profile).name);
+                }
+                std::cout << "Restored and dragged Bow speed pins on all eight string profiles\n";
             }
             const auto wheel_idle = capture("performance-wheels-idle.png");
             pointer(PointerPhase::down, 32, 723);
