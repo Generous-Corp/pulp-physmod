@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/fixed_design_editor.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -49,7 +50,7 @@ bool has_variants() {
                        [](auto profile) { return profile_bundle(profile) != nil; });
 }
 
-class TrumpetEditor final : public format::Editor {
+class TrumpetEditor final : public examples::FixedDesignEditor {
 public:
     TrumpetEditor(examples::TrumpetInstrument& instrument, format::ParamPort& params)
         : instrument_(&instrument), params_(params) {}
@@ -60,8 +61,11 @@ public:
 
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
-        auto* container = (__bridge NSView*)parent.handle;
-        if (!mount_profile(container, TrumpetProfile::bb)) return false;
+        auto* container = attach_canvas((__bridge NSView*)parent.handle);
+        if (!mount_profile(container, TrumpetProfile::bb)) {
+            detach_canvas();
+            return false;
+        }
         if (has_variants()) {
             picker_ = [[TrumpetProfilePicker alloc] initWithFrame:NSMakeRect(210,
                 container.isFlipped ? 10 : 764, 156, 26) pullsDown:NO];
@@ -92,21 +96,18 @@ public:
         release_note();
         [view_ removeFromSuperview];
         view_ = nil;
+        detach_canvas();
     }
 
     void invalidate() override {
         remove_picker();
         lifetime_.reset();
         instrument_ = nullptr;
+        [view_ removeFromSuperview];
         view_ = nil;
+        detach_canvas();
     }
 
-    format::EditorSize size() const override { return {1280, 800, scale_}; }
-    bool set_size(const format::EditorSize& size) override {
-        if (size.width != 1280 || size.height != 800) return false;
-        scale_ = size.scale;
-        return true;
-    }
     NSView* view() const { return view_; }
     int note() const { return note_; }
     float bend() const { return bend_; }
@@ -227,7 +228,6 @@ private:
     TrumpetProfilePicker* picker_ = nil;
     int note_ = -1;
     float bend_ = 0.5f;
-    double scale_ = 1;
 };
 
 class TrumpetEditorFactory final : public format::EditorFactory {

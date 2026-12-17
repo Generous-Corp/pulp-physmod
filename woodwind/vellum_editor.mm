@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/fixed_design_editor.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -29,7 +30,7 @@ using examples::WoodwindInstrument;
 using examples::WoodwindProfile;
 using Phase = vellum::app_host::PointerPhase;
 
-class WoodwindEditor final : public format::Editor {
+class WoodwindEditor final : public examples::FixedDesignEditor {
 public:
     WoodwindEditor(WoodwindInstrument& instrument, format::ParamPort& params)
         : instrument_(&instrument), params_(params) {}
@@ -39,8 +40,11 @@ public:
     }
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
-        auto* container = (__bridge NSView*)parent.handle;
-        if (!mount(container, WoodwindProfile::flute)) return false;
+        auto* container = attach_canvas((__bridge NSView*)parent.handle);
+        if (!mount(container, WoodwindProfile::flute)) {
+            detach_canvas();
+            return false;
+        }
         picker_ = [[WoodwindPicker alloc] initWithFrame:NSMakeRect(265, container.isFlipped ? 10 : 764, 170, 26)
             pullsDown:NO];
         picker_.target = picker_;
@@ -66,19 +70,16 @@ public:
         [view_ removeFromSuperview];
         picker_ = nil;
         view_ = nil;
+        detach_canvas();
     }
     void invalidate() override {
         picker_.onSelection = nil;
         observer_.reset();
         instrument_ = nullptr;
         picker_ = nil;
+        [view_ removeFromSuperview];
         view_ = nil;
-    }
-    format::EditorSize size() const override { return {1280, 800, scale_}; }
-    bool set_size(const format::EditorSize& size) override {
-        if (size.width != 1280 || size.height != 800) return false;
-        scale_ = size.scale;
-        return true;
+        detach_canvas();
     }
     NSView* view() const { return view_; }
     int playing_note() const { return note_; }
@@ -176,7 +177,6 @@ private:
     WoodwindProfile profile_ = WoodwindProfile::flute;
     int note_ = -1;
     float bend_ = 0.5f;
-    double scale_ = 1;
 };
 
 class WoodwindFactory final : public format::EditorFactory {

@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/fixed_design_editor.hpp"
 #include "../ui/verify_preset_strip.hpp"
 
 #include <array>
@@ -58,7 +59,7 @@ private:
     float amount_ = 0, smooth_ = 0;
 };
 
-class KitEditor final : public format::Editor {
+class KitEditor final : public examples::FixedDesignEditor {
 public:
     KitEditor(StudioKit& processor, format::ParamPort& params)
         : processor_(processor), params_(params) {}
@@ -84,7 +85,7 @@ public:
         }
         lifetime_ = std::move(token);
         view_ = next;
-        [(__bridge NSView*)parent.handle addSubview:view_];
+        [attach_canvas((__bridge NSView*)parent.handle) addSubview:view_];
         return true;
     }
 
@@ -93,17 +94,12 @@ public:
 
         [view_ removeFromSuperview];
         view_ = nil;
+        detach_canvas();
         serial_ = 0;
     }
 
     void invalidate() override { detach(); }
 
-    format::EditorSize size() const override { return {1280, 800, scale_}; }
-    bool set_size(const format::EditorSize& size) override {
-        if (size.width != 1280 || size.height != 800) return false;
-        scale_ = size.scale;
-        return true;
-    }
     NSView* view() const { return view_; }
     std::uint64_t strike_serial() const { return serial_; }
     int last_note() const { return last_note_; }
@@ -166,7 +162,6 @@ private:
     NSView* view_ = nil;
     std::shared_ptr<int> lifetime_;
     std::uint64_t serial_ = 0;
-    double scale_ = 1.0;
     int last_note_ = -1;
 };
 

@@ -7,7 +7,7 @@
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/format/editor_automation.hpp>
 #include <pulp/format/contract_editor_session.hpp>
-#include <pulp/format/editor_host.hpp>
+#include "../ui/fixed_design_editor.hpp"
 #include <vellum/app_host/application_host.hpp>
 
 #include "bowed_string_instrument.hpp"
@@ -46,10 +46,7 @@ NSDictionary* dictionary(NSData* bytes, NSJSONReadingOptions options = 0) {
     return [value isKindOfClass:NSDictionary.class] ? value : nil;
 }
 
-constexpr std::uint32_t studio_width = 1280;
-constexpr std::uint32_t studio_height = 800;
-
-class StudioEditor final : public format::Editor, public format::EditorAutomation {
+class StudioEditor final : public FixedDesignEditor, public format::EditorAutomation {
 public:
     StudioEditor(BowedStringInstrument& instrument, format::ParamPort& params)
         : instrument_(&instrument), params_(params), active_profile_(instrument.editor_profile()) {}
@@ -70,11 +67,9 @@ public:
             if (![snapshot[@"state"][@"model"][@"instrument"] isEqual:artwork]) return false;
             resource = @"physical-studio";
         }
-        canvas_ = [[NSView alloc] initWithFrame:NSZeroRect];
-        layout_canvas();
-        [container addSubview:canvas_];
-        if (!mount(canvas_, resource, current_values(), std::nullopt)) {
-            remove_canvas();
+        auto* canvas = attach_canvas(container);
+        if (!mount(canvas, resource, current_values(), std::nullopt)) {
+            detach_canvas();
             return false;
         }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
@@ -95,7 +90,7 @@ public:
                 const auto profile = static_cast<BowedStringProfile>(selection);
                 if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
             };
-            [canvas_ addSubview:picker_];
+            [canvas addSubview:picker_];
         }
         return true;
     }
@@ -131,7 +126,9 @@ public:
     void detach() override {
         remove_picker();
         observer_lifetime_.reset();
-        remove_canvas();
+        [view_ removeFromSuperview];
+        view_ = nil;
+        detach_canvas();
         release_notes();
     }
 
@@ -140,28 +137,9 @@ public:
         observer_lifetime_.reset();
         instrument_ = nullptr;
         notes_.fill(false);
-        remove_canvas();
-    }
-
-    format::EditorSize size() const override { return size_; }
-
-    format::ViewSize size_hints() const override {
-        return {.preferred_width = studio_width, .preferred_height = studio_height,
-                .min_width = studio_width / 2, .min_height = studio_height / 2,
-                .max_width = studio_width, .max_height = studio_height,
-                .aspect_ratio = static_cast<double>(studio_width) / studio_height,
-                .design_width = studio_width, .design_height = studio_height,
-                .viewport_policy = format::ViewportPolicy::FixedDesign};
-    }
-
-    bool set_size(const format::EditorSize& size) override {
-        const auto hints = size_hints();
-        if (size.width < hints.min_width || size.width > hints.max_width ||
-            size.height < hints.min_height || size.height > hints.max_height) return false;
-        const bool changed = size.width != size_.width || size.height != size_.height;
-        size_ = size;
-        if (changed) layout_canvas();
-        return true;
+        [view_ removeFromSuperview];
+        view_ = nil;
+        detach_canvas();
     }
 
     format::EditorAutomation* automation() override { return this; }
@@ -196,24 +174,6 @@ private:
         for (std::size_t i = 0; i < values.size(); ++i)
             values[i] = params_.get_normalized(static_cast<state::ParamID>(i));
         return values;
-    }
-
-    // Keep the imported scene and the Cocoa picker in the same authored
-    // coordinate space. AppKit maps rendering and pointer input together.
-    void layout_canvas() {
-        const auto scale = std::min(static_cast<double>(size_.width) / studio_width,
-                                    static_cast<double>(size_.height) / studio_height);
-        const auto width = studio_width * scale;
-        const auto height = studio_height * scale;
-        canvas_.frame = NSMakeRect((size_.width - width) / 2, (size_.height - height) / 2, width, height);
-        canvas_.bounds = NSMakeRect(0, 0, studio_width, studio_height);
-    }
-
-    void remove_canvas() {
-        [view_ removeFromSuperview];
-        [canvas_ removeFromSuperview];
-        view_ = nil;
-        canvas_ = nil;
     }
 
     void remove_picker() {
@@ -547,7 +507,6 @@ private:
 
     BowedStringInstrument* instrument_;
     format::ParamPort& params_;
-    NSView* canvas_ = nil;
     NSView* view_ = nil;
     std::array<bool, 128> notes_{};
     unsigned long long pluck_id_ = 0;
@@ -580,7 +539,6 @@ private:
     float portamento_ = 0;
     float expression_ = 0.6f;
     float bend_ = 0.5f;
-    format::EditorSize size_{studio_width, studio_height, 1.0};
     std::string_view mode_ = "easy";
     std::shared_ptr<bool> observer_lifetime_;
     PhysicalStudioInstrumentPicker* picker_ = nil;

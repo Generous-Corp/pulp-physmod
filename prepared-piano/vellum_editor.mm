@@ -4,6 +4,7 @@
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
 #include <vellum/app_host/application_host.hpp>
+#include "../ui/fixed_design_editor.hpp"
 #include "../ui/verify_preset_strip.hpp"
 
 #include <bitset>
@@ -105,7 +106,7 @@ std::string restore_layout(NSDictionary* layout) {
     return state.length > 0 ? std::string(static_cast<const char*>(state.bytes), state.length) : std::string{};
 }
 
-class PreparedPianoEditor final : public format::Editor {
+class PreparedPianoEditor final : public examples::FixedDesignEditor {
 public:
     PreparedPianoEditor(PreparedPiano& instrument, format::ParamPort& params, NSString* layout_path)
         : instrument_(&instrument), params_(params), layout_path_(layout_path) {}
@@ -132,7 +133,7 @@ public:
             return false;
         }
         lifetime_ = std::move(lifetime);
-        NSView* container = (__bridge NSView*)parent.handle;
+        NSView* container = attach_canvas((__bridge NSView*)parent.handle);
         [container addSubview:view_];
         [container.window makeFirstResponder:view_];
         return true;
@@ -151,6 +152,7 @@ public:
         lifetime_.reset();
         [view_ removeFromSuperview];
         view_ = nil;
+        detach_canvas();
         strike_ = 0;
         hammer_ = strength_ = strike_point_ = velocity_curve_ = -1.0f;
         bolt_mass_ = rattle_ = rubber_damping_ = open_mix_ = inharmonicity_ = key_noise_ = -1.0f;
@@ -158,12 +160,6 @@ public:
     }
 
     void invalidate() override { detach(); instrument_ = nullptr; }
-    format::EditorSize size() const override { return {1280, 800, scale_}; }
-    bool set_size(const format::EditorSize& size) override {
-        if (size.width != 1280 || size.height != 800) return false;
-        scale_ = size.scale;
-        return true;
-    }
 
     NSView* view() const { return view_; }
     int last_note() const { return last_note_; }
@@ -319,7 +315,6 @@ private:
     bool sustain_ = false;
     int bend_ = 8192;
     int modulation_ = 0;
-    double scale_ = 1;
 };
 
 class PreparedPianoEditorFactory final : public format::EditorFactory {
