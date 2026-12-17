@@ -996,6 +996,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                                         Control{kBowTail, "tail", 207, 718},
                                         Control{kBowSympathetic, "sympathetic", 207, 672},
                                         Control{kBowStiffness, "stiffness", 207, 626},
+                                        Control{kBowDecay, "string-damping", 828, 626},
                                         Control{kBowFingerNoise, "finger", 828, 672},
                                         Control{kBowBodySize, "body-size", 207, 626},
                                         Control{kBowWood, "wood", 828, 626},
@@ -1005,20 +1006,26 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                                         Control{kBowTune, "tuning", 207, 718},
                                         Control{kBowTone, "tone", 207, 718}}) {
                     const bool body = c.id >= kBowBodySize || c.id == kBowTone;
-                    const bool strings = (c.id >= kBowSympathetic && !body) || c.id == kBowTune;
+                    const bool inverted = c.id == kBowDecay;
+                    const bool strings = (c.id >= kBowSympathetic && !body) || c.id == kBowTune || inverted;
                     const bool space = (c.id >= kBowDistance && !strings && !body) || c.id == kBowLevel;
                     const bool needs_room = c.id == kBowEarly || c.id == kBowTail;
                     if (space) click(260, 578);
                     if (strings) click(134, 578);
                     if (body) click(194, 578);
                     if (needs_room) click(430, 626);
+                    const auto slider_value = [&] {
+                        const float normalized = store.get_normalized(c.id);
+                        return inverted ? 1.0f - normalized : normalized;
+                    };
                     const auto set = [&](float value) {
                         click(c.x + 279 * value, c.y);
-                        if (std::abs(store.get_normalized(c.id) - value) > 0.005f)
+                        if (std::abs(slider_value() - value) > 0.005f)
                             throw std::runtime_error(std::string("Unbound bow control: ") + c.name);
                     };
-                    const float original = store.get_normalized(c.id);
+                    const float original = slider_value();
                     std::vector<float> baseline;
+                    double low_damping_release_ratio = 0;
                     for (int take = 0; take < 3; ++take) {
                         set(take == 1 ? 0.85f : 0.15f);
                         processor->prepare(prepare);
@@ -1050,6 +1057,25 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                             energy += data[n] * data[n];
                             difference += std::pow(data[n] - baseline[n], 2);
                         }
+                        if (inverted) {
+                            const auto note_off = data.size() / 2;
+                            const auto window = static_cast<std::size_t>(samples.sample_rate / 10);
+                            double held = 0;
+                            double release = 0;
+                            for (std::size_t n = 0; n < window; ++n) {
+                                const float sustain = data[note_off - window + n];
+                                const float tail = data[note_off + window / 2 + n];
+                                held += sustain * sustain;
+                                release += tail * tail;
+                            }
+                            if (!(held > 0))
+                                throw std::runtime_error("String damping produced no sustained note");
+                            const double ratio = release / held;
+                            if (!take) low_damping_release_ratio = ratio;
+                            if (take == 1 && !(ratio < 0.5 * low_damping_release_ratio))
+                                throw std::runtime_error("Increased String damping did not shorten the note release");
+                            std::cout << "String damping release-to-sustain energy " << ratio << '\n';
+                        }
                         std::cout << c.name << " take " << take << " delta RMS "
                                   << std::sqrt(difference / data.size()) << std::endl;
                         if (energy < 0.01 || (take == 1 ? difference < 0.001 : difference != 0))
@@ -1068,7 +1094,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     pointer(PointerPhase::move, 589, end_y);
                     pointer(PointerPhase::up, 589, end_y);
                     const float expected = original + (end_y == 527 ? 0.2f : -0.2f);
-                    if (std::abs(store.get_normalized(c.id) - expected) > 0.006f)
+                    if (std::abs(slider_value() - expected) > 0.006f)
                         throw std::runtime_error(std::string("Unbound pinned dial: ") + c.name);
                     click(1211, 26);
                     if (space) click(260, 578);
