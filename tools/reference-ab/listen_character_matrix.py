@@ -11,11 +11,11 @@ import numpy as np
 import soundfile as sf
 
 
-def read_aligned_take(path, latency):
+def read_aligned_take(path, latency, hold_frames=72000):
     audio, rate = sf.read(path)
-    if rate != 48000 or audio.shape != (144000, 2) or not np.isfinite(audio).all():
+    if rate != 48000 or audio.shape != (2 * hold_frames, 2) or not np.isfinite(audio).all():
         raise ValueError(f'Invalid render {path}')
-    if type(latency) is not int or not 0 <= latency <= 24000:
+    if type(latency) is not int or not 0 <= latency <= min(24000, hold_frames - 1):
         raise ValueError(f'Invalid latency for {path}')
     if latency:
         audio = np.pad(audio[latency:], ((0, latency), (0, 0)))
@@ -23,7 +23,8 @@ def read_aligned_take(path, latency):
 
 
 def sustain_rms(audio, path):
-    rms = np.sqrt(np.mean(audio[24000:67200] ** 2))
+    hold = len(audio) // 2
+    rms = np.sqrt(np.mean(audio[hold // 3:hold * 14 // 15] ** 2))
     if rms <= 1e-6:
         raise ValueError(f'No sustained audio in {path}')
     return rms
@@ -39,7 +40,7 @@ def sweep_key(row, note):
     return control, note, row.get('velocity')
 
 
-def matched_clips(rows, base, anchor, random):
+def matched_clips(rows, base, anchor, random, hold_frames=72000):
     """Match the sustain at one step per sweep, then keep its gain at every step."""
     groups = {}
     for index, row in enumerate(rows, 1):
@@ -76,7 +77,7 @@ def matched_clips(rows, base, anchor, random):
                     row.get('candidate_latency', {}).get(candidate, 0), False,
                 ))
             takes[index] = choices
-            clips[index] = [read_aligned_take(base / path, delay) for _, path, delay, _ in choices]
+            clips[index] = [read_aligned_take(base / path, delay, hold_frames) for _, path, delay, _ in choices]
             gains[index] = [sustain_rms(clip, path) for clip, (_, path, _, _) in
                             zip(clips[index], choices)]
 
@@ -97,9 +98,15 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--match-sweep-at', type=float, metavar='STEP',
                         help='Match each lane at this step and preserve level changes across the sweep')
+    parser.add_argument('--hold-seconds', type=float, default=1.5,
+                        help='Seconds held before an equally long release (default: 1.5)')
     parser.add_argument('--judgment', choices=('similarity', 'realism'), default='similarity',
                         help='Ask for the closest match or the most convincing instrument')
     args = parser.parse_args()
+    requested_frames = args.hold_seconds * 48000
+    if not isfinite(requested_frames) or requested_frames < 3:
+        parser.error('Hold duration must be finite and cover at least three samples')
+    hold_frames = round(requested_frames)
     similarity = args.judgment == 'similarity'
     matrix_data = args.matrix.read_bytes()
     rows = json.loads(matrix_data)
@@ -133,7 +140,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
     mappings = {}
     sections = {}
     group_ids, reveal_groups = {}, {}
-    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random):
+    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames):
         reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
         page_body = []
         heading = escape(str(row['name']))
@@ -160,6 +167,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
         sections[index] = '\n'.join(page_body)
     page.extend(sections[index] for index in range(1, len(rows) + 1))
     metadata = dict(judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
+                    hold_frames=hold_frames,
                     sweep_anchor=args.match_sweep_at,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
                     take_order=[mappings[index] for index in range(1, len(rows) + 1)])
@@ -197,7 +205,7 @@ document.querySelector('#export').addEventListener('click', () => {
     };
   });
   const ballot = {schema_version: 2, judgment: session.judgment, matrix_sha256: session.matrix_sha256,
-                  sweep_anchor: session.sweep_anchor, rows};
+                  sweep_anchor: session.sweep_anchor, hold_frames: session.hold_frames, rows};
   const blob = new Blob([JSON.stringify(ballot, null, 2) + '\\n'], {type: 'application/json'});
   const download = document.createElement('a');
   download.href = URL.createObjectURL(blob);

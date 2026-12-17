@@ -103,6 +103,8 @@ Open `comparison/listening/index.html` in a browser. Each row has a named
 reference and shuffled, level-matched takes, including a hidden reference repeat.
 Set `reference_label` on a comparison row to name the reference button and
 the repeat in the reveal panel.
+For longer excerpts, pass `--hold-seconds 5` for WAVs with a five-second hold
+and five-second release. All takes in the matrix must use that duration.
 Pass `--match-sweep-at 50` to match sustain at step 50 and keep each lane's
 relative loudness at the other steps. Every sweep in that matrix must include
 the chosen step. Take numbers stay fixed within each sweep, so listeners can
