@@ -185,9 +185,15 @@ export function buildProStudio(groups, easy, pinned, actions, {
             if (inPro && node.text === '0 of 3 pinned')
                 return { ...node, text: model.pins.length + ' of 3 pinned' };
             const template = inPinned && node.children.find(child => child.id === pinTemplateId);
-            if (!template) return { ...node, children: node.children.filter(child =>
-                !(inPinned && attributes(child).style?.includes('backdrop-filter:') &&
-                  labelOf(child) === `Pinned ${pinTemplateName} to Easy`)).map(update) };
+            if (!template) {
+                const visibleChildren = inPinned ? node.children.filter(child =>
+                    !(attributes(child).style?.includes('backdrop-filter:') &&
+                      labelOf(child) === `Pinned ${pinTemplateName} to Easy`)) : node.children;
+                const children = visibleChildren.map(update);
+                return children.length === node.children.length &&
+                    children.every((child, index) => child === node.children[index])
+                    ? node : { ...node, children };
+            }
 
             const add = node.children.find(child => attributes(child).title === addTitle);
             const addX = add.properties.layout.x;

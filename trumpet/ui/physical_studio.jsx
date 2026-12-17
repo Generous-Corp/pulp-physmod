@@ -331,7 +331,11 @@ function repaint(node, model, performance, selectedArticulation, knob, inRange =
             properties.path = { ...nodePath, d: `M0 0L6 0L6 ${stemHeight - travel}L0 ${stemHeight - travel}Z` };
         next = { ...node, properties };
     }
-    return { ...next, children: next.children.map(child => repaint(child, model, performance, selectedArticulation, knob, inRange, inKeyboard)) };
+    // Keep unchanged captured nodes eligible for Vellum's immutable leaf cache.
+    const children = next.children.map(child =>
+        repaint(child, model, performance, selectedArticulation, knob, inRange, inKeyboard));
+    return children.every((child, index) => child === next.children[index])
+        ? next : { ...next, children };
 }
 
 const presets = presetStrip(actions, [
