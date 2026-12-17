@@ -742,9 +742,15 @@ private:
             return std::tanh(2.1f * stages[1]);
         }
         const bool violin = active_profile_ == BowedStringProfile::violin_section;
+        float ac_pickup = pickup;
+        if (violin) {
+            // Reject steady bow bias before exciting the bridge radiation.
+            stages[4] += pickup_dc_ * (pickup - stages[4]);
+            ac_pickup -= stages[4];
+        }
         const float coefficient = violin ? radiation_coefficient_ * (1.08f + 0.40f * expression_gain_)
                                          : radiation_coefficient_;
-        stages[0] += coefficient * (pickup - stages[0]);
+        stages[0] += coefficient * (ac_pickup - stages[0]);
         stages[1] += coefficient * (stages[0] - stages[1]);
         if (violin) {
             // Blend the resonant band continuously as bow energy rises.
