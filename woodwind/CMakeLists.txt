@@ -3,8 +3,14 @@ configure_file(Cargo.toml.in Cargo.toml @ONLY)
 set(woodwind_cargo_target "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 set(woodwind_engine "${woodwind_cargo_target}/release/libphysmod_woodwind.a")
 file(GLOB_RECURSE woodwind_pms_inputs CONFIGURE_DEPENDS "${PHYSMOD_PMS_SOURCE}/src/*")
+# Rust panic locations from the dependency enter the standalone binary. Keep
+# the file and line diagnostics without embedding the build machine's checkout.
+string(REPLACE "\\" "\\\\" woodwind_pms_rust_path "${PHYSMOD_PMS_SOURCE}")
+string(REPLACE "\"" "\\\"" woodwind_pms_rust_path "${woodwind_pms_rust_path}")
+set(woodwind_rust_flags
+    "build.rustflags = [\"--remap-path-prefix=${woodwind_pms_rust_path}=pms-education\"]")
 add_custom_command(OUTPUT "${woodwind_engine}"
-    COMMAND "${PHYSMOD_CARGO}" build --release --offline --jobs 1
+    COMMAND "${PHYSMOD_CARGO}" --config "${woodwind_rust_flags}" build --release --offline --jobs 1
         --manifest-path "${CMAKE_CURRENT_BINARY_DIR}/Cargo.toml"
         --target-dir "${woodwind_cargo_target}"
     DEPENDS engine.rs "${CMAKE_CURRENT_BINARY_DIR}/Cargo.toml"
