@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import (artifact_gate, bow_control_evidence, imported_editor_gates,
+from physical_studio_qa import (artifact_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
                                 string_evidence)
 
@@ -25,6 +25,7 @@ def verify_package_payload(package, staged_root, expanded):
 
     installed = {}
     extracted_apps = {}
+    bowed_au = None
     for info in components:
         location = PurePosixPath(ET.parse(info).getroot().get('install-location', '/'))
         if not location.is_absolute() or '..' in location.parts:
@@ -38,6 +39,8 @@ def verify_package_payload(package, staged_root, expanded):
             parts = PurePosixPath(path).parts
             if len(parts) == 4 and parts[0] == 'Applications' and parts[2:] == ('Contents', 'Info.plist'):
                 extracted_apps[Path(parts[1]).stem] = (info.parent / 'Payload' / name).parent.parent
+            if path == 'Library/Audio/Plug-Ins/Components/BowedString.component/Contents/Info.plist':
+                bowed_au = (info.parent / 'Payload' / name).parent.parent
 
     expected = payload_manifest(staged_root, omit_finder_metadata=True)
     if installed != expected:
@@ -45,7 +48,9 @@ def verify_package_payload(package, staged_root, expanded):
                           if installed.get(key) != expected.get(key))
         raise ValueError(f'Expanded payload differs from staging: {mismatch[:10]}')
     print(f'Verified {len(installed)} files and symlinks in expanded payload')
-    return extracted_apps
+    if bowed_au is None:
+        raise ValueError('The expanded installer lacks the BowedString AU')
+    return extracted_apps, bowed_au
 
 
 def require_verified_plugins(gate, plugins):
@@ -186,12 +191,17 @@ def main():
                             '--install-location', '/', str(package)], check=True)
         # The canonical recipe signs the copies under root in place. Compare
         # the package with those signed bytes before exposing the artifact.
-        extracted_apps = verify_package_payload(package, root, Path(scratch) / 'expanded')
+        extracted_apps, bowed_au = verify_package_payload(package, root, Path(scratch) / 'expanded')
+        au_check = bowed_au_editor_gate(bowed_au)
+        if au_check['status'] != 'pass':
+            raise ValueError('Extracted BowedString AU editor verification failed\n'
+                             + au_check['stdout'] + au_check['stderr'])
         if args.runtime_evidence:
             evidence = args.runtime_evidence
             evidence.mkdir(parents=True, exist_ok=False)
             checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
                                           require_library_trace=not signing)
+            checks.append(au_check)
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
             }, indent=2) + '\n')

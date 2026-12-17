@@ -310,6 +310,9 @@ The packager
 expands the finished archive and compares bytes, symlink targets, and install
 paths against staging. The signed path compares against the staging copies
 sealed by the combined installer recipe.
+Before exposing the installer, the packager opens the extracted BowedString
+AU through its Cocoa editor factory and checks that a Bow Pressure drag changes
+the AU parameter. This runs against the extracted component without installing it.
 
 Add `--runtime-evidence "$evidence"` to run each extracted app's
 `--verify-imported-ui` from `/` before the package is exposed at its output

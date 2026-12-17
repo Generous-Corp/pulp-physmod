@@ -31,10 +31,12 @@ APP_DIRS = {
 }
 
 
-def run_gate(name: str, command: list[str], cwd: pathlib.Path) -> dict[str, Any]:
+def run_gate(name: str, command: list[str], cwd: pathlib.Path, *,
+             timeout: int | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
     started = time.monotonic()
     try:
-        proc = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
+        proc = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False,
+                              timeout=timeout, env=env)
         result: dict[str, Any] = {
             "name": name,
             "command": command,
@@ -44,7 +46,7 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path) -> dict[str, Any]
             "stderr": proc.stderr[-4000:],
             "status": "pass" if proc.returncode == 0 else "fail",
         }
-    except OSError as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         result = {
             "name": name,
             "command": command,
@@ -55,6 +57,23 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path) -> dict[str, Any]
             "status": "fail",
         }
     return result
+
+
+def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
+    name = "bowed-string-au-editor"
+    source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au_editor.m")
+    component = component.resolve()
+    with tempfile.TemporaryDirectory(prefix="physmod-au-editor.") as directory:
+        probe = pathlib.Path(directory) / "probe"
+        compiled = run_gate(name, ["xcrun", "clang", "-fobjc-arc", str(source),
+                                   "-framework", "Cocoa", "-framework", "AudioUnit",
+                                   "-framework", "AudioToolbox", "-o", str(probe)],
+                            pathlib.Path(directory), timeout=30)
+        if compiled["status"] != "pass":
+            return compiled
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("DYLD_", "PULP_"))}
+        return run_gate(name, [str(probe), str(component)], pathlib.Path("/"), timeout=30, env=env)
 
 
 def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
@@ -425,6 +444,8 @@ def main() -> int:
         gates.append(artifact_gate(build))
     if args.verify_standalone or args.standalone_only:
         gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
+    if args.verify_standalone and not args.standalone_only:
+        gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
     if args.design_file:
         gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:
