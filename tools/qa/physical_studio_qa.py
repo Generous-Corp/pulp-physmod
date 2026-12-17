@@ -14,6 +14,7 @@ import tempfile
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -239,6 +240,20 @@ def payload_manifest(root, *, omit_finder_metadata=False):
     return files
 
 
+def expected_vellum_libraries(contents: pathlib.Path, manifest: dict[str, list[str]]) -> set[str]:
+    frameworks = pathlib.PurePosixPath("Contents/Frameworks")
+    providers = [
+        pathlib.PurePosixPath(path).name for path, entry in manifest.items()
+        if entry[0] == "file" and pathlib.PurePosixPath(path).parent == frameworks
+        and re.fullmatch(r"libvellum-skia-dawn-provider(?:-[0-9a-f]{12})?\.dylib",
+                         pathlib.PurePosixPath(path).name)
+    ]
+    if len(providers) != 1:
+        raise ValueError("Expected one packaged Vellum Skia/Dawn provider")
+    return {str(contents / "Frameworks" / name)
+            for name in ("libvellum-authoring.dylib", "libvellum-gpu.dylib", providers[0])}
+
+
 def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                           extracted_apps: dict[str, pathlib.Path] | None = None,
                           require_library_trace: bool = False) -> list[dict[str, Any]]:
@@ -310,8 +325,7 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                 loaded = {line.rpartition("> ")[2] for line in
                           (run_path / "verify.log").read_text(errors="replace").splitlines()
                           if line.startswith("dyld[") and "/libvellum-" in line and line.endswith(".dylib")}
-                expected = {str(contents / "Frameworks" / f"libvellum-{stem}.dylib")
-                            for stem in ("authoring", "gpu", "skia-dawn-provider")}
+                expected = expected_vellum_libraries(contents, result["bundle_manifest"])
                 result["loaded_vellum_libraries"] = sorted(loaded)
                 if (loaded or require_library_trace) and loaded != expected:
                     result["reason"] = "Expected package-local Vellum library loads"
@@ -319,7 +333,7 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                     result["status"] = "pass"
             else:
                 result["status"] = "pass"
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             result["reason"] = str(error)
     return gates
 
