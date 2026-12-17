@@ -157,6 +157,9 @@ similarity to a reference. Use the listening page to judge tone and realism. Use
 to see the track labels during playback.
 Pass `--both` to generate one entry page with named buttons and a link to
 switch directly to the blind test. The blind page links back to labeled A/B.
+Use `--both --no-reference-repeat` when only one independent reference take is
+available. The blind page shuffles the candidate tracks and keeps the labeled
+reference available in similarity mode. No hidden reference control is added.
 
 Choose the closest take in each row, then use **Export choices** to save a
 local JSON ballot. The ballot records the matrix digest, any sweep anchor,

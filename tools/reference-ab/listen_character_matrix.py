@@ -40,8 +40,10 @@ def sweep_key(row, note):
     return control, note, row.get('velocity')
 
 
-def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False, raw_levels=False):
+def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False, raw_levels=False,
+                  reference_repeat=True):
     """Match the sustain at one step per sweep, then keep its gain at every step."""
+    include_repeat = not named and reference_repeat
     groups = {}
     for index, row in enumerate(rows, 1):
         key = sweep_key(row, row['note']) if anchor is not None and 'sweep' in row else index
@@ -53,7 +55,8 @@ def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False, ra
         first = group[0][1]
         order = list(first['candidates'])
         if not named:
-            order.append(None)
+            if include_repeat:
+                order.append(None)
             random.shuffle(order)
         anchor_index = group[0][0]
         if isinstance(key, tuple):
@@ -67,10 +70,11 @@ def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False, ra
         clips, takes, gains = {}, {}, {}
         for index, row in group:
             refs = row['reference']
-            required_refs = 1 if named else 2
+            required_refs = 2 if include_repeat else 1
             if len(set(refs)) < required_refs or not row['candidates']:
                 raise ValueError(f'Row {index} needs {required_refs} distinct reference take(s) and a candidate')
-            reference, repeat = (refs[0], None) if named else random.sample(list(dict.fromkeys(refs)), 2)
+            reference, repeat = (random.sample(list(dict.fromkeys(refs)), 2)
+                                 if include_repeat else (refs[0], None))
             latency = row.get('reference_latency', 0)
             label = str(row.get('reference_label') or 'Reference')
             choices = [(label, reference, latency, False)]
@@ -118,7 +122,11 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--named', action='store_true', help='Show the track names for a direct A/B comparison')
     modes.add_argument('--both', action='store_true', help='Link the labeled and blind pages in one output folder')
+    parser.add_argument('--no-reference-repeat', action='store_true',
+                        help='Hide candidate labels without reserving a second reference take as a control')
     args = parser.parse_args()
+    if args.named and args.no_reference_repeat:
+        parser.error('--no-reference-repeat applies to blind comparisons')
     requested_frames = args.hold_seconds * 48000
     if not isfinite(requested_frames) or requested_frames < 3:
         parser.error('Hold duration must be finite and cover at least three samples')
@@ -175,7 +183,8 @@ audio { position: sticky; top: .5rem; width: 100%; }
     group_ids, reveal_groups = {}, {}
     for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at,
                                                        random, hold_frames, named=named,
-                                                       raw_levels=args.raw_levels):
+                                                       raw_levels=args.raw_levels,
+                                                       reference_repeat=not args.no_reference_repeat):
         reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
         page_body = []
         heading = escape(str(row['name']))
@@ -206,6 +215,7 @@ audio { position: sticky; top: .5rem; width: 100%; }
     metadata = dict(named=named, judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
                     hold_frames=hold_frames, raw_levels=args.raw_levels,
                     sweep_anchor=args.match_sweep_at,
+                    reference_repeat=not named and not args.no_reference_repeat,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
                     take_order=[mappings[index] for index in range(1, len(rows) + 1)])
     page.append('<script type="application/json" id="session">'
@@ -217,7 +227,8 @@ const session = JSON.parse(document.querySelector('#session').textContent);
 document.querySelector('#instructions').textContent = session.named
   ? 'Select a named track to compare it with the reference.'
   : (session.judgment === 'similarity'
-  ? 'Play the reference and pick the closest take in each row. One hidden take is another reference recording. '
+  ? 'Play the reference and pick the closest take in each row. '
+      + (session.reference_repeat ? 'One hidden take is another reference recording. ' : '')
   : 'Listen to the numbered takes and pick the one that sounds most like a real instrument. ')
   + 'Export your choices before revealing the labels.';
 const sections = [...document.querySelectorAll('section')];
