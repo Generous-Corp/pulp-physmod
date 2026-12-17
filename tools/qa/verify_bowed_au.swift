@@ -1,5 +1,5 @@
-// Offline smoke test for BowedString AUv2 without opening an audio device.
-// swift tools/qa/verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path]
+// Offline AUv2 instrument smoke test without opening an audio device.
+// swift tools/qa/verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path|--component component-path]
 import AVFoundation
 import Foundation
 import MachO
@@ -16,9 +16,10 @@ func code(_ value: String) -> UInt32 {
 let arguments = Array(CommandLine.arguments.dropFirst())
 let section = arguments.first == "--section"
 let solo = arguments.first == "--solo"
+let component = arguments.first == "--component"
 guard arguments.isEmpty || arguments == ["--preview"] ||
-      (section && arguments.count <= 2) || (solo && arguments.count == 2) else {
-    fail("Usage: swift verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path]")
+      (section && arguments.count <= 2) || ((solo || component) && arguments.count == 2) else {
+    fail("Usage: swift verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path|--component component-path]")
 }
 let noteOption = ProcessInfo.processInfo.environment["PHYSMOD_AU_NOTE"] ?? "57"
 guard let note = UInt8(noteOption), note <= 127 else {
@@ -30,29 +31,36 @@ let bowPosition = ProcessInfo.processInfo.environment["PHYSMOD_AU_BOW_POSITION"]
     }
     return position
 }
+if component && bowPosition != nil {
+    fail("PHYSMOD_AU_BOW_POSITION requires a BowedString mode")
+}
 let preview = arguments == ["--preview"]
 let executable = section ? "CelloSectionPreview" : "BowedString"
 let expectedName = preview ? "BowedString Preview" : executable
-let requestedBinary: URL? = arguments.count == 2
-    ? URL(fileURLWithPath: arguments[1]).appendingPathComponent("Contents/MacOS/\(executable)")
-        .resolvingSymlinksInPath()
+let requestedBundle: Bundle? = arguments.count == 2
+    ? Bundle(url: URL(fileURLWithPath: arguments[1]).resolvingSymlinksInPath())
     : nil
+let requestedBinary = requestedBundle?.executableURL?.resolvingSymlinksInPath()
+if arguments.count == 2 && requestedBinary == nil {
+    fail("Missing component executable: \(arguments[1])")
+}
 var descriptor = AudioComponentDescription(
     componentType: kAudioUnitType_MusicDevice,
     componentSubType: code(section ? "PCsp" : (preview ? "PBpv" : "PBoS")),
     componentManufacturer: code("Pulp"), componentFlags: 0, componentFlagsMask: 0)
 
 if let binary = requestedBinary {
-    let componentURL = binary.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    guard let bundle = Bundle(url: componentURL),
+    guard let bundle = requestedBundle,
           let components = bundle.object(forInfoDictionaryKey: "AudioComponents") as? [[String: Any]],
           components.count == 1, let info = components.first,
-          info["type"] as? String == "aumu", info["subtype"] as? String == (section ? "PCsp" : "PBoS"),
-          info["manufacturer"] as? String == "Pulp",
+          info["type"] as? String == "aumu",
+          let subtype = info["subtype"] as? String, subtype.utf8.count == 4,
+          let manufacturer = info["manufacturer"] as? String, manufacturer.utf8.count == 4,
+          component || (subtype == (section ? "PCsp" : "PBoS") && manufacturer == "Pulp"),
           let name = info["name"] as? String,
           let version = info["version"] as? UInt32,
           let factoryName = info["factoryFunction"] as? String else {
-        fail("Invalid \(expectedName) component metadata: \(componentURL.path)")
+        fail("Invalid instrument component metadata: \(binary.path)")
     }
     guard let image = dlopen(binary.path, RTLD_NOW | RTLD_LOCAL) else {
         fail("Could not load requested AU: \(String(cString: dlerror()))")
@@ -61,23 +69,27 @@ if let binary = requestedBinary {
     // Register an alternate subtype for this process so the installed preview
     // cannot be selected through the same four-character registration code.
     descriptor.componentSubType = code(section ? "PCqa" : "PBqa")
+    descriptor.componentManufacturer = code(manufacturer)
     let factory = unsafeBitCast(symbol, to: AudioComponentFactoryFunction.self)
-    _ = AudioComponentRegister(&descriptor, name as CFString, version, factory)
+    guard AudioComponentRegister(&descriptor, name as CFString, version, factory) != nil else {
+        fail("Could not register requested AU: \(binary.path)")
+    }
 }
 
 func render(_ synth: AVAudioUnitMIDIInstrument) throws {
-    guard synth.name == expectedName, synth.manufacturerName == "Pulp" else {
+    guard component || (synth.name == expectedName && synth.manufacturerName == "Pulp") else {
         fail("Unexpected instrument: \(synth.manufacturerName) \(synth.name)")
     }
     let images = (0..<_dyld_image_count()).compactMap { index -> String? in
         guard let name = _dyld_get_image_name(index) else { return nil }
         return String(cString: name)
-    }.filter { $0.hasSuffix("/\(expectedName).component/Contents/MacOS/\(executable)") }
-    guard images.count == 1 else { fail("Cannot identify a unique loaded AU binary: \(images)") }
-    if let binary = requestedBinary,
-       URL(fileURLWithPath: images[0]).resolvingSymlinksInPath() != binary {
-        fail("Loaded AU differs from requested binary: \(images[0])")
+    }.filter { image in
+        if let binary = requestedBinary {
+            return URL(fileURLWithPath: image).resolvingSymlinksInPath() == binary
+        }
+        return image.hasSuffix("/\(expectedName).component/Contents/MacOS/\(executable)")
     }
+    guard images.count == 1 else { fail("Cannot identify a unique loaded AU binary: \(images)") }
     print("Loaded \(images[0])")
     let engine = AVAudioEngine()
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
@@ -130,7 +142,12 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     }
     let rms = sqrt(sustainEnergy / (100 * 512 * 2))
     print("\(synth.name) v\(synth.version) 48 kHz MIDI \(note): sustain RMS \(rms), pre/note/release/tail peaks \(peaks)")
-    guard peaks[0] < 0.001, rms > 0.001, peaks.max()! < 1, peaks[3] < 0.001 else {
+    guard peaks[0] < 0.001, peaks.allSatisfy({ $0 < 1 }) else {
+        fail("Expected a quiet start and no clipping")
+    }
+    if component {
+        guard peaks[1] > 0.001 else { fail("The MIDI note rendered silence") }
+    } else if rms <= 0.001 || peaks[3] >= 0.001 {
         fail("Expected quiet start, sustained note without clipping and quiet tail")
     }
 }
