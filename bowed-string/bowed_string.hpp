@@ -237,11 +237,12 @@ public:
 
     // Each player changes bow speed at slightly different times. Interpolate
     // between targets in sample time, independent of the host buffer size.
-    void begin_stroke_motion(std::uint32_t seed, double depth = 0.0) noexcept {
+    void begin_stroke_motion(std::uint32_t seed, double depth = 0.0, double delay_seconds = 0.0) noexcept {
         motion_depth_ = depth;
         motion_seed_ = seed;
         motion_ = 0;
-        motion_left_ = 0;
+        motion_step_ = 0;
+        motion_left_ = static_cast<int>(sample_rate_ * delay_seconds);
     }
 
     void set_low_body_mode(double frequency, double amount, double direct_reduction = 0.68) noexcept {

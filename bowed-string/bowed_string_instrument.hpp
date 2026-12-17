@@ -894,12 +894,15 @@ private:
         voices_[idx].set_bow_velocity(speed);
         voices_[idx].set_decay(current_decay_);
         const bool viola_section = active_profile_ == BowedStringProfile::viola_section;
-        if (active_profile_ == BowedStringProfile::cello_section || viola_section) {
-            const double motion_depth = viola_section ? 0.012 : 0.0;
+        const bool violin_section = active_profile_ == BowedStringProfile::violin_section;
+        if (active_profile_ == BowedStringProfile::cello_section || viola_section || violin_section) {
+            const double motion_depth = violin_section ? 0.018 : viola_section ? 0.012 : 0.0;
+            // Leave the initial Violin contact to the attack and bow-change controls.
+            const double motion_delay = violin_section ? 0.12 : 0.0;
             const auto stroke = static_cast<std::uint32_t>(ages_[idx]) * 0x9e3779b9u;
-            voices_[idx].begin_stroke_motion((stroke ^ 0x6134e521u) | 1u, motion_depth);
-            side_voices_[0][idx].begin_stroke_motion((stroke ^ 0x85ebca6bu) | 1u, motion_depth);
-            side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u, motion_depth);
+            voices_[idx].begin_stroke_motion((stroke ^ 0x6134e521u) | 1u, motion_depth, motion_delay);
+            side_voices_[0][idx].begin_stroke_motion((stroke ^ 0x85ebca6bu) | 1u, motion_depth, motion_delay);
+            side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u, motion_depth, motion_delay);
         }
         const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
         // Around open G, give the pickup more time to radiate the initial
