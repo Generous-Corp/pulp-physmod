@@ -281,6 +281,8 @@ public:
         // Trapezoidal state-variable filter for a violin body mode.
         body_g_ = static_cast<float>(std::tan(std::numbers::pi * 445.0 / sample_rate_));
         body_norm_ = 1.0f / (1.0f + body_g_ * (body_g_ + 0.08f));
+        violin_stop_g_ = static_cast<float>(std::tan(std::numbers::pi * 220.0 / sample_rate_));
+        violin_stop_norm_ = 1.0f / (1.0f + violin_stop_g_ * (violin_stop_g_ + 0.18f));
         cello_g_ = static_cast<float>(std::tan(std::numbers::pi * 116.0 / sample_rate_));
         cello_norm_ = 1.0f / (1.0f + cello_g_ * (cello_g_ + 0.27f));
         pickup_dc_ = static_cast<float>(-std::expm1(-2.0 * std::numbers::pi * 18.0 / sample_rate_));
@@ -360,6 +362,11 @@ public:
         const double attack = state().get_value(kBowAttack);
         const double force = state().get_value(kBowForce) / 100.0;
         position_ = state().get_value(kBowPosition) / 100.0;
+        // At positions with weaker coupling to the fundamental, fade out the
+        // body cancellation to keep the played pitch present through the sweep.
+        const auto offset = static_cast<float>((position_ - 0.19) / 0.085);
+        const float span = std::max(0.0f, 1.0f - offset * offset);
+        violin_stop_depth_ = playing_style_ == BowPlayingStyle::pizzicato ? 0.0f : 0.82f * span * span;
         cello_pressure_ = static_cast<float>(force);
         glide_samples_ = static_cast<int>(state().get_value(kBowPortamento) * sample_rate_ / 1000.0);
         const double vibrato_depth = state().get_value(kBowVibrato) / 100.0;
@@ -760,7 +767,14 @@ private:
             stages[3] = 2.0f * low - stages[3];
             const float resonance = 1.3f + 1.8f * expression_gain_;
             const float output = stages[1] + resonance * (0.08f * band - stages[1]) / (1.0f + resonance);
-            return std::tanh(output * (1.45f + 0.55f * expression_gain_));
+            const float stopped_band = violin_stop_norm_ *
+                (stages[5] + violin_stop_g_ * (output - stages[6]));
+            const float stopped_low = stages[6] + violin_stop_g_ * stopped_band;
+            stages[5] = 2.0f * stopped_band - stages[5];
+            stages[6] = 2.0f * stopped_low - stages[6];
+            stages[7] += (violin_stop_depth_ - stages[7]) * expression_smoothing_;
+            const float radiated = output - (stages[7] * 0.18f) * stopped_band;
+            return std::tanh(radiated * (1.45f + 0.55f * expression_gain_));
         }
         if (active_profile_ == BowedStringProfile::cello_section) {
             // Remove pickup bias before exciting the low air mode. The contact
@@ -1158,6 +1172,7 @@ private:
     BowedStringProfile active_profile_;
     std::array<float, kNumVoices> bowed_register_gain_{};
     float body_g_ = 0, body_norm_ = 0;
+    float violin_stop_g_ = 0, violin_stop_norm_ = 0, violin_stop_depth_ = 0;
     std::array<BodyChannel, 2> body_channels_{};
     std::array<float, 4> body_controls_{};
     double wolf_phase_ = 0;
