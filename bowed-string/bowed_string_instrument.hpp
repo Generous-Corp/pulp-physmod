@@ -896,7 +896,9 @@ private:
             side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u, motion_depth);
         }
         const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
-        const double projection_rise = cello_section ? 0.050 - 0.024 * lower : 0.0;
+        // Around open G, give the pickup more time to radiate the initial
+        // stroke without lengthening the underlying string's attack.
+        const double projection_rise = cello_section ? 0.050 - 0.024 * lower + 0.025 * open_g : 0.0;
         const double development = cello_section ? 0.165 - 0.035 * open_g : 0.165;
         // Low strings already project strongly away from the bridge.
         // Retain the contact transient near the bridge across all registers.
@@ -910,7 +912,7 @@ private:
             member.set_decay(current_decay_);
             member.set_tremolo(tremolo);
             // Different contact times spread the initial bow transient across the section.
-            const double stroke = development + open_g * (side == 0 ? -0.055 : 0.31);
+            const double stroke = development + open_g * (side == 0 ? -0.055 : 0.12);
             member.bow_on(projection_rise, contact_gain, stroke, 0.025 - 0.015 * lower, side == 0 ? 0.28 * open_g : 0.0);
         }
     }
