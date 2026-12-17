@@ -659,7 +659,13 @@ function resizePlayingStyle(node, delta) {
 
 function layoutPinnedDials(node, model) {
     const template = node.children.find(child => child.id === pinnedDialId);
-    if (!template) return { ...node, children: node.children.map(child => layoutPinnedDials(child, model)) };
+    if (!template) {
+        if (node.children.length === 0) return node;
+        const children = node.children.map(child => layoutPinnedDials(child, model));
+        // Keep unmodified DesignIR nodes eligible for Vellum's retained caches.
+        return children.some((child, index) => child !== node.children[index])
+            ? { ...node, children } : node;
+    }
     const add = node.children.find(child => child.properties?.attributes?.title === 'Add a control from Pro Studio');
     const exhausted = model.pins.length === 3;
     const step = add.properties.layout.x - template.properties.layout.x;
