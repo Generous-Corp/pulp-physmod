@@ -148,8 +148,20 @@ Wood adjusts upper-partial radiation. Resonance changes the level of a
 profile-dependent body band, and Wolf Tone changes beating in a narrow band
 near the body mode. The wolf effect approximates the audible beating without
 feeding the body back into the string waveguide. The authored defaults leave the
-existing voicings neutral. `--verify-bow-controls` checks audio response and
-Easy-mode pinning for all four controls.
+existing voicings neutral.
+
+Pro Studio groups the adjustable settings into Bow, Strings, Body and Space.
+Pin individual settings to Easy when they belong in the performance view.
+Run the standalone executable with `--verify-bow-controls <evidence-directory>`
+to set all 22 sliders through the imported UI and render each at 15%, 85%
+and 15% again. The check requires a reproducible low take, a changed high take
+and a working Easy-mode pinned dial for every slider. It also checks that
+stereo width affects side energy and that increasing String damping shortens
+release. The evidence directory contains WAVs and screenshots for each take.
+
+When evaluating the range by ear, use the part of the note the control acts
+on. Finger Noise is a short note-on transient, String damping is most apparent
+after note-off, and Early Reflections and Tail require Room to be enabled.
 
 For section audio comparisons, run the packaged executable with
 `--render-section-ab "$proof/section-audio"`. This mounts the editor
