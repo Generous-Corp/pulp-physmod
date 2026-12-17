@@ -1370,6 +1370,11 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             render(750);
             if (pluck_peak <= 0.001f || render(16) >= 0.001f)
                 throw std::runtime_error("Fingerboard pizzicato did not sound and decay");
+            // The pluck animation has its own clock, independent of the offline
+            // audio blocks. Check that it settles before testing other views.
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.55]];
+            if (capture("pizzicato-settled.png") != pluck_idle)
+                throw std::runtime_error("Fingerboard pizzicato did not restore the resting strings");
             click(1211, 26);
             const auto initial_slider = capture("pro-position-before.png");
             // Start inside the painted thumb so decorative descendants cannot
