@@ -68,7 +68,8 @@ checkout are supplied:
 PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk
 
 # signed + notarized (installs on any Mac):
-PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk \
+PULP_REPO=/path/to/pulp tools/package.sh --verified-build "$build" \
+  --receipt "$receipt" --out "$package" \
   --sign-app <Developer ID Application hash> \
   --sign-installer <Developer ID Installer hash> --notarize
 ```
