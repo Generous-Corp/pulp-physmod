@@ -49,17 +49,17 @@ def compare(left, right, frames):
 
 def summarize(matches, repeat, centers):
     summary = {}
-    for phase in repeat[0]:
+    for phase in matches[0]:
         def values(group, key):
             return np.asarray([match[phase][key] for match in group])
 
-        baseline = values(repeat, 'bands').mean(axis=0)
-        gaps = baseline - values(matches, 'bands').mean(axis=0)
+        candidate_bands = values(matches, 'bands').mean(axis=0)
+        gaps = values(repeat, 'bands').mean(axis=0) - candidate_bands if repeat else None
         directions = np.median(values(matches, 'delta_db'), axis=0)
         summary[phase] = {
-            'reference_repeat_mean': float(values(repeat, 'similarity').mean()),
+            'reference_repeat_mean': float(values(repeat, 'similarity').mean()) if repeat else None,
             'candidate_mean': float(values(matches, 'similarity').mean()),
-            'largest_gaps': [
+            'largest_gaps': None if gaps is None else [
                 dict(center_hz=float(centers[i]), gap=float(gaps[i]), median_delta_db=float(directions[i]))
                 for i in np.argsort(-gaps)[:3] if gaps[i] > 0
             ],
@@ -71,9 +71,15 @@ def analyze(row, base, hold_frames=72000, phases=None):
     window = AnalysisWindow(RATE, .25)
     builder = GammatoneSpectrogramBuilder(32, 50.)
     paths = [(base / p).resolve() for p in row['reference']]
-    if len(set(paths)) < 2 or len(set(paths)) != len(paths) or not row['candidates']:
-        raise ValueError('Expected at least two distinct reference paths and at least one candidate')
-    refs, hashes = zip(*(features(p, row.get('reference_latency', 0), builder, window, hold_frames) for p in paths))
+    if not paths or len(set(paths)) != len(paths) or not row['candidates']:
+        raise ValueError('Expected distinct reference paths and at least one candidate')
+    references = {}
+    hashes = []
+    for path in paths:
+        reference, digest = features(path, row.get('reference_latency', 0), builder, window, hold_frames)
+        hashes.append(digest)
+        references.setdefault(digest, reference)
+    refs = list(references.values())
     frames = phase_frames(refs[0], window, phases)
     repeat = [compare(a, b, frames) for i, a in enumerate(refs) for b in refs[i+1:]]
     results = {}
@@ -82,7 +88,8 @@ def analyze(row, base, hold_frames=72000, phases=None):
         matches = [compare(ref, take, frames) for ref in refs]
         results[label] = dict(sha256=digest, comparisons=matches,
                               summary=summarize(matches, repeat, refs[0].center_freq_bands))
-    return dict(name=row['name'], reference_sha256=hashes, repeat=repeat, candidates=results,
+    return dict(name=row['name'], reference_sha256=hashes, distinct_reference_count=len(refs),
+                repeat=repeat, candidates=results,
                 centers_hz=refs[0].center_freq_bands.tolist())
 
 

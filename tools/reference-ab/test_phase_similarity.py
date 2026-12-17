@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from phase_similarity import AnalysisWindow, GammatoneSpectrogramBuilder, RATE, compare, features, phase_frames
+from phase_similarity import AnalysisWindow, GammatoneSpectrogramBuilder, RATE, analyze, compare, features, phase_frames
 
 
 class PhaseComparison(unittest.TestCase):
@@ -37,6 +37,30 @@ class PhaseComparison(unittest.TestCase):
                 self.assertAlmostEqual(result[phase]['similarity'], 1., places=5)
             with self.assertRaises(ValueError):
                 signal(np.zeros_like(tone))
+
+
+    def test_byte_identical_reference_files_count_as_one_take(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            time = np.arange(RATE * 3) / RATE
+            tone = .1 * np.sin(2 * np.pi * 195 * time)
+            sf.write(base / 'reference.wav', np.column_stack([tone, tone]), RATE, subtype='FLOAT')
+            (base / 'repeat.wav').write_bytes((base / 'reference.wav').read_bytes())
+            row = {
+                'name': 'Deterministic source',
+                'reference': ['reference.wav', 'repeat.wav'],
+                'candidates': {'same': 'reference.wav'},
+            }
+            report = analyze(row, base)
+            self.assertEqual(report['distinct_reference_count'], 1)
+            self.assertEqual(report['reference_sha256'][0], report['reference_sha256'][1])
+            self.assertEqual(report['repeat'], [])
+            candidate = report['candidates']['same']
+            self.assertEqual(len(candidate['comparisons']), 1)
+            for phase in candidate['summary'].values():
+                self.assertIsNone(phase['reference_repeat_mean'])
+                self.assertIsNone(phase['largest_gaps'])
+                self.assertAlmostEqual(phase['candidate_mean'], 1., places=5)
 
 
 if __name__ == '__main__':

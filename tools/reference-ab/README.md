@@ -170,8 +170,10 @@ with fixed windows. It compares the first 280 ms, sustain from 500 to 1400 ms,
 and release from 1500 to 2400 ms. All takes use the matrix latency offsets and
 matched sustained mono levels. Pass the same `--hold-seconds` to the renderer,
 listening page, and phase report for longer notes. Two distinct reference
-takes supply one repeat comparison. Additional takes give a better estimate of
-the reference’s own variability. Check stereo width separately.
+takes supply one repeat comparison. Byte-identical files count as one take,
+and the report preserves their hashes. A single distinct take still supports
+candidate comparison. Its repeat-based numbers are null. Check stereo width
+separately.
 
 Each phase reports the average similarity of reference repeats and the average
 candidate similarity against those references. Positive gaps indicate lower
