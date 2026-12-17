@@ -76,7 +76,8 @@ def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
             stat = executable.stat()
             present.append({"format": fmt, "instrument": instrument,
                             "bundle": str(bundle), "executable_bytes": stat.st_size,
-                            "executable_inode": stat.st_ino})
+                            "executable_inode": stat.st_ino,
+                            "bundle_manifest": payload_manifest(bundle, omit_finder_metadata=True)})
     app_dirs = {**APP_DIRS, **wind}
     for instrument, directory in app_dirs.items():
         bundle = build / directory / f"{instrument}.app"

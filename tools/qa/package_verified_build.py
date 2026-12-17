@@ -47,6 +47,17 @@ def verify_package_payload(package, staged_root, expanded):
     return extracted_apps
 
 
+def require_verified_plugins(gate, plugins):
+    if not gate or gate.get('status') != 'pass':
+        raise ValueError('Signing requires a passing plug-in artifact receipt')
+    manifests = {item['bundle']: item.get('bundle_manifest')
+                 for item in gate['present'] if item['format'] != 'standalone'}
+    for plugin in plugins:
+        bundle = plugin['bundle']
+        if not manifests.get(bundle) or manifests[bundle] != plugin['bundle_manifest']:
+            raise ValueError(f'Plug-in changed after verification or lacks a manifest: {bundle}')
+
+
 def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
     pulp = os.environ.get('PULP_REPO')
     if not pulp:
@@ -109,6 +120,9 @@ def main():
     if {(item['format'], item['instrument']) for item in plugins} != expected:
         raise ValueError('Build is missing one or more expected plug-in bundles')
 
+    if signing:
+        require_verified_plugins(gates.get('plugin-artifacts'), plugins)
+
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -153,6 +167,8 @@ def main():
             source = Path(item['bundle'])
             target = root/'Library/Audio/Plug-Ins'/destinations[item['format']]/source.name
             subprocess.run(['ditto', '--norsrc', str(source), str(target)], check=True)
+            if payload_manifest(target, omit_finder_metadata=True) != item['bundle_manifest']:
+                raise ValueError(f'Staged copy differs from checked plug-in: {source.name}')
         subprocess.run(['xattr', '-rc', str(root)], check=True)
         if signing:
             package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)
