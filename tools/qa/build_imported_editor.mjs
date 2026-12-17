@@ -989,14 +989,16 @@ try {
         await writeFile(output + '.binding-overlays.json', JSON.stringify(overlays, null, 2) + '\n');
     }
     let seed = snapshot;
-    if (!percussion && !kit && !trumpet && !piano && !modal) {
+    if (piano || (!percussion && !kit && !trumpet && !modal)) {
         const { protocol, state } = JSON.parse(snapshot);
         seed = JSON.stringify({
             protocol,
             kind: 'model-seed',
-            application_id: state.application_id,
-            application_state_version: state.application_state_version,
-            model: state.model,
+            state: {
+                application_id: state.application_id,
+                application_state_version: state.application_state_version,
+                model: state.model,
+            },
         });
         runtime.restoreStateJSON(seed);
     }

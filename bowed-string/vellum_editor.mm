@@ -192,9 +192,7 @@ private:
         NSString* seed = [studio_bundle() pathForResource:[resource stringByAppendingString:@".snapshot"] ofType:@"json"];
         if (!bundle || !seed) return false;
         auto* snapshot = dictionary([NSData dataWithContentsOfFile:seed], NSJSONReadingMutableContainers);
-        id seed_model = [snapshot[@"kind"] isEqual:@"model-seed"]
-            ? snapshot[@"model"] : snapshot[@"state"][@"model"];
-        auto* model = static_cast<NSMutableDictionary*>(seed_model);
+        auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
         if (![model isKindOfClass:NSMutableDictionary.class]) return false;
         if (profile) {
             const auto index = static_cast<std::size_t>(*profile);
