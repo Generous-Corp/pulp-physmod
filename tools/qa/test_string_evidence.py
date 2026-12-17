@@ -1,9 +1,33 @@
-"""Regression checks for missing picker resources and stale string frames."""
+"""Regression checks for authored string geometry and packaged motion evidence."""
 import tempfile
 import unittest
 from pathlib import Path
 
+from capture_imported_editor import stage_cello_strings
 from physical_studio_qa import STRING_PLATES, STRING_PROFILES, string_evidence
+
+
+class CelloStringGeometryTests(unittest.TestCase):
+    def test_staging_preserves_authored_horizontal_spans(self):
+        heights = (179, 193, 207, 221)
+        shadows = "".join(f'<line x1="152" y1="{y}" x2="590" y2="{y}" stroke-width="2"></line>'
+                          for y in heights)
+        tails = "".join(f'<line x1="590" y1="{y}" x2="652" y2="{y}"></line>' for y in heights)
+        waveform = "vib(150, 588, y, A, i, now)"
+        source = (f'<g filter="url(#blur1)" opacity=".5" stroke="#000">{shadows}</g>\n'
+                  f'{tails}\n<polyline id="string-{{{{s.i}}}}"></polyline>\n'
+                  f'const CELLO = {{ ys: {list(heights)}, notes: [57, 50, 43, 36] }};\n'
+                  f'{waveform}')
+
+        staged, geometry = stage_cello_strings(source)
+
+        self.assertIn(waveform, staged)
+        self.assertNotIn(shadows, staged)
+        self.assertIn("filter:drop-shadow(", staged)
+        self.assertEqual([(s["nutY"], s["bridgeY"]) for s in geometry["strings"]],
+                         [(y, y) for y in heights])
+        for y in heights:
+            self.assertIn(f'<line x1="588" y1="{y}" x2="652" y2="{y}">', staged)
 
 
 class StringEvidenceTests(unittest.TestCase):

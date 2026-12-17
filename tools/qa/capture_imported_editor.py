@@ -506,24 +506,26 @@ def stage_cello_strings(html):
         shadow_target,
         '<polyline style="filter:drop-shadow(2px 4px 1.1px rgba(0,0,0,.5))" id="string-{{s.i}}"',
     )
-    nut_x, bridge_x = 150, 588
+    pitch = re.search(r"^const CELLO = \{ ys: (\[[^\n]+?\]), notes: (\[[^\n]+?\]) \};$",
+                      html, re.MULTILINE)
+    span = re.search(r"\bvib\((\d+), (\d+), y, A, i, now\)", html)
+    if not pitch or not span:
+        raise ValueError("Missing authored Cello string geometry")
+    string_ys, notes = (json.loads(value) for value in pitch.groups())
+    if len(string_ys) != 4 or len(notes) != 4:
+        raise ValueError("Expected four authored Cello strings and pitches")
+    nut_x, bridge_x = map(int, span.groups())
     strings = [
-        {"nutX": nut_x, "nutY": nut_y, "bridgeX": bridge_x, "bridgeY": bridge_y, "note": note}
-        for nut_y, bridge_y, note in zip((183, 194, 206, 217), (179, 193, 207, 221), (57, 50, 43, 36))
+        {"nutX": nut_x, "nutY": y, "bridgeX": bridge_x, "bridgeY": y, "note": note}
+        for y, note in zip(string_ys, notes, strict=True)
     ]
-    # The Cello drawing has a narrower nut than bridge. Anchor the
-    # playable span inside the nut and join it to the fixed tail segments.
+    # Join the moving span to the static tail at the authored string heights.
     for string in strings:
         y = string["bridgeY"]
         tail = f'<line x1="590" y1="{y}" x2="652" y2="{y}"'
         if html.count(tail) != 1:
             raise ValueError(f"Expected one Cello tail segment at y={y}")
         html = html.replace(tail, tail.replace('x1="590"', f'x1="{bridge_x}"'))
-    waveform = "vib(150, 588, y, A, i, now)"
-    if html.count(waveform) != 1:
-        raise ValueError("Expected one Cello waveform template")
-    nut_ys = [string["nutY"] for string in strings]
-    html = html.replace(waveform, f"vibL({nut_x}, {nut_ys}[i], {bridge_x}, y, A, i, now)")
     return html, {
         "instrument": "cello", "keyboardBase": 36, "range": [36, 76],
         "nut": nut_x, "bridge": bridge_x, "bowMin": 480, "bowMax": 584,

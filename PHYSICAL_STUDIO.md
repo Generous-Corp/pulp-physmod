@@ -139,9 +139,9 @@ the live SVG. Keep the body and the string segments outside the playable span
 in the static artwork. The PMS staging step takes each string's nut and bridge
 coordinates from the plate and checks for one corresponding shadow path before
 trimming the static span. Use those same four coordinates for the resting line,
-vibration endpoints and pointer hit testing. The authored Cello uses a narrower
-nut than bridge, so its staged live spans fan out from the nut and meet the
-fixed tail segments at the bridge. The bundle builder checks the imported
+vibration endpoints and pointer hit testing. The authored Cello uses horizontal
+strings. Staging reads their heights and playable span from the export and joins
+them to the fixed tail segments at the bridge. The bundle builder checks the imported
 endpoints, highlight geometry, and moving shadow in each captured state.
 
 The bowed instrument's Body controls shape the pickup signal before room
