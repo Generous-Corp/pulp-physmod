@@ -76,6 +76,25 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
         return run_gate(name, [str(probe), str(component)], pathlib.Path("/"), timeout=30, env=env)
 
 
+def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:
+    source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au.swift")
+    with tempfile.TemporaryDirectory(prefix="physmod-au-audio.") as directory:
+        probe = pathlib.Path(directory) / "probe"
+        compiled = run_gate("au-audio-probe", ["xcrun", "swiftc", str(source), "-o", str(probe)],
+                            pathlib.Path(directory), timeout=60)
+        if compiled["status"] != "pass":
+            return [compiled]
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("DYLD_", "PULP_", "PHYSMOD_AU_"))}
+        notes = {"BowedString": "48", "PulpKit": "36", "VaDrum": "36"}
+        return [
+            run_gate(f"au-audio-{name}", [str(probe), "--component", str(bundle.resolve())],
+                     pathlib.Path("/"), timeout=35,
+                     env={**env, "PHYSMOD_AU_NOTE": notes.get(name, "60")})
+            for name, bundle in sorted(components.items())
+        ]
+
+
 def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
     missing: list[str] = []
     present: list[dict[str, Any]] = []
