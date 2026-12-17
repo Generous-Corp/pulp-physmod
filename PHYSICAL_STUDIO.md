@@ -153,8 +153,8 @@ existing voicings neutral.
 Pro Studio groups the adjustable settings into Bow, Strings, Body and Space.
 Pin individual settings to Easy when they belong in the performance view.
 Run the standalone executable with `--verify-bow-controls <evidence-directory>`
-to set all 22 sliders through the imported UI and render each at 15%, 85%
-and 15% again. The check requires a reproducible low take, a changed high take
+to click all 22 sliders to 15%, drag each thumb to 85%, and click back to
+15%, rendering a take at each stop. The check requires a reproducible low take, a changed high take
 and a working Easy-mode pinned dial for every slider. It also checks that
 stereo width affects side energy and that increasing String damping shortens
 release. The evidence directory contains WAVs and screenshots for each take.

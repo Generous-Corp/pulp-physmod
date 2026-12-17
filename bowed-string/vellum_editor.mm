@@ -1052,7 +1052,16 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     std::vector<float> baseline;
                     double low_damping_release_ratio = 0;
                     for (int take = 0; take < 3; ++take) {
-                        set(take == 1 ? 0.85f : 0.15f);
+                        if (take == 1) {
+                            pointer(PointerPhase::down, c.x + 279 * 0.15f, c.y);
+                            pointer(PointerPhase::move, c.x + 279 * 0.85f, c.y);
+                            const float dragged = slider_value();
+                            pointer(PointerPhase::up, c.x + 279 * 0.85f, c.y);
+                            if (std::abs(dragged - 0.85f) > 0.005f)
+                                throw std::runtime_error(std::string("Pro Studio thumb did not drag: ") + c.name);
+                        } else {
+                            set(0.15f);
+                        }
                         processor->prepare(prepare);
                         audio::AudioFileData samples;
                         samples.sample_rate = 48000;
