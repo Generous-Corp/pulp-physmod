@@ -1419,6 +1419,34 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.55]];
             if (capture("pizzicato-settled.png") != pluck_idle)
                 throw std::runtime_error("Fingerboard pizzicato did not restore the resting strings");
+            // The captured Cello viewBox spaces its strings 14 units apart,
+            // scaled by the 480-point stage height over the 400-unit viewBox.
+            constexpr float cello_string_spacing = 14.0f * 480.0f / 400.0f;
+            constexpr std::array cello_string_notes{57, 50, 43, 36};
+            for (std::size_t string = 0; string < cello_string_notes.size(); ++string) {
+                const float y = cello_pluck_y + cello_string_spacing * static_cast<float>(string);
+                for (int tap = 1; tap <= 2; ++tap) {
+                    click(cello_pluck_x, y);
+                    const int note = cello_string_notes[string];
+                    const auto context = " for Cello string MIDI " + std::to_string(note) +
+                        ", tap " + std::to_string(tap);
+                    if (std::any_of(cello_string_notes.begin(), cello_string_notes.end(),
+                                    [&](int string_note) { return editor.note_held(string_note); }))
+                        throw std::runtime_error("Fingerboard tap held a bow note" + context);
+                    const float peak = render(100);
+                    if (peak <= 0.001f)
+                        throw std::runtime_error("Fingerboard tap did not sound" + context);
+                    render(750);
+                    if (render(16) >= 0.001f)
+                        throw std::runtime_error("Fingerboard tap did not decay" + context);
+                    std::cout << "Fingerboard MIDI target " << note << " tap " << tap << " peak " << peak << '\n';
+                }
+            }
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.55]];
+            click(cello_pluck_x, cello_pluck_y - 60);
+            if (render(100) >= 0.001f || capture("pizzicato-miss.png") != pluck_idle)
+                throw std::runtime_error("A click above the strings triggered pizzicato");
+
             click(1211, 26);
             const auto initial_slider = capture("pro-position-before.png");
             // Start inside the painted thumb so decorative descendants cannot
