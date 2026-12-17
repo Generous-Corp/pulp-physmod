@@ -988,7 +988,19 @@ try {
         assert.equal(incomplete.length, 0, `Incomplete browser gesture coverage: ${incomplete.join(', ')}`);
         await writeFile(output + '.binding-overlays.json', JSON.stringify(overlays, null, 2) + '\n');
     }
-    await writeFile(bundle + '.snapshot.json', snapshot);
+    let seed = snapshot;
+    if (!percussion && !kit && !trumpet && !piano && !modal) {
+        const { protocol, state } = JSON.parse(snapshot);
+        seed = JSON.stringify({
+            protocol,
+            kind: 'model-seed',
+            application_id: state.application_id,
+            application_state_version: state.application_state_version,
+            model: state.model,
+        });
+        runtime.restoreStateJSON(seed);
+    }
+    await writeFile(bundle + '.snapshot.json', seed);
     for (const suffix of ['', '.map', '.snapshot.json', '.images.json']) {
         try {
             await cp(bundle + suffix, output + suffix);

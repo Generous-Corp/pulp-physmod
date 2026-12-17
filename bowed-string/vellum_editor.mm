@@ -192,7 +192,9 @@ private:
         NSString* seed = [studio_bundle() pathForResource:[resource stringByAppendingString:@".snapshot"] ofType:@"json"];
         if (!bundle || !seed) return false;
         auto* snapshot = dictionary([NSData dataWithContentsOfFile:seed], NSJSONReadingMutableContainers);
-        auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
+        id seed_model = [snapshot[@"kind"] isEqual:@"model-seed"]
+            ? snapshot[@"model"] : snapshot[@"state"][@"model"];
+        auto* model = static_cast<NSMutableDictionary*>(seed_model);
         if (![model isKindOfClass:NSMutableDictionary.class]) return false;
         if (profile) {
             const auto index = static_cast<std::size_t>(*profile);
@@ -1520,7 +1522,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 for (const auto profile : profiles) {
                     const auto voicing = bowed_string_voicing(profile);
                     if (!editor.verify_picker_selection(profile))
-                        throw std::runtime_error("Instrument picker could not mount the imported profile");
+                        throw std::runtime_error(std::string("Instrument picker could not mount ") + voicing.id);
                     state::StateStore defaults;
                     BowedStringInstrument(profile).define_parameters(defaults);
                     for (state::ParamID id = 0; id <= kBowWolf; ++id) {
