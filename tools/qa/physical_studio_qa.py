@@ -329,7 +329,7 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
             result["bundle_manifest"] = payload_manifest(app, omit_finder_metadata=True)
             with (run_path / "verify.log").open("w") as log:
                 proc = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env,
-                                      timeout=180 if name == "Woodwind" else 120)
+                                      timeout=180 if variants else 120)
             result["exit_code"] = proc.returncode
             if not proc.returncode and name == "BowedString":
                 try:
