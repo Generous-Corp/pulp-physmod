@@ -711,8 +711,21 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             };
             slices.push_back({name, micros(start - trace_epoch), micros(Clock::now() - start)});
         };
+        const auto write_interaction_trace = [&] {
+            std::ofstream timing(output / "perfetto-interaction.json");
+            timing << "{\"traceEvents\":[";
+            const char* separator = "";
+            for (const auto& slice : slices) {
+                timing << separator << "{\"name\":\"" << slice.name
+                       << "\",\"cat\":\"BowedString verifier\",\"ph\":\"X\",\"pid\":1,\"tid\":1,\"ts\":"
+                       << slice.start_us << ",\"dur\":" << slice.duration_us << '}';
+                separator = ",";
+            }
+            timing << "]}\n";
+            return timing ? 0 : 1;
+        };
         NSView* mouse_target = nil;
-        const auto pointer = [&](PointerPhase phase, float x, float y) {
+        const auto pointer = [&](PointerPhase phase, float x, float y, const char* name = nullptr) {
             const auto started = Clock::now();
             const NSPoint location = [parent convertPoint:NSMakePoint(x, frame.size.height - y)
                                                   toView:nil];
@@ -734,8 +747,11 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             } else {
                 throw std::runtime_error("Unsupported Cocoa test gesture");
             }
-            trace(phase == PointerPhase::down ? "mouseDown"
-                : phase == PointerPhase::move ? "mouseDragged" : "mouseUp", started);
+            if (name == nullptr) {
+                name = phase == PointerPhase::down ? "mouseDown"
+                    : phase == PointerPhase::move ? "mouseDragged" : "mouseUp";
+            }
+            trace(name, started);
         };
         if (presentation) {
             // Diagnostic process only. Observe actual Metal presentation, independently
@@ -1054,7 +1070,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     for (int take = 0; take < 3; ++take) {
                         if (take == 1) {
                             pointer(PointerPhase::down, c.x + 279 * 0.15f, c.y);
-                            pointer(PointerPhase::move, c.x + 279 * 0.85f, c.y);
+                            pointer(PointerPhase::move, c.x + 279 * 0.85f, c.y, "Pro Studio thumb drag");
                             const float dragged = slider_value();
                             pointer(PointerPhase::up, c.x + 279 * 0.85f, c.y);
                             if (std::abs(dragged - 0.85f) > 0.005f)
@@ -1125,7 +1141,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     click(1141, 26);
                     pointer(PointerPhase::down, 589, 567);
                     const int end_y = original < 0.2f ? 527 : 607;
-                    pointer(PointerPhase::move, 589, end_y);
+                    pointer(PointerPhase::move, 589, end_y, "Easy pinned dial drag");
                     pointer(PointerPhase::up, 589, end_y);
                     const float expected = original + (end_y == 527 ? 0.2f : -0.2f);
                     if (std::abs(slider_value() - expected) > 0.006f)
@@ -1138,7 +1154,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     set(original);
                     if (needs_room) click(207, 626);
                 }
-                return 0;
+                return write_interaction_trace();
             }
             const auto instrument_name = processor->descriptor().name;
             if (instrument_name == "Cello") {
@@ -1537,18 +1553,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             std::cerr << exception.what() << '\n';
             return 1;
         }
-        std::ofstream timing(output / "perfetto-interaction.json");
-        timing << "{\"traceEvents\":[";
-        const char* separator = "";
-        for (const auto& slice : slices) {
-            timing << separator << "{\"name\":\"" << slice.name
-                   << "\",\"cat\":\"BowedString verifier\",\"ph\":\"X\",\"pid\":1,\"tid\":1,\"ts\":"
-                   << slice.start_us << ",\"dur\":" << slice.duration_us << '}';
-            separator = ",";
-        }
-        timing << "]}\n";
-        if (!timing) return 1;
-        return 0;
+        return write_interaction_trace();
     }
 }
 
