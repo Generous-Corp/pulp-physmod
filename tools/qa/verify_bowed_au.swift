@@ -22,6 +22,12 @@ let noteOption = ProcessInfo.processInfo.environment["PHYSMOD_AU_NOTE"] ?? "57"
 guard let note = UInt8(noteOption), note <= 127 else {
     fail("PHYSMOD_AU_NOTE must be a MIDI note from 0 through 127")
 }
+let bowPosition = ProcessInfo.processInfo.environment["PHYSMOD_AU_BOW_POSITION"].map { value -> Float in
+    guard let position = Float(value), (0...100).contains(position) else {
+        fail("PHYSMOD_AU_BOW_POSITION must be a percentage from 0 through 100")
+    }
+    return position
+}
 let preview = arguments == ["--preview"]
 let executable = section ? "CelloSectionPreview" : "BowedString"
 let expectedName = preview ? "BowedString Preview" : executable
@@ -79,6 +85,18 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     try engine.start()
     defer { engine.stop() }
 
+    if let position = bowPosition {
+        let id: AudioUnitParameterID = 5 // Bow Position
+        let scope = kAudioUnitScope_Global
+        let setStatus = AudioUnitSetParameter(synth.audioUnit, id, scope, 0, position, 0)
+        var applied: AudioUnitParameterValue = 0
+        let getStatus = AudioUnitGetParameter(synth.audioUnit, id, scope, 0, &applied)
+        guard setStatus == noErr, getStatus == noErr, abs(applied - position) < 0.001 else {
+            fail("Bow Position did not apply: set \(setStatus), read \(getStatus), value \(applied)")
+        }
+        print("Bow Position: \(applied)%")
+    }
+
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512)!
     let output = try ProcessInfo.processInfo.environment["PHYSMOD_AU_WAV"].map { path in
         guard !FileManager.default.fileExists(atPath: path) else { fail("Output already exists") }
@@ -88,14 +106,17 @@ func render(_ synth: AVAudioUnitMIDIInstrument) throws {
     }
     var peaks = [Float](repeating: 0, count: 4)
     var sustainEnergy = 0.0
-    for block in 0..<340 {
+    // Off-bridge notes can ring longer. Keep the quiet-tail threshold and
+    // measure the last 40 blocks of a longer render when position is set.
+    let totalBlocks = bowPosition == nil ? 340 : 440
+    for block in 0..<totalBlocks {
         if block == 10 { synth.startNote(note, withVelocity: 100, onChannel: 0) }
         if block == 150 { synth.stopNote(note, onChannel: 0) }
         guard try engine.renderOffline(512, to: buffer) == .success, buffer.frameLength == 512 else {
             fail("Incomplete block \(block)")
         }
         try output?.write(from: buffer)
-        let phase = block < 10 ? 0 : block < 150 ? 1 : block < 300 ? 2 : 3
+        let phase = block < 10 ? 0 : block < 150 ? 1 : block < totalBlocks - 40 ? 2 : 3
         for channel in 0..<2 {
             for frame in 0..<512 {
                 let sample = buffer.floatChannelData![channel][frame]

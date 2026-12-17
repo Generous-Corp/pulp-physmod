@@ -723,7 +723,13 @@ and `swift tools/qa/verify_bowed_au.swift --section`. To test a freshly built
 component in isolation, pass its path as the next argument. The verifier loads
 that exact factory with a process-local subtype, so the installed component
 stays available to other hosts. Set `PHYSMOD_AU_NOTE` to choose a MIDI note
-(default 57). Use the same note in the CLAP render.
+(default 57). Use the same note in the CLAP render. Set
+`PHYSMOD_AU_BOW_POSITION` to test an explicit Bow Position percentage. The
+verifier reads the AU parameter back before the take and renders 440 blocks
+to leave more time for release. For the corresponding CLAP render, pass
+`--initial-param 5=<percentage> --duration-ms 4694 --block 512` and compare the first
+225,280 stereo frames. Without an explicit position, use the default timing
+below.
 
 To compare both formats
 from a fresh output directory, run the following from the repository root.
