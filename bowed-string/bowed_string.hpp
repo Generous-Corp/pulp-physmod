@@ -181,11 +181,13 @@ public:
         quiet_hold_ = 0;
         body_band_state_ = body_low_state_ = 0;
         contact_low_ = 0.0;
+        bow_contact_low_ = 0.0;
         projection_phase_ = 1.0;
         stroke_phase_ = 1.0;
         motion_seed_ = 0;
         tremolo_ = false;
         motion_depth_ = 0.0;
+        bridge_pickup_mix_ = 0.0;
         motion_ = 0.0;
     }
 
@@ -237,8 +239,10 @@ public:
 
     // Each player changes bow speed at slightly different times. Interpolate
     // between targets in sample time, independent of the host buffer size.
-    void begin_stroke_motion(std::uint32_t seed, double depth = 0.0, double delay_seconds = 0.0) noexcept {
+    void begin_stroke_motion(std::uint32_t seed, double depth = 0.0, double delay_seconds = 0.0,
+                             double bridge_pickup_mix = 0.0) noexcept {
         motion_depth_ = depth;
+        bridge_pickup_mix_ = bridge_pickup_mix;
         motion_seed_ = seed;
         motion_ = 0;
         motion_step_ = 0;
@@ -425,6 +429,15 @@ public:
         // from the *other* segment plus the bow's contribution.
         double to_nut = clamp_state(v_br_plus + delta);
         double to_bridge = clamp_state(v_nu_plus + delta);
+        // Bridge force follows the incident wave after its one-way trip.
+        // The two pickups are nearly in quadrature through the low harmonics.
+        // Restore the energy lost in the blend before the body radiates it.
+        constexpr double bridge_pickup_gain = 1.32;
+        const bool bridge_pickup = bridge_pickup_mix_ > 0.0 && pluck_tail_ == 0;
+        const double pickup_velocity = bridge_pickup
+            ? bridge_pickup_gain * std::lerp(v_string,
+                  bridge_delay_.read(std::max(1.5, 0.5 * bridge_len_ * intonation)), bridge_pickup_mix_)
+            : v_string;
         nut_delay_.push(to_nut);
         bridge_delay_.push(to_bridge);
 
@@ -442,10 +455,21 @@ public:
         // A wider ribbon averages out short wavelengths. Shape the pickup
         // outside the feedback loop so the string tuning is unchanged.
         // Emphasize the actual stick/slip transient only during contact changes.
-        contact_low_ += contact_coefficient_ * (v_string - contact_low_);
+        contact_low_ += contact_coefficient_ * (pickup_velocity - contact_low_);
         const double change = 4.0 * engage_ * (1.0 - engage_);
-        const double tilt = pickup_tilt_ + contact_tilt_ * engage_ + change_tilt_ * change;
-        double pickup = pickup_radiation_gain_ * (v_string + std::max(-0.95, tilt) * (v_string - contact_low_));
+        const double tilt = pickup_tilt_ + contact_tilt_ * engage_;
+        const double transient_tilt = change_tilt_ * change;
+        const double high = pickup_velocity - contact_low_;
+        const double effective_tilt = std::max(-0.95, tilt + transient_tilt);
+        double pickup = pickup_velocity + effective_tilt * high;
+        if (bridge_pickup) {
+            // Bow Change Noise follows the bow contact even when the bridge
+            // provides part of the sustained pickup.
+            bow_contact_low_ += contact_coefficient_ * (v_string - bow_contact_low_);
+            const double effective_transient = effective_tilt - std::max(-0.95, tilt);
+            pickup += effective_transient * (v_string - bow_contact_low_ - high);
+        }
+        pickup *= pickup_radiation_gain_;
         if (projection_phase_ < 1.0) {
             // Radiation builds as an initial stroke couples to the bridge.
             // Shape only the pickup and let short releases finish the rise
@@ -485,6 +509,7 @@ public:
         nut_lp_ = signal::snap_to_zero(nut_lp_);
         v_bow_ = signal::snap_to_zero(v_bow_);
         contact_low_ = signal::snap_to_zero(contact_low_);
+        bow_contact_low_ = signal::snap_to_zero(bow_contact_low_);
         dispersion_memory_ = signal::snap_to_zero(dispersion_memory_);
     }
 
@@ -583,9 +608,11 @@ private:
     std::uint32_t motion_seed_ = 0;
     int motion_left_ = 0;
     double motion_depth_ = 0;
+    double bridge_pickup_mix_ = 0;
     double motion_ = 0, motion_step_ = 0;
     double dispersion_ = 0, dispersion_memory_ = 0;
     double contact_low_ = 0.0;
+    double bow_contact_low_ = 0.0;
     double contact_coefficient_ = 0.0;
     double stroke_phase_ = 1.0, stroke_step_ = 0.0, stroke_gain_ = 0.0, stroke_level_ = 0.0;
     double onset_speed_ = 0.0;
