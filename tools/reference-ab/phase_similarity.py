@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 from importlib.metadata import version
 import json
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
@@ -11,26 +12,24 @@ from visqol.audio_utils import AudioSignal
 from visqol.gammatone import GammatoneSpectrogramBuilder, prepare_spectrograms_for_comparison
 from visqol.nsim import measure_patch_similarity
 
-from listen_character_matrix import read_aligned_take
+from listen_character_matrix import read_aligned_take, sustain_rms
 
 RATE = 48000
 # Only frames entirely inside a phase are included. End before any latency padding.
 PHASES = {'attack': (0, .28), 'sustain': (.50, 1.40), 'release': (1.50, 2.40)}
 
 
-def features(path, latency, builder, window):
-    x = read_aligned_take(path, latency).mean(axis=1)
-    level = np.sqrt(np.mean(x[24000:67200] ** 2))
-    if level < 1e-6:
-        raise ValueError(f'No sustained mono signal in {path}')
+def features(path, latency, builder, window, hold_frames=72000):
+    x = read_aligned_take(path, latency, hold_frames).mean(axis=1)
+    level = sustain_rms(x, path)
     spec = builder.build(AudioSignal(x * (.04 / level), RATE), window)
     return spec, sha256(path.read_bytes()).hexdigest()
 
 
-def phase_frames(spec, window):
+def phase_frames(spec, window, phases=None):
     starts = np.arange(spec.data.shape[1]) * int(window.size * window.overlap)
     return {name: (starts >= round(start * RATE)) & (starts + window.size <= round(end * RATE))
-            for name, (start, end) in PHASES.items()}
+            for name, (start, end) in (PHASES if phases is None else phases).items()}
 
 
 def compare(left, right, frames):
@@ -50,7 +49,7 @@ def compare(left, right, frames):
 
 def summarize(matches, repeat, centers):
     summary = {}
-    for phase in PHASES:
+    for phase in repeat[0]:
         def values(group, key):
             return np.asarray([match[phase][key] for match in group])
 
@@ -68,18 +67,18 @@ def summarize(matches, repeat, centers):
     return summary
 
 
-def analyze(row, base):
+def analyze(row, base, hold_frames=72000, phases=None):
     window = AnalysisWindow(RATE, .25)
     builder = GammatoneSpectrogramBuilder(32, 50.)
     paths = [(base / p).resolve() for p in row['reference']]
-    if len(set(paths)) < 3 or len(set(paths)) != len(paths) or not row['candidates']:
-        raise ValueError('Expected three distinct reference paths and at least one candidate')
-    refs, hashes = zip(*(features(p, row.get('reference_latency', 0), builder, window) for p in paths))
-    frames = phase_frames(refs[0], window)
+    if len(set(paths)) < 2 or len(set(paths)) != len(paths) or not row['candidates']:
+        raise ValueError('Expected at least two distinct reference paths and at least one candidate')
+    refs, hashes = zip(*(features(p, row.get('reference_latency', 0), builder, window, hold_frames) for p in paths))
+    frames = phase_frames(refs[0], window, phases)
     repeat = [compare(a, b, frames) for i, a in enumerate(refs) for b in refs[i+1:]]
     results = {}
     for label, path in row['candidates'].items():
-        take, digest = features(base / path, row.get('candidate_latency', {}).get(label, 0), builder, window)
+        take, digest = features(base / path, row.get('candidate_latency', {}).get(label, 0), builder, window, hold_frames)
         matches = [compare(ref, take, frames) for ref in refs]
         results[label] = dict(sha256=digest, comparisons=matches,
                               summary=summarize(matches, repeat, refs[0].center_freq_bands))
@@ -91,12 +90,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('matrix', type=Path)
     parser.add_argument('report', type=Path)
+    parser.add_argument('--hold-seconds', type=float, default=1.5,
+                        help='Seconds held before an equally long release (default: 1.5)')
     args = parser.parse_args()
+    requested_frames = args.hold_seconds * RATE
+    if not isfinite(requested_frames) or args.hold_seconds < 1:
+        parser.error('Phase analysis needs a finite hold of at least one second')
+    hold_frames = round(requested_frames)
+    hold = hold_frames / RATE
+    phases = dict(attack=PHASES['attack'], sustain=(.50, hold - .10),
+                  release=(hold, min(hold + .90, 2 * hold - .50)))
     rows = json.loads(args.matrix.read_text())
     if not rows:
         parser.error('Empty comparison matrix')
-    report = dict(visqol_python=version('visqol-python'), phases_seconds=PHASES,
-                  rows=[analyze(row, args.matrix.resolve().parent) for row in rows])
+    report = dict(visqol_python=version('visqol-python'), phases_seconds=phases, hold_frames=hold_frames,
+                  rows=[analyze(row, args.matrix.resolve().parent, hold_frames, phases) for row in rows])
     encoded = json.dumps(report, allow_nan=False)
     with args.report.open('x') as output:
         output.write(encoded + '\n')

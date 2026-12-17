@@ -3,16 +3,19 @@
 The JSON input names a reference plug-in, labeled candidate plug-ins and rows
 with MIDI note, velocity and optional initial plain-domain parameters per label.
 The output matrix feeds section_character.py. Each render holds the note for
-1.5 seconds and captures another 1.5 seconds after note-off.
+1.5 seconds by default and captures an equally long release after note-off.
 """
 import argparse
 import hashlib
 import json
+from math import isfinite
 from pathlib import Path
 import subprocess
 
 import numpy as np
 import soundfile as sf
+
+from listen_character_matrix import sustain_rms
 
 
 def main():
@@ -20,7 +23,13 @@ def main():
     parser.add_argument('pulp', type=Path)
     parser.add_argument('matrix', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--hold-seconds', type=float, default=1.5,
+                        help='Seconds held before an equally long release (default: 1.5)')
     args = parser.parse_args()
+    requested_frames = args.hold_seconds * 48000
+    if not isfinite(requested_frames) or requested_frames < 3:
+        parser.error('Hold duration must be finite and cover at least three samples')
+    hold_frames = round(requested_frames)
     config = json.loads(args.matrix.read_text())
     labels = ['reference', *config['candidates']]
     if len(labels) < 2 or len(set(labels)) != len(labels) or not config['rows']:
@@ -61,6 +70,8 @@ def main():
             raise ValueError(f'Unknown parameter labels in row {index + 1}')
         comparison = {'name': row['name'], 'note': note, 'velocity': velocity,
                       'reference': [], 'candidates': {}}
+        if 'label' in config['reference']:
+            comparison['reference_label'] = config['reference']['label']
         if 'sweep' in row:
             comparison['sweep'] = row['sweep']
         for lane, (label, plugin) in enumerate(zip(labels, plugins)):
@@ -69,8 +80,8 @@ def main():
                 path = output / f'row-{index+1}-lane-{lane}-take-{repeat+1}.wav'
                 command = [str(args.pulp.resolve()), 'audio', 'render', '--plugin', str(bundle),
                            '--format', plugin['format'], '--out', str(path), '--in-channels', '0',
-                           '--sample-rate', '48000', '--duration-ms', '3000',
-                           '--wav-format', 'float32', '--midi', f'note:{note},{velocity},0,72000']
+                           '--sample-rate', '48000', '--duration-frames', str(2 * hold_frames),
+                           '--wav-format', 'float32', '--midi', f'note:{note},{velocity},0,{hold_frames}']
                 if plugin.get('id'):
                     command += ['--id', plugin['id']]
                 for param, value in params.get(label, {}).items():
@@ -81,10 +92,9 @@ def main():
                     subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT,
                                    timeout=45)
                 signal, rate = sf.read(path)
-                if rate != 48000 or signal.shape != (144000, 2) or not np.isfinite(signal).all():
+                if rate != 48000 or signal.shape != (2 * hold_frames, 2) or not np.isfinite(signal).all():
                     raise ValueError(f'Malformed render: {path}')
-                if np.sqrt(np.mean(signal[24000:67200]**2)) <= 1e-6:
-                    raise ValueError(f'No sustained audio: {path}')
+                sustain_rms(signal, path)
                 evidence.append({'label': label, 'command': command, 'file': path.name,
                                  'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
                 if label == 'reference':

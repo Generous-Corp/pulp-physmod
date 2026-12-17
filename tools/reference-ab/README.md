@@ -1,5 +1,25 @@
 # Hosted instrument comparisons
 
+For audio recordings you already have, create a JSON file with a row for each
+matched note or setting. Paths are relative to the file.
+
+```json
+[
+  {
+    "name": "Note at medium velocity",
+    "note": 60,
+    "reference_label": "Version A",
+    "reference": ["version-a.wav"],
+    "candidates": {"Version B": "version-b.wav"}
+  }
+]
+```
+
+Run `python3 tools/reference-ab/listen_character_matrix.py takes.json listening --named`
+and open `listening/index.html`. Each named button plays a level-matched take.
+The WAVs must be 48 kHz stereo with equal hold and release durations. The
+blind page uses at least two distinct reference takes.
+
 Use local CLAP or VST3 builds to compare an instrument with another build or
 with different parameter settings. The host repeats the reference three times
 per row. Each render uses the same note, velocity, 48 kHz sample rate, and
@@ -113,7 +133,8 @@ Revealing a row locks choices for the entire sweep. Rows outside a sweep
 still match and reveal individually.
 
 Pick the closest take before revealing the labels. ViSQOL scores estimate
-similarity to a reference. Use the listening page to judge tone and realism.
+similarity to a reference. Use the listening page to judge tone and realism. Use `--named` when you want
+to see the track labels during playback.
 
 Choose the closest take in each row, then use **Export choices** to save a
 local JSON ballot. The ballot records the matrix digest, any sweep anchor,
@@ -140,7 +161,10 @@ uv run --no-project --with visqol-python==3.8.0 --with soundfile --with numpy \
 The analysis uses the ViSQOL auditory filter bank and NSIM similarity function
 with fixed windows. It compares the first 280 ms, sustain from 500 to 1400 ms,
 and release from 1500 to 2400 ms. All takes use the matrix latency offsets and
-matched sustained mono levels. Check stereo width separately.
+matched sustained mono levels. Pass the same `--hold-seconds` to the renderer,
+listening page, and phase report for longer notes. Two distinct reference
+takes supply one repeat comparison. Additional takes give a better estimate of
+the reference’s own variability. Check stereo width separately.
 
 Each phase reports the average similarity of reference repeats and the average
 candidate similarity against those references. Positive gaps indicate lower

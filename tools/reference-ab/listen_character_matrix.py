@@ -40,7 +40,7 @@ def sweep_key(row, note):
     return control, note, row.get('velocity')
 
 
-def matched_clips(rows, base, anchor, random, hold_frames=72000):
+def matched_clips(rows, base, anchor, random, hold_frames=72000, named=False):
     """Match the sustain at one step per sweep, then keep its gain at every step."""
     groups = {}
     for index, row in enumerate(rows, 1):
@@ -51,8 +51,10 @@ def matched_clips(rows, base, anchor, random, hold_frames=72000):
 
     for key, group in groups.items():
         first = group[0][1]
-        order = [None, *first['candidates']]
-        random.shuffle(order)
+        order = list(first['candidates'])
+        if not named:
+            order.append(None)
+            random.shuffle(order)
         anchor_index = group[0][0]
         if isinstance(key, tuple):
             steps = {row['sweep']['step']: index for index, row in group}
@@ -65,9 +67,10 @@ def matched_clips(rows, base, anchor, random, hold_frames=72000):
         clips, takes, gains = {}, {}, {}
         for index, row in group:
             refs = row['reference']
-            if len(set(refs)) < 2 or not row['candidates']:
-                raise ValueError(f'Row {index} needs distinct reference takes and a candidate')
-            reference, repeat = random.sample(list(dict.fromkeys(refs)), 2)
+            required_refs = 1 if named else 2
+            if len(set(refs)) < required_refs or not row['candidates']:
+                raise ValueError(f'Row {index} needs {required_refs} distinct reference take(s) and a candidate')
+            reference, repeat = (refs[0], None) if named else random.sample(list(dict.fromkeys(refs)), 2)
             latency = row.get('reference_latency', 0)
             label = str(row.get('reference_label') or 'Reference')
             choices = [(label, reference, latency, False)]
@@ -102,6 +105,7 @@ def main():
                         help='Seconds held before an equally long release (default: 1.5)')
     parser.add_argument('--judgment', choices=('similarity', 'realism'), default='similarity',
                         help='Ask for the closest match or the most convincing instrument')
+    parser.add_argument('--named', action='store_true', help='Show the track names for a direct A/B comparison')
     args = parser.parse_args()
     requested_frames = args.hold_seconds * 48000
     if not isfinite(requested_frames) or requested_frames < 3:
@@ -131,16 +135,17 @@ audio { position: sticky; top: .5rem; width: 100%; }
 <p id="instructions"></p>
 <audio controls aria-label="Selected take"></audio>
 <p id="status" role="status"></p>
-<button type="button" id="export">Export choices</button>
 ''']
+    if not args.named:
+        page.append('<button type="button" id="export">Export choices</button>')
     level_note = ('Sustain levels are matched within each row.' if args.match_sweep_at is None else
                   f'Each lane is matched at sweep step {args.match_sweep_at:g}. '
-                  'Take numbers stay fixed within a sweep. Rows outside sweeps are matched individually.')
+                  'Track order stays fixed within a sweep. Rows outside sweeps are matched individually.')
     page.append(f'<p>{level_note}</p>')
     mappings = {}
     sections = {}
     group_ids, reveal_groups = {}, {}
-    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames):
+    for key, index, row, takes, clips in matched_clips(rows, args.matrix.parent, args.match_sweep_at, random, hold_frames, named=args.named):
         reveal_groups[index] = group_ids.setdefault(key, len(group_ids))
         page_body = []
         heading = escape(str(row['name']))
@@ -150,23 +155,25 @@ audio { position: sticky; top: .5rem; width: 100%; }
         mappings[index] = [dict(label=label, reference_repeat=is_repeat)
                            for label, _, _, is_repeat in takes[1:]]
         for lane, ((label, _, _, _), clip) in enumerate(zip(takes, clips)):
-            if lane == 0 and not similarity:
+            if lane == 0 and not (similarity or args.named):
                 continue
-            name = label if lane == 0 else f'Take {lane}'
+            name = label if lane == 0 or args.named else f'Take {lane}'
             filename = f'{index}-{lane}.wav'
             sf.write(args.output / filename, clip, 48000, subtype='PCM_24')
             page_body.append(f'<button type="button" data-src="{filename}">{escape(name)}</button>')
-            if lane:
+            if lane and not args.named:
                 options.append(f'<option value="{lane}">{name}</option>')
                 reveals.append(f'<li>{name} · {escape(label)}</li>')
-        question = 'Closest to reference' if similarity else 'Most convincing instrument'
-        page_body.append(f'<p><label>{question} <select><option value="">Choose a take</option>'
-                    + ''.join(options) + '</select></label></p>')
-        page_body.append('<details><summary>Reveal labels</summary><ul>'
-                    + ''.join(reveals) + '</ul></details></section>')
+        if not args.named:
+            question = 'Closest to reference' if similarity else 'Most convincing instrument'
+            page_body.append(f'<p><label>{question} <select><option value="">Choose a take</option>'
+                        + ''.join(options) + '</select></label></p>')
+            page_body.append('<details><summary>Reveal labels</summary><ul>'
+                        + ''.join(reveals) + '</ul></details>')
+        page_body.append('</section>')
         sections[index] = '\n'.join(page_body)
     page.extend(sections[index] for index in range(1, len(rows) + 1))
-    metadata = dict(judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
+    metadata = dict(named=args.named, judgment=args.judgment, matrix_sha256=sha256(matrix_data).hexdigest(),
                     hold_frames=hold_frames,
                     sweep_anchor=args.match_sweep_at,
                     reveal_groups=[reveal_groups[index] for index in range(1, len(rows) + 1)],
@@ -177,7 +184,9 @@ audio { position: sticky; top: .5rem; width: 100%; }
 const player = document.querySelector('audio');
 const status = document.querySelector('#status');
 const session = JSON.parse(document.querySelector('#session').textContent);
-document.querySelector('#instructions').textContent = (session.judgment === 'similarity'
+document.querySelector('#instructions').textContent = session.named
+  ? 'Select a named track to compare it with the reference.'
+  : (session.judgment === 'similarity'
   ? 'Play the reference and pick the closest take in each row. One hidden take is another reference recording. '
   : 'Listen to the numbered takes and pick the one that sounds most like a real instrument. ')
   + 'Export your choices before revealing the labels.';
@@ -192,7 +201,7 @@ for (const [index, reveal] of reveals.entries()) {
     }
   });
 }
-document.querySelector('#export').addEventListener('click', () => {
+document.querySelector('#export')?.addEventListener('click', () => {
   const rows = sections.map((section, index) => {
     const lane = Number(choices[index].value);
     return {
