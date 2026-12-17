@@ -987,6 +987,16 @@ private:
         const double direct_reduction = cello ? std::lerp(0.20 * std::clamp((39.0 - note) / 3.0, 0.0, 1.0), 0.55, contact) : 0.68;
         const double body_frequency = cello ? std::lerp(340.0, 230.0, contact) : viola ? 445.0 :
             std::clamp(121.0 + (note - 31.0) * 3, 121.0, 146.0);
+        double pickup_tilt = 0.0;
+        if (active_profile_ == BowedStringProfile::violin_section) {
+            // Interpolate the lower-string body balance into the brighter
+            // upper-string radiation, outside the feedback loop.
+            const double low = (note - 60.0) / 1.3;
+            const double high = (note - 64.0) / 0.60;
+            pickup_tilt = 1.10 * std::exp(-0.5 * high * high) -
+                          0.65 * std::exp(-0.5 * low * low);
+        }
+        voices_[idx].set_pickup_tilt(pickup_tilt);
         voices_[idx].set_low_body_mode(body_frequency, body_amount, direct_reduction);
         voices_[idx].set_frequency(f0);
         // Bow position knob and the slide gesture combine; slide biases toward
@@ -1006,6 +1016,7 @@ private:
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             const double offset = kSectionOffsets[side];
+            member.set_pickup_tilt(pickup_tilt);
             member.set_low_body_mode(body_frequency, body_amount, direct_reduction);
             member.set_frequency(f0 * std::exp2(offset * 0.055 / 12.0));
             const double spacing = 0.012 + 0.020 * low_c_spread;

@@ -265,6 +265,11 @@ public:
         change_tilt_ = (std::clamp(change_percent, 0.0, 100.0) - 22.0) / 40.0;
     }
 
+    void set_pickup_tilt(double tilt) noexcept {
+        pickup_tilt_ = tilt;
+        pickup_radiation_gain_ = 1.0 / std::sqrt(1.0 + 0.45 * std::max(0.0, tilt));
+    }
+
     double bow_velocity() const noexcept { return bow_speed_; }
 
     /// Decay knob in [0,1] -> ring-down time (unbowed T60). The per-round-trip
@@ -438,8 +443,8 @@ public:
         // Emphasize the actual stick/slip transient only during contact changes.
         contact_low_ += contact_coefficient_ * (v_string - contact_low_);
         const double change = 4.0 * engage_ * (1.0 - engage_);
-        const double tilt = contact_tilt_ * engage_ + change_tilt_ * change;
-        double pickup = v_string + std::max(-0.95, tilt) * (v_string - contact_low_);
+        const double tilt = pickup_tilt_ + contact_tilt_ * engage_ + change_tilt_ * change;
+        double pickup = pickup_radiation_gain_ * (v_string + std::max(-0.95, tilt) * (v_string - contact_low_));
         if (projection_phase_ < 1.0) {
             // Radiation builds as an initial stroke couples to the bridge.
             // Shape only the pickup and let short releases finish the rise
@@ -584,6 +589,8 @@ private:
     double stroke_phase_ = 1.0, stroke_step_ = 0.0, stroke_gain_ = 0.0, stroke_level_ = 0.0;
     double onset_speed_ = 0.0;
     double projection_phase_ = 1.0, projection_step_ = 0.0;
+    double pickup_tilt_ = 0.0;
+    double pickup_radiation_gain_ = 1.0;
     double contact_tilt_ = 0.0;
     double change_tilt_ = 0.0;
     double body_mode_amount_ = 0, body_mode_g_ = 0, body_mode_direct_reduction_ = 0.68;
