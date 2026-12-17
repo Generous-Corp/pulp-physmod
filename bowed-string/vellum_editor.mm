@@ -11,6 +11,7 @@
 #include <vellum/app_host/application_host.hpp>
 
 #include "bowed_string_instrument.hpp"
+#include "vellum_editor.hpp"
 
 #include <array>
 #include <chrono>
@@ -48,7 +49,7 @@ NSDictionary* dictionary(NSData* bytes, NSJSONReadingOptions options = 0) {
 class StudioEditor final : public format::Editor, public format::EditorAutomation {
 public:
     StudioEditor(BowedStringInstrument& instrument, format::ParamPort& params)
-        : instrument_(&instrument), params_(params) {}
+        : instrument_(&instrument), params_(params), active_profile_(instrument.editor_profile()) {}
 
     bool supports_parent(format::NativeParentKind kind) const override {
         return kind == format::NativeParentKind::cocoa_view;
@@ -57,7 +58,16 @@ public:
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
         auto* container = (__bridge NSView*)parent.handle;
-        if (!mount(container, @"physical-studio", current_values(), std::nullopt)) return false;
+        NSString* resource = profile_resource(active_profile_);
+        // A single-profile standalone can package its artwork as the base resource.
+        if (![studio_bundle() pathForResource:resource ofType:@"js"]) {
+            NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+            NSDictionary* snapshot = dictionary(seed ? [NSData dataWithContentsOfFile:seed] : nil);
+            NSString* artwork = [NSString stringWithUTF8String:bowed_string_voicing(artwork_profile(active_profile_)).id];
+            if (![snapshot[@"state"][@"model"][@"instrument"] isEqual:artwork]) return false;
+            resource = @"physical-studio";
+        }
+        if (!mount(container, resource, current_values(), std::nullopt)) return false;
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
             const auto y = container.isFlipped ? 10 : 764;
             picker_ = [[PhysicalStudioInstrumentPicker alloc]
@@ -72,6 +82,7 @@ public:
                 picker_.lastItem.tag = static_cast<NSInteger>(profile);
             }
             [picker_ setAccessibilityLabel:@"Instrument"];
+            [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
             picker_.onSelection = ^(NSInteger selection) {
                 const auto profile = static_cast<BowedStringProfile>(selection);
                 if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
@@ -85,7 +96,6 @@ public:
         if (!picker_ || !view_.superview || !instrument_) return false;
         if (profile == active_profile_) return true;
         saved_values_[static_cast<std::size_t>(active_profile_)] = current_values();
-        const auto voicing = bowed_string_voicing(profile);
         const auto& saved = saved_values_[static_cast<std::size_t>(profile)];
         Values values{};
         if (saved) {
@@ -96,13 +106,7 @@ public:
             for (std::size_t i = 0; i < values.size(); ++i)
                 values[i] = defaults.get_normalized(static_cast<state::ParamID>(i));
         }
-        const auto artwork_profile = voicing.section
-            ? static_cast<BowedStringProfile>(static_cast<int>(profile) -
-                                              static_cast<int>(BowedStringProfile::cello_section))
-            : profile;
-        NSString* resource = artwork_profile == BowedStringProfile::cello ? @"physical-studio"
-            : [NSString stringWithFormat:@"physical-studio-%s", bowed_string_voicing(artwork_profile).id];
-        if (!mount(view_.superview, resource, values, profile)) return false;
+        if (!mount(view_.superview, profile_resource(profile), values, profile)) return false;
         active_profile_ = profile;
         [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
         return true;
@@ -154,6 +158,18 @@ public:
 
 private:
     using Values = std::array<float, kBowWolf + 1>;
+
+    static BowedStringProfile artwork_profile(BowedStringProfile profile) {
+        if (!bowed_string_voicing(profile).section) return profile;
+        return static_cast<BowedStringProfile>(static_cast<int>(profile) -
+                                               static_cast<int>(BowedStringProfile::cello_section));
+    }
+
+    static NSString* profile_resource(BowedStringProfile profile) {
+        const auto artwork = artwork_profile(profile);
+        return artwork == BowedStringProfile::cello ? @"physical-studio"
+            : [NSString stringWithFormat:@"physical-studio-%s", bowed_string_voicing(artwork).id];
+    }
 
     Values current_values() const {
         Values values{};
@@ -549,15 +565,12 @@ public:
     }
 };
 
-class VellumBowedString final : public BowedStringInstrument {
-public:
-    explicit VellumBowedString(BowedStringProfile profile) : BowedStringInstrument(profile) {}
-    format::EditorFactory* editor_factory() override { return &factory_; }
-private:
-    StudioEditorFactory factory_;
-};
-
 }  // namespace
+
+format::EditorFactory* bowed_string_editor_factory() {
+    static StudioEditorFactory factory;
+    return &factory;
+}
 
 std::unique_ptr<format::Processor> create_vellum_bowed_string() {
     NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
@@ -567,7 +580,7 @@ std::unique_ptr<format::Processor> create_vellum_bowed_string() {
     if ([instrument isEqual:@"violin"]) profile = BowedStringProfile::violin;
     else if ([instrument isEqual:@"viola"]) profile = BowedStringProfile::viola;
     else if ([instrument isEqual:@"double-bass"]) profile = BowedStringProfile::double_bass;
-    return std::make_unique<VellumBowedString>(profile);
+    return std::make_unique<BowedStringInstrument>(profile);
 }
 
 static int render_section_ab(StudioEditor& editor, format::Processor& processor,

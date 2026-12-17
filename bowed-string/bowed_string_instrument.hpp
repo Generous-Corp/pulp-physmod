@@ -118,7 +118,13 @@ public:
           requested_profile_(profile), active_profile_(profile),
           ui_state_{.instrument_id = voicing_.id} {}
 
+#ifndef PHYSMOD_VELLUM_EDITOR
     std::unique_ptr<view::View> create_view() override;
+#endif
+
+    BowedStringProfile editor_profile() const {
+        return requested_profile_.load(std::memory_order_relaxed);
+    }
 
     void play_editor_note(int note, float velocity) {
         ui_midi_.push_now(midi::MidiEvent::note_on(0, static_cast<uint8_t>(note),
@@ -1261,6 +1267,7 @@ inline std::unique_ptr<format::Processor> create_bowed_string() {
 }  // namespace pulp::examples
 
 namespace pulp::examples {
+#ifndef PHYSMOD_VELLUM_EDITOR
 inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), voicing_.name, std::initializer_list<physical_studio_ui::Control>{
         {kBowLevel, "Level"}, {kBowTune, "Tune"}, {kBowDecay, "Decay"}, {kBowTone, "Tone"}, {kBowForce, "Bow Force"}, {kBowPosition, "Bow Position"}
@@ -1273,4 +1280,5 @@ inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
            ui_state_ = state;
        });
 }
+#endif
 }  // namespace pulp::examples

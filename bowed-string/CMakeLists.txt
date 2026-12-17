@@ -15,6 +15,15 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND BOWED_STRING_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+if(PHYSMOD_VELLUM_BUNDLE)
+    add_library(BowedStringImportedEditor INTERFACE)
+    target_include_directories(BowedStringImportedEditor INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_target_properties(BowedStringImportedEditor PROPERTIES
+        PULP_EDITOR_FACTORY_FUNCTION "pulp::examples::bowed_string_editor_factory"
+        PULP_EDITOR_FACTORY_HEADER "vellum_editor.hpp")
+    set(_bowed_string_ui UI BowedStringImportedEditor)
+endif()
+
 pulp_add_plugin(BowedString
     FORMATS           ${BOWED_STRING_FORMATS}
     PLUGIN_NAME       "BowedString"
@@ -24,6 +33,7 @@ pulp_add_plugin(BowedString
     CATEGORY          Instrument
     PLUGIN_CODE       "PBoS"
     MANUFACTURER_CODE "Pulp"
+    ${_bowed_string_ui}
 )
 
 # The accepted Claude Design cello surface is embedded into every format
@@ -54,9 +64,11 @@ if(PHYSMOD_VELLUM_BUNDLE)
         endif()
     endforeach()
     set(_editor_targets BowedString_Standalone)
-    if(TARGET BowedString_AU)
-        list(APPEND _editor_targets BowedString_AU)
-    endif()
+    foreach(_format IN ITEMS AU CLAP VST3)
+        if(TARGET BowedString_${_format})
+            list(APPEND _editor_targets BowedString_${_format})
+        endif()
+    endforeach()
     set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     foreach(_editor_target IN LISTS _editor_targets)
         target_sources(${_editor_target} PRIVATE vellum_editor.mm)
