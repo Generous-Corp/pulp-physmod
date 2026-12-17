@@ -911,7 +911,7 @@ private:
             member.set_tremolo(tremolo);
             // Different contact times spread the initial bow transient across the section.
             const double stroke = development + open_g * (side == 0 ? -0.055 : 0.31);
-            member.bow_on(projection_rise, contact_gain, stroke, 0.025 - 0.015 * lower);
+            member.bow_on(projection_rise, contact_gain, stroke, 0.025 - 0.015 * lower, side == 0 ? 0.28 * open_g : 0.0);
         }
     }
 

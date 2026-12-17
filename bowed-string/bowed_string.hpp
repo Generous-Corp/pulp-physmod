@@ -299,7 +299,8 @@ public:
         tremolo_phase_ = 0.25;
     }
 
-    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165, double onset_delay = 0.025) noexcept {
+    void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165, double onset_delay = 0.025, double onset_speed = 0.0) noexcept {
+        onset_speed_ = is_silent() ? onset_speed : 0.0;
         if (projection_rise_seconds > 0.0 && is_silent()) {
             projection_phase_ = 0.0;
             // Close to the bridge the sustained oscillation takes longer to
@@ -351,6 +352,10 @@ public:
         // Smooth the bow velocity so onsets/releases never step (a stepped bow
         // velocity injects a click and can jolt the loop out of its limit cycle).
         double target = v_bow_target_;
+        if (bowing_ && onset_speed_ > 0.0 && stroke_phase_ < 1.0) {
+            const double remaining = 1.0 - std::max(0.0, stroke_phase_);
+            target *= 1.0 + onset_speed_ * remaining * remaining * remaining;
+        }
         if (tremolo_ && bowing_) {
             // Smooth alternation of bow direction around the same contact point.
             target *= 1.0 - 4.0 * std::abs(tremolo_phase_ - 0.5);
@@ -577,6 +582,7 @@ private:
     double contact_low_ = 0.0;
     double contact_coefficient_ = 0.0;
     double stroke_phase_ = 1.0, stroke_step_ = 0.0, stroke_gain_ = 0.0, stroke_level_ = 0.0;
+    double onset_speed_ = 0.0;
     double projection_phase_ = 1.0, projection_step_ = 0.0;
     double contact_tilt_ = 0.0;
     double change_tilt_ = 0.0;
