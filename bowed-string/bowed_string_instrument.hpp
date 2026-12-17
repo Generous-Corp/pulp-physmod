@@ -998,12 +998,16 @@ private:
         }
         double beta = kBetaMin + (kBetaMax - kBetaMin) * pos;
         voices_[idx].set_bow_position(beta);
+        // Let the longest strings use a wider bow spread. Taper it back to
+        // the usual spacing by the open G and keep near-bridge notes unchanged.
+        const double low_c_spread = std::clamp((43.0 - note) / 7.0, 0.0, 1.0) * contact;
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             const double offset = kSectionOffsets[side];
             member.set_low_body_mode(body_frequency, body_amount, direct_reduction);
             member.set_frequency(f0 * std::exp2(offset * 0.055 / 12.0));
-            member.set_bow_position(std::clamp(beta + offset * 0.012, kBetaMin, kBetaMax));
+            const double spacing = 0.012 + 0.020 * low_c_spread;
+            member.set_bow_position(std::clamp(beta + offset * spacing, kBetaMin, kBetaMax));
         }
     }
 
