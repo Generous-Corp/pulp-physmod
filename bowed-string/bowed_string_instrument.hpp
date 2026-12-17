@@ -1040,12 +1040,21 @@ private:
         // Let the longest strings use a wider bow spread. Taper it back to
         // the usual spacing by the open G and keep near-bridge notes unchanged.
         const double low_c_spread = std::clamp((43.0 - note) / 7.0, 0.0, 1.0) * contact;
+        double section_detune = 0.055;
+        if (bass && note > 35) {
+            // Reduce the beating between bass players near the open D.
+            // Bring the usual spread back toward the lower strings.
+            const double overlap = std::clamp((note - 35.0) / 2.0, 0.0, 1.0);
+            const double coupling = overlap * overlap * (3.0 - 2.0 * overlap);
+            const double distance_from_d = (note - 38.0) / 4.0;
+            section_detune -= 0.012 * coupling * std::exp(-0.5 * distance_from_d * distance_from_d);
+        }
         if (section_) for (std::size_t side = 0; side < side_voices_.size(); ++side) {
             auto& member = side_voices_[side][idx];
             const double offset = kSectionOffsets[side];
             member.set_pickup_tilt(pickup_tilt);
             member.set_low_body_mode(body_frequency, body_amount, direct_reduction);
-            member.set_frequency(f0 * std::exp2(offset * 0.055 / 12.0));
+            member.set_frequency(f0 * std::exp2(offset * section_detune / 12.0));
             const double spacing = 0.012 + 0.020 * low_c_spread;
             member.set_bow_position(std::clamp(beta + offset * spacing, kBetaMin, kBetaMax));
         }
