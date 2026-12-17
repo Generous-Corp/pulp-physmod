@@ -138,6 +138,9 @@ const proValue = key => state => key === 'Bow|Bow position' ? state.position
     : key === 'Body|Wolf tone' ? state.wolfTone
     : key === 'Strings|Stiffness' ? state.stiffness
     : key === 'Strings|Sympathetic ring' ? state.sympatheticRing
+    : key === 'Strings|Tuning' ? state.tuning
+    : key === 'Body|Tone' ? state.tone
+    : key === 'Space|Output level' ? state.outputLevel
     : key === 'Strings|String damping' ? state.damping : state.proValues[key];
 
 function verifyEditor(runtime, overlays) {

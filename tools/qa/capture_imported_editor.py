@@ -475,6 +475,19 @@ def stage_woodwind(html, plate, assets):
     }
 
 
+def stage_bowed_engine_controls(html):
+    """Extend the imported Pro groups with processor controls absent from the design."""
+    anchor = "PROFILES.pcello.pro = PROFILES.bowed.pro;"
+    if html.count(anchor) != 1:
+        raise ValueError("Expected the shared Bowed Pro Studio groups")
+    additions = """
+PROFILES.bowed.pro.find(g => g.n === 'Strings').p.push(['Tuning', 0.5, '0 st']);
+PROFILES.bowed.pro.find(g => g.n === 'Body').p.push(['Tone', 0.55, '55%']);
+PROFILES.bowed.pro.find(g => g.n === 'Space').p.push(['Output level', 0.8, '80%']);
+"""
+    return html.replace(anchor, anchor + additions, 1)
+
+
 def stage_cello_strings(html):
     # Keep the offset shadow on the same animated path as the string,
     # outside the browser snapshot of the body.
@@ -892,10 +905,10 @@ def main():
     elif args.kit:
         html = stage_kit(html, annotated / "PlateKit.dc.html")
     elif args.solo_plate:
-        html, geometry = stage_solo_plate(html, args.solo_plate)
+        html, geometry = stage_solo_plate(stage_bowed_engine_controls(html), args.solo_plate)
         (output / "string-geometry.json").write_text(json.dumps(geometry), encoding="utf-8")
     else:
-        html, geometry = stage_cello_strings(html)
+        html, geometry = stage_cello_strings(stage_bowed_engine_controls(html))
         (output / "string-geometry.json").write_text(json.dumps(geometry), encoding="utf-8")
     annotated_source.write_text(html, encoding="utf-8")
 

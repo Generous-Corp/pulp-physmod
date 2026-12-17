@@ -120,6 +120,7 @@ function proLabel(field, value) {
     if (field === 'roomMix' && value === 0) return 'Dry';
     if (field === 'roomTail') return (0.3 + 3.6 * value).toFixed(1) + ' s';
     if (field === 'pickupDistance') return (0.3 + 6 * value).toFixed(1) + ' m';
+    if (field === 'tuning') return (24 * value - 12).toFixed(1) + ' st';
     if (field === 'bowWidth') return Math.round(6 + 24 * value) + ' mm';
     if (field === 'bowAttack') return Math.round(3 + 30 * value) + ' ms';
     return Math.round(value * 100) + '%';
@@ -154,13 +155,12 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
     const proPart = model.mode === 'pro'
         ? proSliderParts.get(model.proGroup)?.get(node.id) : undefined;
     if (proPart) {
-        const value = proPart.field ? model[proPart.field] : model.proValues?.[proPart.key];
+        const value = model[proPart.field];
         const position = value * proPart.trackWidth;
         if (proPart.part === 'pin' && model.pins.includes(proPart.key)) {
             return { ...node, properties: { ...node.properties,
                 paint: { ...node.properties.paint, backgroundColor: '#e0915a77' } } };
         }
-        if (value === undefined) return node;
         if (proPart.part === 'label') {
             return { ...node, text: proLabel(proPart.field, value) };
         }
@@ -517,8 +517,10 @@ const engineProFields = {
     'Strings|Stiffness': 'stiffness',
     'Strings|Sympathetic ring': 'sympatheticRing',
     'Strings|String damping': 'damping',
+    'Strings|Tuning': 'tuning',
     'Body|Body size': 'bodySize',
     'Body|Wood': 'wood',
+    'Body|Tone': 'tone',
     'Body|Resonance': 'resonance',
     'Body|Wolf tone': 'wolfTone',
     'Space|Room': 'roomMix',
@@ -526,6 +528,7 @@ const engineProFields = {
     'Space|Tail': 'roomTail',
     'Space|Distance': 'pickupDistance',
     'Space|Stereo width': 'stereoWidth',
+    'Space|Output level': 'outputLevel',
 };
 for (const [group, document] of Object.entries(proDocuments)) {
     if (!document) continue;
@@ -545,6 +548,7 @@ for (const [group, document] of Object.entries(proDocuments)) {
         const [name, slider, value, pin] = children;
         const key = group + '|' + buttonText(name).trim();
         const field = engineProFields[key];
+        if (!field) throw new Error(`No processor parameter for Pro Studio slider: ${key}`);
         const [track] = visible(slider);
         const [fill, thumb] = visible(track);
         const [label] = visible(visible(value)[0]);
@@ -552,9 +556,8 @@ for (const [group, document] of Object.entries(proDocuments)) {
         for (const [part, target] of [['fill', fill], ['thumb', thumb], ['label', label]]) {
             parts.set(target.id, { field, key, part, trackWidth: layout.width });
         }
-        const initial = fill.properties.layout.width / layout.width;
         const title = buttonText(name).trim();
-        proControls.set(key, { field, title, initial, label: label.text });
+        proControls.set(key, { field, title });
         if (pinnedEasy) {
             const pinAction = `togglePin:${key}`;
             actions[pinAction] = model => {
@@ -563,10 +566,9 @@ for (const [group, document] of Object.entries(proDocuments)) {
             };
             actions[`pinnedDial:${key}`] = (model, event) => {
                 if (model.dragging !== key) return model;
-                const current = field ? model[field] : model.proValues[key] ?? initial;
+                const current = model[field];
                 const next = clamp(current - event.deltaY / 200, 0, 1);
-                return field ? { ...model, [field]: next }
-                    : { ...model, proValues: { ...model.proValues, [key]: next } };
+                return { ...model, [field]: next };
             };
             actions[`beginPinnedDial:${key}`] = model => ({ ...model, dragging: key });
             parts.set(pin.id, { field, key, part: 'pin', trackWidth: 0 });
@@ -578,8 +580,7 @@ for (const [group, document] of Object.entries(proDocuments)) {
         actions[action] = (model, event) => {
             if (model.dragging !== key || !Number.isFinite(event.x)) return model;
             const position = clamp((event.x - x - (layout.x ?? 0)) / layout.width, 0, 1);
-            return field ? { ...model, [field]: position }
-                : { ...model, proValues: { ...model.proValues, [key]: position } };
+            return { ...model, [field]: position };
         };
         const begin = `${action}:begin`;
         actions[begin] = (model, event) => actions[action]({ ...model, dragging: key }, event);
@@ -601,8 +602,8 @@ const withLayout = (node, fields) => ({
 });
 
 function pinnedDial(template, key, offset, model) {
-    const { field, title, initial, label } = proControls.get(key);
-    const value = field ? model[field] : model.proValues[key] ?? initial;
+    const { field, title } = proControls.get(key);
+    const value = model[field];
     const angle = Math.max(-134.5, -135 + 270 * value);
     function clone(node) {
         const { identity, ...visual } = node;
@@ -617,8 +618,7 @@ function pinnedDial(template, key, offset, model) {
         }
         if (d) result.properties = { ...node.properties, path: { ...node.properties.path, d } };
         if (node.text === 'Bow position' || node.text === 'near bridge') {
-            const text = node.text === 'Bow position' ? title :
-                !field && model.proValues[key] === undefined ? label : proLabel(field, value);
+            const text = node.text === 'Bow position' ? title : proLabel(field, value);
             const width = node.properties.layout.width;
             result = withLayout({ ...result, text }, { x: (width - 96) / 2, width: 96 });
             result.properties.text = { ...result.properties.text, textAlign: 'center' };
@@ -731,7 +731,7 @@ function Studio({ model }) {
 mount(createApp({
     id: 'physical-studio-cello',
     stateVersion: '1',
-    initialState: { instrument: geometry.instrument, mode: 'easy', proGroup: 'Bow', pins: [], proValues: {}, bowSpeed: 0.48, rosinGrip: 0.8, bowAttack: 0.3, bowWidth: 0.5, bowChangeNoise: 0.22, pickupDistance: 0.35, stereoWidth: 0.6, roomMix: 0, roomEarly: 0.4, roomTail: 0.5, sympatheticRing: 0, stiffness: 0, fingerNoise: 0, bodySize: 0.6, wood: 0.45, resonance: 0.55, wolfTone: 0.1, playingStyle: 'Arco', keyboardBase: capturedBase, pressure: 0.55, position: 0.4, damping: 0.25, vibrato: 0.35, vibratoRate: 0.5, portamento: 0.2, bend: 0.5, expression: 0.6, dragging: null, held: {}, notes: [], bow: null, pluck: null, pluckId: 0 },
+    initialState: { instrument: geometry.instrument, mode: 'easy', proGroup: 'Bow', pins: [], outputLevel: 0.8, tuning: 0.5, tone: 0.55, bowSpeed: 0.48, rosinGrip: 0.8, bowAttack: 0.3, bowWidth: 0.5, bowChangeNoise: 0.22, pickupDistance: 0.35, stereoWidth: 0.6, roomMix: 0, roomEarly: 0.4, roomTail: 0.5, sympatheticRing: 0, stiffness: 0, fingerNoise: 0, bodySize: 0.6, wood: 0.45, resonance: 0.55, wolfTone: 0.1, playingStyle: 'Arco', keyboardBase: capturedBase, pressure: 0.55, position: 0.4, damping: 0.25, vibrato: 0.35, vibratoRate: 0.5, portamento: 0.2, bend: 0.5, expression: 0.6, dragging: null, held: {}, notes: [], bow: null, pluck: null, pluckId: 0 },
     actions,
     render: model => <Studio model={model} />,
 }));

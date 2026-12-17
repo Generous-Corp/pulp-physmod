@@ -180,6 +180,9 @@ private:
             NSDictionary* preset = saved_presets_[static_cast<std::size_t>(*profile)];
             if (preset) [model addEntriesFromDictionary:preset];
         }
+        model[@"outputLevel"] = @(values[kBowLevel]);
+        model[@"tuning"] = @(values[kBowTune]);
+        model[@"tone"] = @(values[kBowTone]);
         model[@"bowSpeed"] = @(values[kBowSpeed]);
         model[@"rosinGrip"] = @(values[kBowGrip]);
         model[@"bowAttack"] = @(values[kBowAttack]);
@@ -233,6 +236,9 @@ private:
                 params_.set_normalized(static_cast<state::ParamID>(i), values[i]);
             instrument_->set_editor_profile(*profile);
         }
+        output_level_ = values[kBowLevel];
+        tuning_ = values[kBowTune];
+        tone_ = values[kBowTone];
         speed_ = values[kBowSpeed];
         grip_ = values[kBowGrip];
         attack_ = values[kBowAttack];
@@ -287,6 +293,9 @@ private:
             }
             return [value floatValue];
         };
+        const float output_level = normalized(@"outputLevel");
+        const float tuning = normalized(@"tuning");
+        const float tone = normalized(@"tone");
         const float speed = normalized(@"bowSpeed");
         const float grip = normalized(@"rosinGrip");
         const float attack = normalized(@"bowAttack");
@@ -334,6 +343,18 @@ private:
         if (style != playing_style_) {
             playing_style_ = style;
             params_.set_normalized(kBowPlayingStyle, static_cast<float>(style) / 3.0f);
+        }
+        if (output_level != output_level_) {
+            output_level_ = output_level;
+            params_.set_normalized(kBowLevel, output_level_);
+        }
+        if (tuning != tuning_) {
+            tuning_ = tuning;
+            params_.set_normalized(kBowTune, tuning_);
+        }
+        if (tone != tone_) {
+            tone_ = tone;
+            params_.set_normalized(kBowTone, tone_);
         }
         if (speed != speed_) {
             speed_ = speed;
@@ -462,6 +483,9 @@ private:
     std::array<bool, 128> notes_{};
     unsigned long long pluck_id_ = 0;
     NSUInteger playing_style_ = 0;
+    float output_level_ = 0;
+    float tuning_ = 0;
+    float tone_ = 0;
     float speed_ = 0;
     float grip_ = 0;
     float attack_ = 0;
@@ -976,10 +1000,13 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                                         Control{kBowBodySize, "body-size", 207, 626},
                                         Control{kBowWood, "wood", 828, 626},
                                         Control{kBowResonance, "resonance", 207, 672},
-                                        Control{kBowWolf, "wolf-tone", 828, 672}}) {
-                    const bool body = c.id >= kBowBodySize;
-                    const bool strings = c.id >= kBowSympathetic && !body;
-                    const bool space = c.id >= kBowDistance && !strings && !body;
+                                        Control{kBowWolf, "wolf-tone", 828, 672},
+                                        Control{kBowLevel, "output-level", 828, 718},
+                                        Control{kBowTune, "tuning", 207, 718},
+                                        Control{kBowTone, "tone", 207, 718}}) {
+                    const bool body = c.id >= kBowBodySize || c.id == kBowTone;
+                    const bool strings = (c.id >= kBowSympathetic && !body) || c.id == kBowTune;
+                    const bool space = (c.id >= kBowDistance && !strings && !body) || c.id == kBowLevel;
                     const bool needs_room = c.id == kBowEarly || c.id == kBowTail;
                     if (space) click(260, 578);
                     if (strings) click(134, 578);
