@@ -36,6 +36,10 @@
 namespace pulp::examples {
 namespace {
 
+NSBundle* studio_bundle() {
+    return [NSBundle bundleForClass:PhysicalStudioInstrumentPicker.class];
+}
+
 NSDictionary* dictionary(NSData* bytes, NSJSONReadingOptions options = 0) {
     id value = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:options error:nullptr] : nil;
     return [value isKindOfClass:NSDictionary.class] ? value : nil;
@@ -54,7 +58,7 @@ public:
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
         auto* container = (__bridge NSView*)parent.handle;
         if (!mount(container, @"physical-studio", current_values(), std::nullopt)) return false;
-        if ([NSBundle.mainBundle pathForResource:@"physical-studio-violin" ofType:@"js"]) {
+        if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
             const auto y = container.isFlipped ? 10 : 764;
             picker_ = [[PhysicalStudioInstrumentPicker alloc]
                 initWithFrame:NSMakeRect(210, y, 164, 26) pullsDown:NO];
@@ -170,8 +174,8 @@ private:
 
     bool mount(NSView* container, NSString* resource, const Values& values,
                std::optional<BowedStringProfile> profile) {
-        NSString* bundle = [NSBundle.mainBundle pathForResource:resource ofType:@"js"];
-        NSString* seed = [NSBundle.mainBundle pathForResource:[resource stringByAppendingString:@".snapshot"] ofType:@"json"];
+        NSString* bundle = [studio_bundle() pathForResource:resource ofType:@"js"];
+        NSString* seed = [studio_bundle() pathForResource:[resource stringByAppendingString:@".snapshot"] ofType:@"json"];
         if (!bundle || !seed) return false;
         auto* snapshot = dictionary([NSData dataWithContentsOfFile:seed], NSJSONReadingMutableContainers);
         auto* model = static_cast<NSMutableDictionary*>(snapshot[@"state"][@"model"]);
@@ -556,7 +560,7 @@ private:
 }  // namespace
 
 std::unique_ptr<format::Processor> create_vellum_bowed_string() {
-    NSString* seed = [NSBundle.mainBundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+    NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
     auto* snapshot = dictionary(seed ? [NSData dataWithContentsOfFile:seed] : nil);
     NSString* instrument = snapshot[@"state"][@"model"][@"instrument"];
     auto profile = BowedStringProfile::cello;
@@ -654,7 +658,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         std::filesystem::create_directories(output);
         float cello_bow_x = 800, cello_bow_y = 267;
         float cello_pluck_x = 537, cello_pluck_y = 267;
-        NSString* seed = [NSBundle.mainBundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+        NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
         if (seed) {
             NSDictionary* snapshot = dictionary([NSData dataWithContentsOfFile:seed]);
             NSDictionary* contacts = snapshot[@"state"][@"model"][@"stageContacts"];
