@@ -194,6 +194,7 @@ private:
             {@"Valve noise",31,0.2f}, {@"Half valve",23,0.0f}, {@"Mute type",26,0.0f},
             {@"Mute depth",28,0.5f}, {@"Distance",12,0.45f},
             {@"Bell direction",13,0.7f}, {@"Tail",90,0.55f}, {@"Room",91,0.4f},
+            {@"Output level",7,0.7874016f},
         };
         for (const auto& control : controls)
             parameter(control.id, pro[control.name] ?: @(control.default_value));
@@ -400,13 +401,13 @@ int verify_trumpet(const char* evidence_directory) {
             struct StudioTab {
                 float x;
                 const char* filename;
-                std::array<unsigned, 4> params;
+                std::array<unsigned, 5> params;
             };
             for (const auto& tab : {
                 StudioTab{80,"pro-breath.png",{27,16,14,29}},
                 StudioTab{143,"pro-tube.png",{100,19,31,23}},
                 StudioTab{203,"pro-mute.png",{26,28,0,0}},
-                StudioTab{266,"pro-space.png",{91,12,13,90}},
+                StudioTab{266,"pro-space.png",{91,12,13,90,7}},
             }) {
                 click(tab.x, 579);
                 auto current = capture((std::string(prefix) + tab.filename).c_str());
@@ -414,7 +415,7 @@ int verify_trumpet(const char* evidence_directory) {
                     const auto id = tab.params[row];
                     if (!id) continue;
                     const float x = row % 2 ? 850 : 229;
-                    const float y = row < 2 ? 626 : 672;
+                    const float y = 626 + 46 * (row / 2);
                     pointer(Phase::down, x, y);
                     pointer(Phase::move, x + 211, y);
                     pointer(Phase::up, x + 211, y);
@@ -425,6 +426,38 @@ int verify_trumpet(const char* evidence_directory) {
                     current = moved;
                 }
             }
+            if (prefix.empty()) {
+                const auto level_peak = [&](float level) {
+                    click(207 + 279 * level, 718);
+                    if (std::abs(params.get_normalized(7) - level) > 0.005f)
+                        throw std::runtime_error("Trumpet Output level slider missed the processor");
+                    processor.prepare(prepare);
+                    processor.enqueue_editor_midi(midi::MidiEvent::note_on(0, 57, 100));
+                    const auto peak = render(40);
+                    processor.enqueue_editor_midi(midi::MidiEvent::note_off(0, 57, 0));
+                    render(4);
+                    return peak;
+                };
+                const auto quiet = level_peak(0.2f);
+                const auto loud = level_peak(0.8f);
+                if (quiet < 0.001f || loud < quiet * 3.0f || loud > quiet * 5.0f)
+                    throw std::runtime_error("Trumpet Output level did not scale the rendered audio");
+                std::cout << "Output level sweep peaks " << quiet << " and " << loud << '\n';
+            }
+            click(604, 718);
+            click(1142, 26);
+            const auto level_pinned = capture((std::string(prefix) + "output-level-pinned.png").c_str());
+            const float previous_level = params.get_normalized(7);
+            pointer(Phase::down, 588, 570);
+            pointer(Phase::move, 588, 610);
+            pointer(Phase::up, 588, 610);
+            if (std::abs(params.get_normalized(7) - (previous_level - 0.2f)) > 0.005f ||
+                capture() == level_pinned)
+                throw std::runtime_error("Pinned Output level did not change its processor parameter and frame");
+            click(1212, 26);
+            click(266, 579);
+            click(604, 718);
+            click(207 + 279 * 0.7874016f, 718);
             click(80, 579);
             click(604, 626);
             click(1225, 626);
@@ -558,7 +591,7 @@ int verify_trumpet(const char* evidence_directory) {
                     throw std::runtime_error(std::string(info.name) + " keyboard: expected MIDI " +
                         std::to_string(info.editor_keyboard_note) + ", got " +
                         std::to_string(editor.note()) + ", peak " + std::to_string(peak));
-                std::cout << info.name << " profile passed 14 Pro sliders, pin editing and playback at peak " << peak << '\n';
+                std::cout << info.name << " profile passed 15 Pro sliders, pin editing and playback at peak " << peak << '\n';
             }
             [editor.view() keyUp:key(NSEventTypeKeyUp)];
             if (profile_bundle(TrumpetProfile::piccolo)) {
@@ -595,7 +628,7 @@ int verify_trumpet(const char* evidence_directory) {
         }
         std::cout << "Native knob, valve, mute, pitch wheel and breath pedal respond; breath note " << initial_note
                   << " sounded at peak " << held_peak << "; mouse and QWERTY notes released; "
-                  << "all 14 Pro sliders updated their parameters; pin drag and removal passed\n";
+                  << "all 15 Pro sliders updated their parameters; pin drag and removal passed\n";
         return 0;
     }
 }

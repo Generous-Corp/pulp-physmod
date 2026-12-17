@@ -747,13 +747,17 @@ function verifyEditor(runtime, overlays) {
         for (const [index, group] of groups.entries()) {
             act(button('showProGroup:' + group).id, 'press', null);
             audit('Pro ' + group, proDocs[group]);
-            const name = knownControls[index];
-            const slider = button('sliderBegin:' + group + '|' + name);
-            act(slider.id, 'press', { x: 2000 });
-            assert.equal(model().proValues[name], 1);
-            act(slider.id, 'drag', { x: 0 });
-            act(slider.id, 'release', null);
-            assert.equal(model().proValues[name], 0);
+            const controls = [knownControls[index]];
+            if (!woodwind && group === 'Space') controls.push('Output level');
+            for (const name of controls) {
+                const slider = button('sliderBegin:' + group + '|' + name);
+                assert.ok(slider, `Missing ${group} slider: ${name}`);
+                act(slider.id, 'press', { x: 2000 });
+                assert.equal(model().proValues[name], 1);
+                act(slider.id, 'drag', { x: 0 });
+                act(slider.id, 'release', null);
+                assert.equal(model().proValues[name], 0);
+            }
         }
         act(button('showProGroup:Breath').id, 'press', null);
         act(button('togglePin:Breath noise').id, 'press', null);

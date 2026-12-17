@@ -543,6 +543,8 @@ def stage_trumpet(html):
         ('<ellipse cx="{{vl.mx}}"', '<ellipse id="valve-cap-{{vl.i}}" cx="{{vl.mx}}"'),
         ('return { sx: x + 10, sy: by', 'return { i: k, sx: x + 10, sy: by'),
         ('<path d="{{v.air}}"', '<path id="trumpet-air" d="{{v.air}}"'),
+        ("['Tail', 0.55, '2.2 s']] }] },",
+         "['Tail', 0.55, '2.2 s'], ['Output level', 0.7874016, '79%']] }] },"),
         ('<ellipse cx="742" cy="190" rx="10" ry="90" fill="{{p.tint}}"',
          '<ellipse id="trumpet-bell" cx="742" cy="190" rx="10" ry="90" fill="{{p.tint}}"'),
     )
