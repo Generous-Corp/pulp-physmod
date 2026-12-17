@@ -691,8 +691,9 @@ quiet lead-in, sustained signal, peak headroom and tail after note-off.
 
 This exercises the default solo cello. It does not exercise the section profiles
 or verify the editor. The version printed is the Audio Component version, which
-can be shared by different builds. Verify the installed binary separately when
-testing a specific package.
+can be shared by different builds. To render a specific solo build, pass
+`--solo path/to/BowedString.component`. The verifier loads that bundle's factory
+under a process-local subtype and prints the binary it used.
 
 ### Cello Section desktop and CLAP comparison
 

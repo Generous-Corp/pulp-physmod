@@ -1,5 +1,5 @@
 // Offline smoke test for BowedString AUv2 without opening an audio device.
-// swift tools/qa/verify_bowed_au.swift [--preview|--section [component-path]]
+// swift tools/qa/verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path]
 import AVFoundation
 import Foundation
 import MachO
@@ -15,8 +15,10 @@ func code(_ value: String) -> UInt32 {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 let section = arguments.first == "--section"
-guard arguments.isEmpty || arguments == ["--preview"] || (section && arguments.count <= 2) else {
-    fail("Usage: swift verify_bowed_au.swift [--preview|--section [component-path]]")
+let solo = arguments.first == "--solo"
+guard arguments.isEmpty || arguments == ["--preview"] ||
+      (section && arguments.count <= 2) || (solo && arguments.count == 2) else {
+    fail("Usage: swift verify_bowed_au.swift [--preview|--section [component-path]|--solo component-path]")
 }
 let noteOption = ProcessInfo.processInfo.environment["PHYSMOD_AU_NOTE"] ?? "57"
 guard let note = UInt8(noteOption), note <= 127 else {
@@ -32,7 +34,7 @@ let preview = arguments == ["--preview"]
 let executable = section ? "CelloSectionPreview" : "BowedString"
 let expectedName = preview ? "BowedString Preview" : executable
 let requestedBinary: URL? = arguments.count == 2
-    ? URL(fileURLWithPath: arguments[1]).appendingPathComponent("Contents/MacOS/CelloSectionPreview")
+    ? URL(fileURLWithPath: arguments[1]).appendingPathComponent("Contents/MacOS/\(executable)")
         .resolvingSymlinksInPath()
     : nil
 var descriptor = AudioComponentDescription(
@@ -45,12 +47,12 @@ if let binary = requestedBinary {
     guard let bundle = Bundle(url: componentURL),
           let components = bundle.object(forInfoDictionaryKey: "AudioComponents") as? [[String: Any]],
           components.count == 1, let info = components.first,
-          info["type"] as? String == "aumu", info["subtype"] as? String == "PCsp",
+          info["type"] as? String == "aumu", info["subtype"] as? String == (section ? "PCsp" : "PBoS"),
           info["manufacturer"] as? String == "Pulp",
           let name = info["name"] as? String,
           let version = info["version"] as? UInt32,
           let factoryName = info["factoryFunction"] as? String else {
-        fail("Invalid Cello Section Preview component metadata: \(componentURL.path)")
+        fail("Invalid \(expectedName) component metadata: \(componentURL.path)")
     }
     guard let image = dlopen(binary.path, RTLD_NOW | RTLD_LOCAL) else {
         fail("Could not load requested AU: \(String(cString: dlerror()))")
@@ -58,7 +60,7 @@ if let binary = requestedBinary {
     guard let symbol = dlsym(image, factoryName) else { fail("Missing AU factory: \(factoryName)") }
     // Register an alternate subtype for this process so the installed preview
     // cannot be selected through the same four-character registration code.
-    descriptor.componentSubType = code("PCqa")
+    descriptor.componentSubType = code(section ? "PCqa" : "PBqa")
     let factory = unsafeBitCast(symbol, to: AudioComponentFactoryFunction.self)
     _ = AudioComponentRegister(&descriptor, name as CFString, version, factory)
 }
