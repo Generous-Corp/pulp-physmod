@@ -115,14 +115,22 @@ def main():
         velocity = row.get('velocity', 100)
         params = row.get('parameters', {})
         automation = row.get('automation', {})
+        note_overrides = row.get('midi_notes', {})
         if type(note) is not int or not 0 <= note <= 127:
             raise ValueError('Expected a MIDI note from 0 through 127')
         if type(velocity) is not int or not 1 <= velocity <= 127:
             raise ValueError('Expected a MIDI velocity from 1 through 127')
         if (set(params) | set(automation)) - set(labels):
             raise ValueError(f'Unknown parameter labels in row {index + 1}')
+        if not isinstance(note_overrides, dict) or set(note_overrides) - set(labels):
+            raise ValueError(f'Unknown MIDI note labels in row {index + 1}')
+        notes = {label: note_overrides.get(label, note) for label in labels}
+        if any(type(value) is not int or not 0 <= value <= 127 for value in notes.values()):
+            raise ValueError(f'Expected MIDI notes from 0 through 127 in row {index + 1}')
         comparison = {'name': row['name'], 'note': note, 'velocity': velocity,
                       'reference': [], 'candidates': {}}
+        if note_overrides:
+            comparison['midi_notes'] = notes
         if 'label' in config['reference']:
             comparison['reference_label'] = config['reference']['label']
         if 'sweep' in row:
@@ -139,7 +147,8 @@ def main():
                 command = [str(pulp), 'audio', 'render', '--plugin', str(bundle),
                            '--format', plugin['format'], '--out', str(path), '--in-channels', '0',
                            '--sample-rate', '48000', '--duration-frames', str(2 * hold_frames),
-                           '--wav-format', 'float32', '--midi', f'note:{note},{velocity},0,{hold_frames}']
+                           '--wav-format', 'float32', '--midi',
+                           f'note:{notes[label]},{velocity},0,{hold_frames}']
                 if plugin.get('id'):
                     command += ['--id', plugin['id']]
                 if binary is not None:

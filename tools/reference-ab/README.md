@@ -64,6 +64,12 @@ at block boundaries, so check the resulting WAV if timing matters. Use `paramete
 value and `automation` for changes during the take. The analysis expects a sustained
 pitched note at the specified MIDI pitch.
 
+For a transposing plug-in or preset, set `note` to the sounding MIDI pitch
+and `midi_notes` to the input notes that differ from it. For example, a row
+with `"note": 48, "midi_notes": {"reference": 60}` sends MIDI 60 to the
+reference and MIDI 48 to the other tracks. Verify the sounding pitch before
+comparing tone. The generated matrix records the notes sent to each track.
+
 ```sh
 python3 tools/reference-ab/render_character_matrix.py \
   /path/to/pulp matrix.json comparison
