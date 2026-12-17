@@ -20,7 +20,7 @@ and open `listening/index.html`. Each named button plays a level-matched take.
 The WAVs must be 48 kHz stereo with equal hold and release durations. The
 blind page uses at least two distinct reference takes.
 
-Use local CLAP or VST3 builds to compare an instrument with another build or
+Use local CLAP, VST3, or macOS Audio Unit builds to compare an instrument with another build or
 with different parameter settings. The host repeats the reference three times
 per row. Each render uses the same note, velocity, 48 kHz sample rate, and
 1.5-second hold and release. The tool records render commands and WAV hashes.
@@ -48,6 +48,13 @@ Paths are relative to the matrix location. For a bundle with multiple
 instruments, set the plug-in's `id` to its host descriptor ID. The renderer
 checks that the host selects that ID before rendering. Supply parameter IDs
 and values in each plug-in's plain units.
+
+For Audio Units, use `"format": "au"`, the installed `.component` path,
+and the full component ID reported by `pulp audio plugin-inspect`.
+The renderer records the reported latency and checks the actual executable
+loaded by the render process on every take. It rejects the render if it
+cannot verify the loaded component path and binary hash.
+
 Each row can also schedule changes at specific sample frames. For example,
 `"automation": {"Build B": [{"id": 4, "value": 20, "frame": 5760}]}` requests a
 change to parameter 4 at 120 ms in a 48 kHz render. A plug-in can apply events

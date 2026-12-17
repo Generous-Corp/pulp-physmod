@@ -9,13 +9,48 @@ import argparse
 import hashlib
 import json
 from math import isfinite
+import os
 from pathlib import Path
+import plistlib
+import re
 import subprocess
+import sys
 
 import numpy as np
 import soundfile as sf
 
 from listen_character_matrix import sustain_rms
+
+
+def au_binary(bundle):
+    contents = bundle / 'Contents'
+    with (contents / 'Info.plist').open('rb') as plist:
+        name = plistlib.load(plist).get('CFBundleExecutable')
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        raise ValueError(f'Invalid Audio Unit executable name in {bundle}')
+    directory = (contents / 'MacOS').resolve(strict=True)
+    binary = (directory / name).resolve(strict=True)
+    if directory.parent != contents or binary.parent != directory or not binary.is_file():
+        raise ValueError(f'Audio Unit executable is outside the bundle: {binary}')
+    return binary
+
+
+def verify_au_load(log, pulp, binary):
+    images = {}
+    for line in log.splitlines():
+        match = re.fullmatch(r'dyld\[(\d+)\]: <[\da-fA-F-]+> (/.+)', line)
+        if match:
+            pid, path = match.groups()
+            images.setdefault(pid, set()).add(Path(path))
+    workers = []
+    for pid, paths in images.items():
+        components = {path.resolve() for path in paths if any(
+            parent.suffix == '.component' for parent in path.parents)}
+        if pulp in paths and components:
+            workers.append((pid, components))
+    if len(workers) != 1 or workers[0][1] != {binary}:
+        raise ValueError(f'Could not verify exactly one render process loaded {binary}: {workers}')
+    return int(workers[0][0])
 
 
 def main():
@@ -36,24 +71,41 @@ def main():
         parser.error('Specify a reference, candidate and at least one row')
     plugins = [config['reference'], *config['candidates'].values()]
     base = args.matrix.resolve().parent
-    for plugin in plugins:
+    pulp = args.pulp.resolve()
+    bundles = {}
+    for label, plugin in zip(labels, plugins):
         path = (base / plugin['path']).resolve()
         fmt = plugin['format']
-        # AU registration can resolve a different binary with the same component
-        # ID. Require a path-based format until the host can prove AU identity.
-        if fmt not in ('clap', 'vst3') or path.suffix != f'.{fmt}':
-            parser.error(f'Expected a CLAP or VST3 bundle: {path}')
+        suffixes = {'clap': '.clap', 'vst3': '.vst3', 'au': '.component'}
+        if fmt not in suffixes or path.suffix != suffixes[fmt]:
+            parser.error(f'Expected a CLAP, VST3 or Audio Unit bundle: {path}')
         if not path.is_dir():
             parser.error(f'Bundle does not exist: {path}')
+        binary = None
+        binary_hash = None
+        latency = 0
+        if fmt == 'au':
+            if sys.platform != 'darwin' or not plugin.get('id'):
+                parser.error(f'Audio Unit comparison needs macOS and a component ID: {path}')
+            binary = au_binary(path)
+            binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
         if plugin.get('id'):
-            command = [str(args.pulp.resolve()), 'audio', 'plugin-inspect', '--plugin', str(path),
+            command = [str(pulp), 'audio', 'plugin-inspect', '--plugin', str(path),
                        '--format', fmt, '--id', plugin['id']]
             inspection = subprocess.run(command, capture_output=True, text=True, timeout=45)
             if inspection.returncode:
                 parser.error(f'Could not inspect {path}: {inspection.stderr.strip()}')
-            selected_id = json.loads(inspection.stdout)['plugin']['unique_id']
+            inspected = json.loads(inspection.stdout)
+            selected_id = inspected['plugin']['unique_id']
             if selected_id != plugin['id']:
                 parser.error(f'{path} selected {selected_id!r}; requested {plugin["id"]!r}')
+            if binary is not None:
+                reported = inspected.get('latency', {})
+                latency = reported.get('samples')
+                if (reported.get('status') != 'available' or type(latency) is not int
+                        or not 0 <= latency <= min(24000, hold_frames - 1)):
+                    parser.error(f'Audio Unit latency unavailable or outside the analysis range: {path}')
+        bundles[label] = (path, binary, binary_hash, latency)
     args.output.mkdir(parents=True, exist_ok=False)
     output = args.output.resolve()
     rows = []
@@ -76,15 +128,22 @@ def main():
         if 'sweep' in row:
             comparison['sweep'] = row['sweep']
         for lane, (label, plugin) in enumerate(zip(labels, plugins)):
-            bundle = (base / plugin['path']).resolve()
+            bundle, binary, binary_hash, latency = bundles[label]
+            if binary is not None:
+                if label == 'reference':
+                    comparison['reference_latency'] = latency
+                else:
+                    comparison.setdefault('candidate_latency', {})[label] = latency
             for repeat in range(3 if label == 'reference' else 1):
                 path = output / f'row-{index+1}-lane-{lane}-take-{repeat+1}.wav'
-                command = [str(args.pulp.resolve()), 'audio', 'render', '--plugin', str(bundle),
+                command = [str(pulp), 'audio', 'render', '--plugin', str(bundle),
                            '--format', plugin['format'], '--out', str(path), '--in-channels', '0',
                            '--sample-rate', '48000', '--duration-frames', str(2 * hold_frames),
                            '--wav-format', 'float32', '--midi', f'note:{note},{velocity},0,{hold_frames}']
                 if plugin.get('id'):
                     command += ['--id', plugin['id']]
+                if binary is not None:
+                    command += ['--warmup-ms', '2000']
                 for param, value in params.get(label, {}).items():
                     if not np.isfinite(float(value)):
                         raise ValueError(f'Non-finite value for {label} parameter {param}')
@@ -98,13 +157,21 @@ def main():
                     command += ['--param', f'{param}={value}@{frame}']
                 with path.with_suffix('.log').open('w') as log:
                     subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT,
-                                   timeout=45)
+                                   timeout=45, env=dict(os.environ, DYLD_PRINT_LIBRARIES='1')
+                                   if binary is not None else None)
+                identity = {}
+                if binary is not None:
+                    pid = verify_au_load(path.with_suffix('.log').read_text(), pulp, binary)
+                    if hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash:
+                        raise ValueError(f'Audio Unit binary changed during rendering: {binary}')
+                    identity = {'binary': str(binary), 'binary_sha256': binary_hash,
+                                'render_pid': pid, 'latency_samples': latency}
                 signal, rate = sf.read(path)
                 if rate != 48000 or signal.shape != (2 * hold_frames, 2) or not np.isfinite(signal).all():
                     raise ValueError(f'Malformed render: {path}')
                 sustain_rms(signal, path)
                 evidence.append({'label': label, 'command': command, 'file': path.name,
-                                 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+                                 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), **identity})
                 if label == 'reference':
                     comparison['reference'].append(path.name)
                 else:
