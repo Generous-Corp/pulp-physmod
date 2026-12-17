@@ -188,6 +188,7 @@ public:
         tremolo_ = false;
         motion_depth_ = 0.0;
         bridge_pickup_mix_ = 0.0;
+        bow_motion_range_ = 0.085;
         motion_ = 0.0;
     }
 
@@ -240,9 +241,10 @@ public:
     // Each player changes bow speed at slightly different times. Interpolate
     // between targets in sample time, independent of the host buffer size.
     void begin_stroke_motion(std::uint32_t seed, double depth = 0.0, double delay_seconds = 0.0,
-                             double bridge_pickup_mix = 0.0) noexcept {
+                             double bridge_pickup_mix = 0.0, double bow_motion_range = 0.085) noexcept {
         motion_depth_ = depth;
         bridge_pickup_mix_ = bridge_pickup_mix;
+        bow_motion_range_ = bow_motion_range;
         motion_seed_ = seed;
         motion_ = 0;
         motion_step_ = 0;
@@ -384,7 +386,7 @@ public:
             }
             --motion_left_;
             motion_ += motion_step_;
-            target *= 1.0 + 0.085 * motion_;
+            target *= 1.0 + bow_motion_range_ * motion_;
         }
         v_bow_ += (target - v_bow_) * (bowing_ ? attack_ramp_ : bow_ramp_);
         engage_ += (engage_target_ - engage_) * bow_ramp_;
@@ -609,6 +611,7 @@ private:
     int motion_left_ = 0;
     double motion_depth_ = 0;
     double bridge_pickup_mix_ = 0;
+    double bow_motion_range_ = 0.085;
     double motion_ = 0, motion_step_ = 0;
     double dispersion_ = 0, dispersion_memory_ = 0;
     double contact_low_ = 0.0;

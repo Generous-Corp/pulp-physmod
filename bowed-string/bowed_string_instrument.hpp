@@ -914,13 +914,14 @@ private:
             // Leave the initial Violin contact to the attack and bow-change controls.
             const double motion_delay = violin_section ? 0.12 : 0.0;
             const double bridge_pickup_mix = violin_section ? 0.38 : 0.0;
+            const double bow_motion_range = viola_section ? 0.27 : 0.085;
             const auto stroke = static_cast<std::uint32_t>(ages_[idx]) * 0x9e3779b9u;
             voices_[idx].begin_stroke_motion((stroke ^ 0x6134e521u) | 1u,
-                                             motion_depth, motion_delay, bridge_pickup_mix);
+                                             motion_depth, motion_delay, bridge_pickup_mix, bow_motion_range);
             side_voices_[0][idx].begin_stroke_motion((stroke ^ 0x85ebca6bu) | 1u,
-                                                  motion_depth, motion_delay, bridge_pickup_mix);
+                                                  motion_depth, motion_delay, bridge_pickup_mix, bow_motion_range);
             side_voices_[1][idx].begin_stroke_motion((stroke ^ 0xc2b2ae35u) | 1u,
-                                                  motion_depth, motion_delay, bridge_pickup_mix);
+                                                  motion_depth, motion_delay, bridge_pickup_mix, bow_motion_range);
         }
         const bool cello_section = active_profile_ == BowedStringProfile::cello_section;
         // Around open G, give the pickup more time to radiate the initial
@@ -1022,6 +1023,11 @@ private:
             const double high = (note - 64.0) / 0.60;
             pickup_tilt = 1.10 * std::exp(-0.5 * high * high) -
                           0.65 * std::exp(-0.5 * low * low);
+        } else if (viola && notes_[idx] != kNoNote && playing_style_ != BowPlayingStyle::pizzicato) {
+            // Shorter strings radiate more upper partials. Shape each voice
+            // before the section is mixed so lower notes retain their balance.
+            const double upper = std::clamp((note - 64.0) / 6.0, 0.0, 1.0);
+            pickup_tilt = 0.85 * upper;
         }
         voices_[idx].set_pickup_tilt(pickup_tilt);
         voices_[idx].set_low_body_mode(body_frequency, body_amount, direct_reduction);
