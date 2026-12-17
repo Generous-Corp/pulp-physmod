@@ -46,15 +46,12 @@ int main(int argc, char **argv) {
             NSView *view = [editor uiViewForAudioUnit:unit withSize:NSMakeSize(1280, 800)];
             REQUIRE(view != nil && view.subviews.count > 0);
             REQUIRE(view.frame.size.width == 1280 && view.frame.size.height == 800);
-            NSView *studio = nil;
-            for (NSView *child in view.subviews) {
-                if ([NSStringFromClass(child.class) isEqualToString:@"VellumApplicationView"])
-                    studio = child;
-            }
-            REQUIRE(studio != nil);
             NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds
                 styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
             window.contentView = view;
+            NSPoint knob = [view convertPoint:NSMakePoint(89, view.isFlipped ? 567 : 233) toView:nil];
+            NSView *studio = [view hitTest:knob];
+            REQUIRE([NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
             REQUIRE(AudioUnitInitialize(unit) == noErr);
             AudioUnitParameterValue before = 0, after = 0;
             REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &before) == noErr);

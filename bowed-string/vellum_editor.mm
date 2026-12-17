@@ -46,6 +46,9 @@ NSDictionary* dictionary(NSData* bytes, NSJSONReadingOptions options = 0) {
     return [value isKindOfClass:NSDictionary.class] ? value : nil;
 }
 
+constexpr std::uint32_t studio_width = 1280;
+constexpr std::uint32_t studio_height = 800;
+
 class StudioEditor final : public format::Editor, public format::EditorAutomation {
 public:
     StudioEditor(BowedStringInstrument& instrument, format::ParamPort& params)
@@ -67,11 +70,16 @@ public:
             if (![snapshot[@"state"][@"model"][@"instrument"] isEqual:artwork]) return false;
             resource = @"physical-studio";
         }
-        if (!mount(container, resource, current_values(), std::nullopt)) return false;
+        canvas_ = [[NSView alloc] initWithFrame:NSZeroRect];
+        layout_canvas();
+        [container addSubview:canvas_];
+        if (!mount(canvas_, resource, current_values(), std::nullopt)) {
+            remove_canvas();
+            return false;
+        }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
-            const auto y = container.isFlipped ? 10 : 764;
             picker_ = [[PhysicalStudioInstrumentPicker alloc]
-                initWithFrame:NSMakeRect(210, y, 164, 26) pullsDown:NO];
+                initWithFrame:NSMakeRect(210, studio_height - 36, 164, 26) pullsDown:NO];
             picker_.target = picker_;
             picker_.action = @selector(selectInstrument:);
             for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
@@ -87,7 +95,7 @@ public:
                 const auto profile = static_cast<BowedStringProfile>(selection);
                 if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
             };
-            [container addSubview:picker_];
+            [canvas_ addSubview:picker_];
         }
         return true;
     }
@@ -123,8 +131,7 @@ public:
     void detach() override {
         remove_picker();
         observer_lifetime_.reset();
-        [view_ removeFromSuperview];
-        view_ = nil;
+        remove_canvas();
         release_notes();
     }
 
@@ -133,14 +140,27 @@ public:
         observer_lifetime_.reset();
         instrument_ = nullptr;
         notes_.fill(false);
-        view_ = nil;
+        remove_canvas();
     }
 
-    format::EditorSize size() const override { return {1280, 800, scale_}; }
+    format::EditorSize size() const override { return size_; }
+
+    format::ViewSize size_hints() const override {
+        return {.preferred_width = studio_width, .preferred_height = studio_height,
+                .min_width = studio_width / 2, .min_height = studio_height / 2,
+                .max_width = studio_width, .max_height = studio_height,
+                .aspect_ratio = static_cast<double>(studio_width) / studio_height,
+                .design_width = studio_width, .design_height = studio_height,
+                .viewport_policy = format::ViewportPolicy::FixedDesign};
+    }
 
     bool set_size(const format::EditorSize& size) override {
-        if (size.width != 1280 || size.height != 800) return false;
-        scale_ = size.scale;
+        const auto hints = size_hints();
+        if (size.width < hints.min_width || size.width > hints.max_width ||
+            size.height < hints.min_height || size.height > hints.max_height) return false;
+        const bool changed = size.width != size_.width || size.height != size_.height;
+        size_ = size;
+        if (changed) layout_canvas();
         return true;
     }
 
@@ -176,6 +196,24 @@ private:
         for (std::size_t i = 0; i < values.size(); ++i)
             values[i] = params_.get_normalized(static_cast<state::ParamID>(i));
         return values;
+    }
+
+    // Keep the imported scene and the Cocoa picker in the same authored
+    // coordinate space. AppKit maps rendering and pointer input together.
+    void layout_canvas() {
+        const auto scale = std::min(static_cast<double>(size_.width) / studio_width,
+                                    static_cast<double>(size_.height) / studio_height);
+        const auto width = studio_width * scale;
+        const auto height = studio_height * scale;
+        canvas_.frame = NSMakeRect((size_.width - width) / 2, (size_.height - height) / 2, width, height);
+        canvas_.bounds = NSMakeRect(0, 0, studio_width, studio_height);
+    }
+
+    void remove_canvas() {
+        [view_ removeFromSuperview];
+        [canvas_ removeFromSuperview];
+        view_ = nil;
+        canvas_ = nil;
     }
 
     void remove_picker() {
@@ -240,7 +278,7 @@ private:
         auto enabled = std::make_shared<bool>(false);
         const std::weak_ptr<bool> lifetime = enabled;
         std::string error;
-        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
+        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, studio_width, studio_height),
             bundle.fileSystemRepresentation,
             {static_cast<const char*>(state.bytes), state.length},
             [this, lifetime](std::string_view next_model) {
@@ -509,6 +547,7 @@ private:
 
     BowedStringInstrument* instrument_;
     format::ParamPort& params_;
+    NSView* canvas_ = nil;
     NSView* view_ = nil;
     std::array<bool, 128> notes_{};
     unsigned long long pluck_id_ = 0;
@@ -541,7 +580,7 @@ private:
     float portamento_ = 0;
     float expression_ = 0.6f;
     float bend_ = 0.5f;
-    double scale_ = 1;
+    format::EditorSize size_{studio_width, studio_height, 1.0};
     std::string_view mode_ = "easy";
     std::shared_ptr<bool> observer_lifetime_;
     PhysicalStudioInstrumentPicker* picker_ = nil;
@@ -755,7 +794,9 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         NSView* mouse_target = nil;
         const auto pointer = [&](PointerPhase phase, float x, float y, const char* name = nullptr) {
             const auto started = Clock::now();
-            const NSPoint location = [parent convertPoint:NSMakePoint(x, frame.size.height - y)
+            const auto size = editor.size();
+            const auto scale = static_cast<double>(size.width) / studio_width;
+            const NSPoint location = [parent convertPoint:NSMakePoint(x * scale, size.height - y * scale)
                                                   toView:nil];
             const auto send_mouse = [&](NSEventType type, NSInteger clicks) {
                 return [NSEvent mouseEventWithType:type location:location modifierFlags:0
@@ -1314,9 +1355,11 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             if (render(16) >= 0.001f)
                 throw std::runtime_error("QWERTY audio did not release");
             send_key(NSEventTypeKeyDown, NO);
+            NSResponder* keyboard_target = window.firstResponder;
             if (!editor.note_held(48) || ![window makeFirstResponder:nil] || editor.note_held(48))
                 throw std::runtime_error("Focus loss did not release QWERTY C3");
-            [window makeFirstResponder:parent.subviews.firstObject];
+            if (![window makeFirstResponder:keyboard_target])
+                throw std::runtime_error("Physical Studio did not regain keyboard focus");
             click(981, 658);
             if (capture("octave-up.png") == idle)
                 throw std::runtime_error("Octave up did not update the imported keyboard");
@@ -1628,6 +1671,17 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 render(50) >= loud * 0.5f || expression_frame == wheel_idle)
                 throw std::runtime_error("Expression pedal did not move and attenuate the held note");
             send_key(NSEventTypeKeyUp, NO);
+            if (!session->set_size(960, 600))
+                throw std::runtime_error("Physical Studio rejected the fitted viewport");
+            [window setContentSize:NSMakeSize(960, 600)];
+            const auto pressure = store.get_normalized(kBowForce);
+            const auto end_y = pressure < 0.5f ? 527 : 607;
+            pointer(PointerPhase::down, 89, 567);
+            pointer(PointerPhase::move, 89, end_y);
+            pointer(PointerPhase::up, 89, end_y);
+            if (std::abs(store.get_normalized(kBowForce) - pressure - (end_y == 527 ? 0.2f : -0.2f)) > 0.006f)
+                throw std::runtime_error("Bow Pressure did not follow the drag in the fitted viewport");
+            std::cout << "Fitted 960x600 viewport mapped the Bow Pressure drag\n";
             std::cout << "Fingerboard pizzicato peak " << pluck_peak << '\n';
             std::cout << "Easy -> Pro Studio -> Easy; QWERTY C3 press/release/focus loss; pressure 0.75; position 0.6 before bow; A3 peak "
                       << held_peak << "; released peak " << released_peak << '\n';
