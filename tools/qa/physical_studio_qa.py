@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+import wave
 from typing import Any
 
 
@@ -137,6 +138,52 @@ def string_evidence(resources: pathlib.Path, frames: pathlib.Path) -> dict[str, 
     return hashes
 
 
+def standalone_keyboard_evidence(directory: pathlib.Path) -> dict[str, str]:
+    hashes = {}
+    for name in ("idle", "playing"):
+        path = directory / f"{name}.wav"
+        try:
+            with wave.open(str(path), "rb") as recording:
+                if (recording.getnchannels(), recording.getsampwidth(), recording.getframerate()) != (2, 3, 48000):
+                    raise ValueError(f"Unexpected standalone keyboard capture format: {name}")
+                pcm = recording.readframes(16384)
+        except (wave.Error, EOFError) as error:
+            raise ValueError(f"Invalid standalone keyboard capture: {name}") from error
+        if len(pcm) != 16384 * 2 * 3:
+            raise ValueError(f"Incomplete standalone keyboard capture: {name}")
+        peak = max(abs(int.from_bytes(pcm[i:i + 3], "little", signed=True))
+                   for i in range(0, len(pcm), 3))
+        if name == "idle" and peak != 0:
+            raise ValueError("Standalone rendered audio without keyboard input")
+        if name == "playing" and peak < 0.001 * (1 << 23):
+            raise ValueError("Standalone QWERTY sequence did not produce audio")
+        hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
+
+
+def verify_standalone_keyboard(binary: pathlib.Path, directory: pathlib.Path, *,
+                               cwd: str | None, env: dict[str, str] | None) -> dict[str, str]:
+    directory.mkdir()
+    launch_env = {key: value for key, value in (env if env is not None else os.environ).items()
+                  if not key.startswith("PULP_")}
+    launch_env.update(PULP_HEADLESS="1", PULP_AUDIO_DEVICE="null",
+                      PULP_TEST_KEY_FRAMES="3", PULP_FRAMES="8",
+                      PULP_AUDIO_CAPTURE_ROLLING_FORMAT="int24",
+                      PULP_AUDIO_CAPTURE_ROLLING_FRAMES="16384")
+    # Enter through the standalone host so the test exercises its initial
+    # responder selection and audio callback as well as the imported editor.
+    for name, keys in (("idle", ""), ("playing", "x,a,s,d,f,a,s,d,f")):
+        launch_env.update(PULP_TEST_KEY_SEQUENCE=keys,
+                          PULP_SCREENSHOT=str(directory / f"{name}.png"),
+                          PULP_AUDIO_CAPTURE_ROLLING=str(directory / f"{name}.wav"))
+        with (directory / f"{name}.log").open("w") as log:
+            proc = subprocess.run([str(binary)], stdout=log, stderr=subprocess.STDOUT,
+                                  cwd=cwd, env=launch_env, timeout=30)
+        if proc.returncode:
+            raise ValueError(f"Standalone keyboard capture failed: {name} ({proc.returncode})")
+    return standalone_keyboard_evidence(directory)
+
+
 def bow_control_evidence(takes: pathlib.Path) -> dict[str, str]:
     """Bind the 22 native low-high-low audio sweeps to the QA receipt."""
     controls = sorted(takes.glob("*-0.wav"))
@@ -234,6 +281,8 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
             if not proc.returncode and name == "BowedString":
                 try:
                     result["string_frames"] = string_evidence(bundle.parent, run_path)
+                    result["standalone_keyboard_audio"] = verify_standalone_keyboard(
+                        binary, run_path / "standalone-keyboard", cwd=cwd, env=env)
                     takes = run_path / "pro-studio"
                     takes.mkdir()
                     control_command = [str(binary), "--verify-bow-controls", str(takes)]

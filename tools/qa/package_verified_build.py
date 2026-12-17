@@ -10,7 +10,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from physical_studio_qa import (artifact_gate, bow_control_evidence, imported_editor_gates,
-                                imported_editors, payload_manifest, string_evidence)
+                                imported_editors, payload_manifest, standalone_keyboard_evidence,
+                                string_evidence)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -141,6 +142,11 @@ def main():
                 raise ValueError('Missing eight-profile string verification')
             if string_evidence(contents / 'Resources', Path(gate['evidence'])) != gate['string_frames']:
                 raise ValueError('String verification frames changed after the run')
+            if not gate.get('standalone_keyboard_audio'):
+                raise ValueError('Missing standalone keyboard verification')
+            if (standalone_keyboard_evidence(Path(gate['evidence']) / 'standalone-keyboard')
+                    != gate['standalone_keyboard_audio']):
+                raise ValueError('Standalone keyboard audio changed after the run')
             if gate.get('bow_control_exit_code') != 0 or not gate.get('bow_control_audio'):
                 raise ValueError('Missing Pro Studio audio and pin verification')
             if bow_control_evidence(Path(gate['evidence']) / 'pro-studio') != gate['bow_control_audio']:
