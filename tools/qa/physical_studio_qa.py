@@ -136,6 +136,24 @@ def string_evidence(resources: pathlib.Path, frames: pathlib.Path) -> dict[str, 
     return hashes
 
 
+def bow_control_evidence(takes: pathlib.Path) -> dict[str, str]:
+    """Bind the 22 native low-high-low audio sweeps to the QA receipt."""
+    controls = sorted(takes.glob("*-0.wav"))
+    if len(controls) != 22:
+        raise ValueError("Expected 22 Pro Studio control sweeps")
+    hashes = {}
+    for low in controls:
+        for take in range(3):
+            path = low.with_name(f"{low.stem[:-1]}{take}.wav")
+            if not path.is_file():
+                raise ValueError(f"Missing Pro Studio audio evidence: {path.name}")
+            data = path.read_bytes()
+            if len(data) <= 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+                raise ValueError(f"Invalid Pro Studio audio evidence: {path.name}")
+            hashes[path.name] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
 BRASS_VARIANT_EDITORS = ("c-trumpet", "piccolo-trumpet", "bb-flugelhorn", "eb-flugelhorn", "french-horn-f", "french-horn-bb",
                          "euphonium", "eb-tuba", "bass-tuba", "alto-trombone", "tenor-trombone",
                          "tenor-bass-trombone", "bass-trombone", "double-bass-trombone")
@@ -215,6 +233,17 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
             if not proc.returncode and name == "BowedString":
                 try:
                     result["string_frames"] = string_evidence(bundle.parent, run_path)
+                    takes = run_path / "pro-studio"
+                    takes.mkdir()
+                    control_command = [str(binary), "--verify-bow-controls", str(takes)]
+                    result["bow_control_command"] = control_command
+                    with (takes / "verify.log").open("w") as log:
+                        verified = subprocess.run(control_command, stdout=log, stderr=subprocess.STDOUT,
+                                                  cwd=cwd, env=env, timeout=120)
+                    result["bow_control_exit_code"] = verified.returncode
+                    if verified.returncode:
+                        raise ValueError("Pro Studio audio and pin verification failed")
+                    result["bow_control_audio"] = bow_control_evidence(takes)
                 except ValueError as exc:
                     result["reason"] = str(exc)
                     continue

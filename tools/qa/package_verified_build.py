@@ -9,7 +9,8 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import artifact_gate, imported_editor_gates, imported_editors, payload_manifest, string_evidence
+from physical_studio_qa import (artifact_gate, bow_control_evidence, imported_editor_gates,
+                                imported_editors, payload_manifest, string_evidence)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -126,6 +127,10 @@ def main():
                 raise ValueError('Missing eight-profile string verification')
             if string_evidence(contents / 'Resources', Path(gate['evidence'])) != gate['string_frames']:
                 raise ValueError('String verification frames changed after the run')
+            if gate.get('bow_control_exit_code') != 0 or not gate.get('bow_control_audio'):
+                raise ValueError('Missing Pro Studio audio and pin verification')
+            if bow_control_evidence(Path(gate['evidence']) / 'pro-studio') != gate['bow_control_audio']:
+                raise ValueError('Pro Studio audio evidence changed after the run')
         if payload_manifest(app, omit_finder_metadata=True) != manifest:
             raise ValueError(f'Packaged editor changed after verification: {name}')
         plist = plistlib.loads((contents/'Info.plist').read_bytes())

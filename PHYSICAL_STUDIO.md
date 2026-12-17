@@ -158,6 +158,9 @@ and 15% again. The check requires a reproducible low take, a changed high take
 and a working Easy-mode pinned dial for every slider. It also checks that
 stereo width affects side energy and that increasing String damping shortens
 release. The evidence directory contains WAVs and screenshots for each take.
+Standalone QA runs this check automatically for BowedString and records the
+66 take hashes in the receipt. The package builder checks those hashes before
+staging and repeats the native check when verifying the extracted apps.
 
 When evaluating the range by ear, use the part of the note the control acts
 on. Finger Noise is a short note-on transient, String damping is most apparent
