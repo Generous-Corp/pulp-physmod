@@ -270,6 +270,10 @@ For a wrapper that imports one supported Instrument profile, the tool selects
 the matching editor from the `profile` attribute. This works when the wrapper
 is renamed. An explicit artwork option selects the corresponding instrument.
 The tool rejects ambiguous or unsupported wrappers before running Chromium.
+`CelloPMS.dc.html` uses the exported PMS plate and the same bowed engine.
+The capture verifies the live string, highlight, and outline against the
+exported bridge and nut coordinates. Use the resulting bundle as the existing
+BowedString app's editor to audition this plate.
 
 ## Installer verification
 

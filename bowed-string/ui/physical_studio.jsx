@@ -77,6 +77,15 @@ function stringY(string, x) {
     return nutY + (bridgeY - nutY) * u;
 }
 
+function stageContacts() {
+    const top = strings.reduce((highest, string) => string.note > highest.note ? string : highest);
+    const bow = geometry.bowMin + (geometry.bowMax - geometry.bowMin) * 0.25;
+    const pluck = geometry.nut + (geometry.bowMin - geometry.nut) * 0.55;
+    const contact = x => [stage.x + x * stage.width / 772,
+        stage.y + stringY(top, x) * stage.height / 400];
+    return { bow: contact(bow), pluck: contact(pluck) };
+}
+
 // The string endpoints and harmonic shapes only change with the imported plate.
 const stringSamples = strings.map(string => {
     const { nutX = geometry.nut, bridgeX = geometry.bridge } = string;
@@ -220,7 +229,7 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
         };
     }
     if (vibration.length && node.kind === 'path') {
-        const match = /^main\/browser-svg-anchor-cello-stage:\d+_string-(\d+)(-shine)?(?::shape)?$/.exec(node.id);
+        const match = /^main\/browser-svg-anchor-cello-stage:\d+_string-(\d+)(-shine|-shadow)?(?::shape)?$/.exec(node.id);
         const sample = match && vibration[Number(match[1])];
         if (sample) {
             const path = { ...node.properties.path, d: sample.d };
@@ -731,7 +740,8 @@ function Studio({ model }) {
 mount(createApp({
     id: 'physical-studio-cello',
     stateVersion: '1',
-    initialState: { instrument: geometry.instrument, mode: 'easy', proGroup: 'Bow', pins: [], outputLevel: 0.8, tuning: 0.5, tone: 0.55, bowSpeed: 0.48, rosinGrip: 0.8, bowAttack: 0.3, bowWidth: 0.5, bowChangeNoise: 0.22, pickupDistance: 0.35, stereoWidth: 0.6, roomMix: 0, roomEarly: 0.4, roomTail: 0.5, sympatheticRing: 0, stiffness: 0, fingerNoise: 0, bodySize: 0.6, wood: 0.45, resonance: 0.55, wolfTone: 0.1, playingStyle: 'Arco', keyboardBase: capturedBase, pressure: 0.55, position: 0.4, damping: 0.25, vibrato: 0.35, vibratoRate: 0.5, portamento: 0.2, bend: 0.5, expression: 0.6, dragging: null, held: {}, notes: [], bow: null, pluck: null, pluckId: 0 },
+    initialState: { instrument: geometry.instrument,
+        ...(geometry.separateStringShadow && { stageContacts: stageContacts() }), mode: 'easy', proGroup: 'Bow', pins: [], outputLevel: 0.8, tuning: 0.5, tone: 0.55, bowSpeed: 0.48, rosinGrip: 0.8, bowAttack: 0.3, bowWidth: 0.5, bowChangeNoise: 0.22, pickupDistance: 0.35, stereoWidth: 0.6, roomMix: 0, roomEarly: 0.4, roomTail: 0.5, sympatheticRing: 0, stiffness: 0, fingerNoise: 0, bodySize: 0.6, wood: 0.45, resonance: 0.55, wolfTone: 0.1, playingStyle: 'Arco', keyboardBase: capturedBase, pressure: 0.55, position: 0.4, damping: 0.25, vibrato: 0.35, vibratoRate: 0.5, portamento: 0.2, bend: 0.5, expression: 0.6, dragging: null, held: {}, notes: [], bow: null, pluck: null, pluckId: 0 },
     actions,
     render: model => <Studio model={model} />,
 }));

@@ -638,6 +638,28 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         [NSApplication sharedApplication];
         const std::filesystem::path output(output_directory);
         std::filesystem::create_directories(output);
+        float cello_bow_x = 800, cello_bow_y = 267;
+        float cello_pluck_x = 537, cello_pluck_y = 267;
+        NSString* seed = [NSBundle.mainBundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+        if (seed) {
+            NSDictionary* snapshot = dictionary([NSData dataWithContentsOfFile:seed]);
+            NSDictionary* contacts = snapshot[@"state"][@"model"][@"stageContacts"];
+            if (contacts) {
+                const auto point = [&](NSString* key, float& x, float& y) {
+                    NSArray* values = contacts[key];
+                    if (![values isKindOfClass:NSArray.class] || values.count != 2 ||
+                        ![values[0] isKindOfClass:NSNumber.class] ||
+                        ![values[1] isKindOfClass:NSNumber.class])
+                        throw std::runtime_error("Invalid imported cello contact point");
+                    x = [values[0] floatValue];
+                    y = [values[1] floatValue];
+                    if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1280 || y < 0 || y > 800)
+                        throw std::runtime_error("Imported cello contact point is outside the editor");
+                };
+                point(@"bow", cello_bow_x, cello_bow_y);
+                point(@"pluck", cello_pluck_x, cello_pluck_y);
+            }
+        }
         auto processor = create_vellum_bowed_string();
         state::StateStore store;
         processor->set_state_store(&store);
@@ -812,8 +834,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                             std::this_thread::sleep_until(deadline);
                         }
                     });
-                    pointer(PointerPhase::down, 800, 267);
-                    pointer(PointerPhase::move, 836, 305);
+                    pointer(PointerPhase::down, cello_bow_x, cello_bow_y);
+                    pointer(PointerPhase::move, cello_bow_x + 36, cello_bow_y + 38);
                     if (!editor.note_held(57)) throw std::runtime_error("Bow did not engage A3");
                     if (burst) {
                         std::vector<std::vector<std::uint8_t>> frames_seen;
@@ -829,7 +851,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     } else {
                         pump(epoch + 3.0);
                     }
-                    pointer(PointerPhase::up, 836, 305);
+                    pointer(PointerPhase::up, cello_bow_x + 36, cello_bow_y + 38);
                     if (burst) {
                         pump(CACurrentMediaTime() + 0.1);
                         const auto released = frame_bytes("released.png");
@@ -1310,8 +1332,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 throw std::runtime_error("Portamento drag did not change both processor and frame");
             if (render(4) != 0) throw std::runtime_error("processor sounded before contact");
             capture("bow-rest.png");
-            pointer(PointerPhase::down, 800, 267);
-            pointer(PointerPhase::move, 836, 305);
+            pointer(PointerPhase::down, cello_bow_x, cello_bow_y);
+            pointer(PointerPhase::move, cello_bow_x + 36, cello_bow_y + 38);
             if (!editor.note_held(57)) throw std::runtime_error("bow did not engage A3");
             capture("bow-held.png");
             // Let the embedded application's animation timer run before
@@ -1319,7 +1341,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
             capture("bow-vibrating.png");
             const auto held_peak = render(192);
-            pointer(PointerPhase::up, 836, 305);
+            pointer(PointerPhase::up, cello_bow_x + 36, cello_bow_y + 38);
             if (editor.note_held(57)) throw std::runtime_error("bow release left A3 held");
             capture("bow-released.png");
             render(750);
@@ -1327,7 +1349,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             if (held_peak <= 0.001f || released_peak >= 0.001f)
                 throw std::runtime_error("bow audio did not start and release");
             const auto pluck_idle = capture("pizzicato-idle.png");
-            click(537, 267);
+            click(cello_pluck_x, cello_pluck_y);
             if (editor.note_held(57))
                 throw std::runtime_error("Fingerboard tap started a sustained bow note");
             if (capture("pizzicato.png") == pluck_idle)
@@ -1442,8 +1464,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     render(750);
                     const bool cello = note == 48;
                     const bool bass = note == 36;
-                    const float bow_x = cello ? 800 : bass ? 736 : 790;
-                    const float bow_y = cello ? 267 : 273;
+                    const float bow_x = cello ? cello_bow_x : bass ? 736 : 790;
+                    const float bow_y = cello ? cello_bow_y : 273;
                     const int open_string = cello ? 57 : bass ? 43
                         : profile == BowedStringProfile::viola ||
                           profile == BowedStringProfile::viola_section ? 69 : 76;

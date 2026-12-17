@@ -531,6 +531,64 @@ def stage_cello_strings(html):
     }
 
 
+def stage_pms_cello(html, artwork):
+    """Keep the exported plate and give each live string layer a native identity."""
+    contract = re.search(r"^const PC = (\{[^\n]+\});$", html, re.MULTILINE)
+    if not contract:
+        raise ValueError("Missing CelloPMS string coordinates")
+    pc = json.loads(re.sub(r"\b([A-Za-z]+):", r'"\1":', contract[1]))
+    box = re.search(r"pcello: \{.*?plate: \{ box: (\[[^\]]+\])", html, re.DOTALL)
+    if not box:
+        raise ValueError("Missing CelloPMS plate viewport")
+    vx, vy, width, height = json.loads(box[1])
+    scale = min(772 / width, 400 / height)
+    x0 = (772 - width * scale) / 2 - vx * scale
+    y0 = (400 - height * scale) / 2 - vy * scale
+    x = lambda value: value * scale + x0
+    y = lambda value: value * scale + y0
+
+    plate = artwork.read_text(encoding="utf-8")
+    plate, count = re.subn(r'<svg xmlns=', '<svg data-vellum-static-art="" xmlns=', plate)
+    if count != 1:
+        raise ValueError("Expected one CelloPMS plate SVG")
+    artwork.write_text(plate, encoding="utf-8")
+
+    group = '<sc-if value="{{is.pcello}}" hint-placeholder-val="{{false}}">'
+    nested = html.index('<svg x="0" y="0" width="772" height="400" viewBox="{{pl.vb}}"')
+    start = html.index(group, nested)
+    close = '</sc-if>'
+    end = html.index(close, start) + len(close)
+    live = html[start:end]
+    for stroke, suffix in (("#2b2d31", "-shadow"), ("{{s.c}}", ""), ("#FFFFFF", "-shine")):
+        old = '<polyline points="{{s.pts}}" fill="none" stroke="' + stroke + '"'
+        new = old.replace("<polyline ", '<polyline id="string-{{s.i}}' + suffix + '" ')
+        if live.count(old) != 1:
+            raise ValueError(f"Missing CelloPMS live string layer {stroke}")
+        live = live.replace(old, new)
+    transform = f"matrix({scale} 0 0 {scale} {x0} {y0})"
+    live = live.replace('<g opacity="{{v.pbow.o}}">',
+                        f'<g id="cello-bow" opacity="{{{{v.pbow.o}}}}"><g transform="{transform}">', 1)
+    live = live.replace('</g>\n              </g>', '</g></g>\n              </g>', 1)
+    outer = html.rfind('<sc-if value="{{is.plate}}"', 0, nested)
+    html = html[:outer] + live + "\n" + html[outer:start] + html[end:]
+    old = "return { pts: vibL(PC.nut, yy[0], PC.bx, yy[1], A, k, now), w: f1(t), w0: f1(t + 0.7), w1: f1(t * 0.34)"
+    new = (f"return {{ i: k, pts: vibL({x(pc['nut'])}, yy[0] * {scale} + {y0}, "
+           f"{x(pc['bx'])}, yy[1] * {scale} + {y0}, A * {scale}, k, now), "
+           f"w: f1(t * {scale}), w0: f1((t + 0.7) * {scale}), w1: f1(t * 0.34 * {scale})")
+    if html.count(old) != 1:
+        raise ValueError("Expected one CelloPMS vibration template")
+    html = html.replace(old, new)
+    strings = [{"nutX": x(pc["nut"]), "bridgeX": x(pc["bx"]), "nutY": y(nut_y),
+                "bridgeY": y(bridge_y), "note": note}
+               for (nut_y, bridge_y), note in zip(pc["s"], pc["notes"], strict=True)]
+    return html, {
+        "instrument": "cello", "keyboardBase": 36, "range": [36, 76],
+        "nut": x(pc["nut"]), "bridge": x(pc["bx"]),
+        "bowMin": x(pc["bmin"]), "bowMax": x(pc["bmax"]), "bowHome": x(478),
+        "strings": strings, "separateStringShadow": True,
+    }
+
+
 def stage_trumpet(html):
     # Instrument.dc.html is also used by Reed.dc.html with profile="reed".
     # Select that authored variant on the staged copy while keeping its runtime
@@ -847,6 +905,7 @@ def select_source_profile(args):
         raise ValueError("Choose an export with a single Instrument import")
     wrapper_profiles = {
         "bowed": ("solo_plate",),
+        "pcello": (),
         "reed": ("trumpet", "trumpet_plate", "woodwind_plate"),
         "piano": ("prepared_piano",),
         "modal": ("modal",),
@@ -866,7 +925,7 @@ def select_source_profile(args):
     flags = wrapper_profiles[profile]
     if requested and requested not in flags:
         raise ValueError(f"Requested editor conflicts with Instrument wrapper profile {profile!r}")
-    if not requested and profile != "bowed":
+    if not requested and profile not in {"bowed", "pcello"}:
         setattr(args, flags[0], True)
     return profile
 
@@ -998,6 +1057,9 @@ def capture(args, output, overlays):
             html = html.replace(old, new, 1)
     elif args.kit:
         html = stage_kit(html, annotated / "PlateKit.dc.html")
+    elif args.wrapper_profile == "pcello":
+        html, geometry = stage_pms_cello(stage_bowed_engine_controls(html), annotated / "PlateCello.dc.html")
+        (output / "string-geometry.json").write_text(json.dumps(geometry), encoding="utf-8")
     elif args.solo_plate:
         html, geometry = stage_solo_plate(stage_bowed_engine_controls(html), args.solo_plate)
         (output / "string-geometry.json").write_text(json.dumps(geometry), encoding="utf-8")

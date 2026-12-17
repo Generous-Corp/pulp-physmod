@@ -104,7 +104,13 @@ if (easy.stringGeometry) {
             const label = `${state}, string ${index + 1}`;
             assert.equal(core.length, 1, `${label} requires one live string path`);
             assert.equal(shine.length, 1, `${label} requires one live highlight path`);
-            assert.ok(core[0].properties.dropShadow, `${label} lost its moving shadow`);
+            if (easy.stringGeometry.separateStringShadow) {
+                const shadow = stagePaths.filter(node => node.id.endsWith(`_string-${index}-shadow:shape`));
+                assert.equal(shadow.length, 1, `${label} requires one live shadow path`);
+                assert.equal(shadow[0].properties.path.d, core[0].properties.path.d, `${label} shadow separated`);
+            } else {
+                assert.ok(core[0].properties.dropShadow, `${label} lost its moving shadow`);
+            }
             const d = core[0].properties.path.d;
             assert.equal(shine[0].properties.path.d, d, `${label} highlight has different geometry`);
             const points = d.match(/[ML]-?[\d.]+ -?[\d.]+/g);
@@ -886,7 +892,7 @@ function verifyEditor(runtime, overlays) {
     const root = rendered.tree.id;
     const nextOctave = Math.min(60, model().keyboardBase + 12);
     const stagePaths = () => new Map(nodes(rendered.tree)
-        .filter(node => /^main\/browser-svg-anchor-cello-stage:\d+_string-\d+(?:-shine:shape)?$/.test(node.id))
+        .filter(node => /^main\/browser-svg-anchor-cello-stage:\d+_string-\d+(?:-(?:shine|shadow):shape)?$/.test(node.id))
         .map(node => [node.id, node.d]));
     const restingPaths = stagePaths();
     act(root, 'keyDown', { key: 'a' });
@@ -896,13 +902,17 @@ function verifyEditor(runtime, overlays) {
     if (easy.stringGeometry) {
         const animatedPaths = stagePaths();
         const changed = [...animatedPaths].filter(([id, d]) => d !== restingPaths.get(id));
-        assert.equal(changed.length, 2, 'One string and its highlight must move together');
-        const core = changed.find(([id]) => !id.endsWith('-shine:shape'));
+        assert.equal(changed.length, easy.stringGeometry.separateStringShadow ? 3 : 2,
+            'All layers of one string must move together');
+        const core = changed.find(([id]) => !id.endsWith(':shape'));
         assert.ok(core, 'The string highlight moved without the string');
         const [id, d] = core;
-        const suffix = id.slice(id.lastIndexOf('_')) + '-shine:shape';
-        assert.ok(changed.some(([key, path]) => key.endsWith(suffix) && path === d),
-            'String and highlight separated');
+        const layers = easy.stringGeometry.separateStringShadow ? ['shine', 'shadow'] : ['shine'];
+        for (const layer of layers) {
+            const suffix = id.slice(id.lastIndexOf('_')) + `-${layer}:shape`;
+            assert.ok(changed.some(([key, path]) => key.endsWith(suffix) && path === d),
+                `String and ${layer} separated`);
+        }
         const points = path => path.match(/[ML]-?[\d.]+ -?[\d.]+/g)
             .map(point => point.slice(1).split(' ').map(Number));
         const rest = points(restingPaths.get(id));
