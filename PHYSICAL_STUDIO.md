@@ -252,6 +252,21 @@ directory of strictly verified bundles and image sidecars. The native QA
 verifier switches through all 14 models, checks the controls and audio, and
 retains Skia frames and a Perfetto-compatible pointer trace.
 
+## Rebuilding an editor from a fresh export
+
+Generate browser bindings and run the strict Pulp import in one command.
+
+```sh
+python3 tools/qa/capture_imported_editor.py "$vellum" \
+  "$export/Instrument.dc.html" "$proof" --pulp "$pulp" --bundle physical-studio.js
+```
+
+The first capture discovers bindings for this export. The second capture
+checks those bindings through Pulp with unresolved interactions, buttons,
+and SVGs treated as errors. Use the bundle in the proof directory after the
+command succeeds. The capture options above also select the artwork or
+wrapper and its matching Pro Studio views.
+
 ## Installer verification
 
 The standalone receipt includes hashes of resting, vibrating and released

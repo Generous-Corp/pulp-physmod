@@ -842,12 +842,59 @@ def main():
     variant.add_argument("--kit", action="store_true", help="capture the authored KitPMS.dc.html wrapper")
     parser.add_argument("--pulp", type=Path, help="Pulp executable for strict Vellum project imports")
     parser.add_argument("--binding-overlays", type=Path, help="verified overlays from the editor bundle builder")
+    parser.add_argument("--bundle", metavar="NAME.js",
+                        help="discover bindings, run strict Pulp imports, and build the verified editor")
     args = parser.parse_args()
-    if bool(args.pulp) != bool(args.binding_overlays):
-        parser.error("--pulp and --binding-overlays must be supplied together")
-    overlays = json.loads(args.binding_overlays.read_text()) if args.binding_overlays else None
-    vellum = args.vellum_checkout.resolve()
+    if args.bundle:
+        if not args.pulp or args.binding_overlays:
+            parser.error("--bundle requires --pulp and discovers its own binding overlays")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*\.js", args.bundle):
+            parser.error("--bundle must be a JavaScript filename such as physical-studio.js")
+        build_verified_bundle(args)
+    else:
+        if bool(args.pulp) != bool(args.binding_overlays):
+            parser.error("--pulp and --binding-overlays must be supplied together")
+        overlays = json.loads(args.binding_overlays.read_text()) if args.binding_overlays else None
+        capture(args, args.output.resolve(), overlays)
+
+
+def build_verified_bundle(args):
     output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    discovery = output / "discovery"
+    strict = output / "strict"
+
+    def materialize(capture_root, bundle):
+        if args.trumpet or args.trumpet_plate or args.woodwind_plate:
+            variant, groups = "--trumpet", ("breath", "tube", "mute", "space")
+        elif args.prepared_piano:
+            variant, groups = "--prepared-piano", ("hammer", "preparations", "strings", "space")
+        elif args.modal:
+            variant, groups = "--modal", ("mallet", "bars", "resonators", "space")
+        elif args.kit:
+            variant, groups = "--kit", ("pro", "pro-snare", "pro-toms", "pro-cymbals")
+        elif args.percussion:
+            variant, groups = "--percussion", ("gong", "drum", "beater", "space")
+        else:
+            variant, groups = None, ("bow", "strings", "body", "space")
+        projects = [capture_root / lane / "project" for lane in ("easy", *groups, "pinned")]
+        command = ["node", str(Path(__file__).resolve().with_name("build_imported_editor.mjs"))]
+        if variant:
+            command.append(variant)
+        subprocess.run([*command, str(args.vellum_checkout.resolve()), *projects[:2],
+                        bundle, *projects[2:], "--strict-interactions"], check=True)
+
+    capture(args, discovery, None)
+    seed = discovery / args.bundle
+    materialize(discovery, seed)
+    overlays = json.loads(seed.with_suffix(".js.binding-overlays.json").read_text())
+    capture(args, strict, overlays)
+    materialize(strict, output / args.bundle)
+    print(f"Verified editor bundle: {output / args.bundle}", flush=True)
+
+
+def capture(args, output, overlays):
+    vellum = args.vellum_checkout.resolve()
     sys.path.insert(0, str(vellum / "cli"))
     from vellum_cli import write_localized_capture_assets
     from vellum_html_source import stage_html_source
@@ -862,7 +909,7 @@ def main():
         profile = "piano" if args.prepared_piano else "modal" if args.modal else "perc" if args.percussion else "kit"
         wrapper = entry.read_text(encoding="utf-8")
         if not re.search(rf'<dc-import\b[^>]*\bname="Instrument"\s+profile="{profile}"', wrapper):
-            parser.error(f"Expected a wrapper importing Instrument with profile={profile!r}")
+            raise ValueError(f"Expected a wrapper importing Instrument with profile={profile!r}")
         annotated_source = annotated / "Instrument.dc.html"
     html = annotated_source.read_text(encoding="utf-8")
     for original, marked in ANNOTATIONS:
