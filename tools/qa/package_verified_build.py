@@ -185,11 +185,11 @@ def main():
         if signing:
             package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)
         else:
-            # The linked Mach-O has an ad hoc signature, but the assembled app
-            # still needs a resource seal before it can be installed normally.
-            for source, _ in apps:
-                target = root/'Applications'/source.name
+            # Seal the assembled standalone and plug-in bundles after staging.
+            for target in sorted(root.glob('Applications/*.app')) + sorted(
+                    (root / 'Library/Audio/Plug-Ins').glob('*/*')):
                 subprocess.run(['codesign', '--force', '--sign', '-', str(target)], check=True)
+                subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
             package = Path(scratch)/'payload.pkg'
             subprocess.run(['pkgbuild', '--root', str(root),
                             '--filter', r'(^|/)\._.*$', '--filter', r'(^|/)\.DS_Store$',
@@ -198,7 +198,7 @@ def main():
         # The canonical recipe signs the copies under root in place. Compare
         # the package with those signed bytes before exposing the artifact.
         extracted_apps, extracted_aus = verify_package_payload(package, root, Path(scratch) / 'expanded')
-        for target in extracted_apps.values():
+        for target in [*extracted_apps.values(), *extracted_aus.values()]:
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
         if extracted_aus.keys() != {item['instrument'] for item in plugins if item['format'] == 'AU'}:
             raise ValueError('The expanded installer lacks one or more expected AU bundles')
