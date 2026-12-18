@@ -1,6 +1,7 @@
 // Build the native editor bundle from two Vellum-materialized browser imports.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +18,7 @@ if (trumpet || piano || modal || kit || percussion) arguments_.shift();
 const [vellum, easyProject, proProject, outputPath, ...extraProProjects] = arguments_;
 const validCounts = percussion || kit ? [8] : trumpet ? [8] : modal ? [8] : [4, 7, 8];
 if (!validCounts.includes(arguments_.length)) {
-    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion] VELLUM_CHECKOUT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
+    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion] VELLUM_CHECKOUT_OR_INSTALLED_SDK_ROOT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
     process.exit(2);
 }
 
@@ -29,8 +30,11 @@ const entry = fileURLToPath(new URL(percussion ? '../../gong/ui/physical_studio.
 const generated = join('ui', 'generated');
 const assetFiles = join('assets', 'generated', 'main', 'files');
 const materialized = 'main.materialized.json';
+const installed = existsSync(resolve(vellum, 'install-manifest.json'));
+const designPackage = resolve(vellum, installed ? 'design-ir' : 'packages/vellum-design-ir');
+const uiPackage = resolve(vellum, installed ? 'ui' : 'packages/vellum-ui');
 const { collectBrowserInteractionCoverage, emptyAuthoredOverlay } = await import(pathToFileURL(
-    resolve(vellum, 'packages/vellum-design-ir/src/index.js')));
+    resolve(designPackage, 'src/index.js')));
 
 async function document(project) {
     return JSON.parse(await readFile(join(project, generated, materialized), 'utf8'));
@@ -971,7 +975,7 @@ try {
     await writeFile(stagedDesign, JSON.stringify(easy));
 
     const bundle = join(stage, basename(output));
-    const build = resolve(vellum, 'packages/vellum-ui/scripts/build-project.mjs');
+    const build = resolve(uiPackage, 'scripts/build-project.mjs');
     execFileSync(process.execPath, [build, entry, bundle, stagedDesign], { stdio: 'inherit' });
     const context = { setTimeout: () => 1, clearTimeout: () => {} };
     runInNewContext(await readFile(bundle, 'utf8'), context, { timeout: 5000 });
