@@ -458,7 +458,9 @@ def main() -> int:
             gates.append({"name": "instrument-tests", "status": "fail",
                           "reason": f"configured build missing: {build}"})
         else:
-            gates.append(run_gate("instrument-tests", ["ctest", "--test-dir", str(build), "--output-on-failure"], root))
+            gates.append(run_gate("instrument-tests", [
+                "ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
+            ], root))
     if not args.standalone_only:
         gates.append(artifact_gate(build))
     if args.verify_standalone or args.standalone_only:
