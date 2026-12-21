@@ -206,15 +206,13 @@ def verify_standalone_keyboard(binary: pathlib.Path, directory: pathlib.Path, *,
     launch_env = {key: value for key, value in (env if env is not None else os.environ).items()
                   if not key.startswith("PULP_")}
     launch_env.update(PULP_HEADLESS="1", PULP_AUDIO_DEVICE="null",
-                      PULP_TEST_KEY_FRAMES="3", PULP_FRAMES="8",
-                      PULP_AUDIO_CAPTURE_ROLLING_FORMAT="int24",
-                      PULP_AUDIO_CAPTURE_ROLLING_FRAMES="16384")
+                      PULP_TEST_KEY_FRAMES="3", PULP_FRAMES="36")
     # Enter through the standalone host so the test exercises its initial
     # responder selection and audio callback as well as the imported editor.
     for name, keys in (("idle", ""), ("playing", "x,a,s,d,f,a,s,d,f")):
         launch_env.update(PULP_TEST_KEY_SEQUENCE=keys,
                           PULP_SCREENSHOT=str(directory / f"{name}.png"),
-                          PULP_AUDIO_CAPTURE_ROLLING=str(directory / f"{name}.wav"))
+                          PHYSMOD_KEYBOARD_TEST_WAV=str(directory / f"{name}.wav"))
         with (directory / f"{name}.log").open("w") as log:
             proc = subprocess.run([str(binary)], stdout=log, stderr=subprocess.STDOUT,
                                   cwd=cwd, env=launch_env, timeout=30)

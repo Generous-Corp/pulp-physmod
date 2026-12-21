@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include <pulp/audio/audio_file.hpp>
+#include <pulp/audio/rolling_audio_capture_buffer.hpp>
 #include <pulp/format/editor_automation.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include "../ui/fixed_design_editor.hpp"
@@ -569,7 +570,24 @@ format::EditorFactory* bowed_string_editor_factory() {
     return &factory;
 }
 
-std::unique_ptr<format::Processor> create_vellum_bowed_string() {
+class KeyboardCaptureInstrument final : public BowedStringInstrument {
+public:
+    KeyboardCaptureInstrument(BowedStringProfile profile, audio::RollingAudioCaptureBuffer& capture)
+        : BowedStringInstrument(profile), capture_(capture) {}
+
+    void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
+                 midi::MidiBuffer& midi_in, midi::MidiBuffer& midi_out,
+                 const format::ProcessContext& context) override {
+        BowedStringInstrument::process(output, input, midi_in, midi_out, context);
+        capture_.append(output, output.num_samples());
+    }
+
+private:
+    audio::RollingAudioCaptureBuffer& capture_;
+};
+
+std::unique_ptr<format::Processor> create_vellum_bowed_string(
+    audio::RollingAudioCaptureBuffer* capture = nullptr) {
     NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
     auto* snapshot = dictionary(seed ? [NSData dataWithContentsOfFile:seed] : nil);
     NSString* instrument = snapshot[@"state"][@"model"][@"instrument"];
@@ -577,6 +595,7 @@ std::unique_ptr<format::Processor> create_vellum_bowed_string() {
     if ([instrument isEqual:@"violin"]) profile = BowedStringProfile::violin;
     else if ([instrument isEqual:@"viola"]) profile = BowedStringProfile::viola;
     else if ([instrument isEqual:@"double-bass"]) profile = BowedStringProfile::double_bass;
+    if (capture) return std::make_unique<KeyboardCaptureInstrument>(profile, *capture);
     return std::make_unique<BowedStringInstrument>(profile);
 }
 
