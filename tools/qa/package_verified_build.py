@@ -108,6 +108,8 @@ def main():
     signing = bool(args.sign_app and args.sign_installer)
     if bool(args.sign_app) != bool(args.sign_installer) or (args.notarize and not signing):
         parser.error('Signing and notarization require both signing identities')
+    if signing and args.runtime_evidence is None:
+        parser.error('Signing requires --runtime-evidence for the extracted installer checks')
     receipt = json.loads(receipt_path.read_text())
     if receipt.get('status') != 'pass' or Path(receipt['build']) != build:
         raise ValueError('Expected a passing standalone receipt for this build directory')
@@ -118,6 +120,12 @@ def main():
         if 'PULP_SDK_DISTRIBUTION_ELIGIBLE:INTERNAL=TRUE' not in cache:
             raise ValueError('Signing requires a distribution-eligible Pulp SDK build')
     gates = {gate['name']: gate for gate in receipt['gates']}
+    if signing:
+        instrument_tests = gates.get('instrument-tests', {})
+        expected_command = ['ctest', '--test-dir', str(build), '--output-on-failure', '--no-tests=error']
+        if (receipt.get('scope') != 'full' or instrument_tests.get('status') != 'pass'
+                or instrument_tests.get('exit_code') != 0 or instrument_tests.get('command') != expected_command):
+            raise ValueError('Signing requires a full QA receipt with passing instrument tests')
     plugins = [item for item in artifact_gate(build)['present'] if item['format'] != 'standalone']
     editors = imported_editors(build)
     if signing and 'Woodwind' not in editors:

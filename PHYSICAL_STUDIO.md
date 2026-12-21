@@ -297,8 +297,8 @@ BowedString app's editor to audition this plate.
 The standalone receipt includes hashes of resting, vibrating and released
 frames for the four solo strings and their four sections. The native verifier
 compares the string span within those frames. Packaging rechecks the hashes
-and requires the instrument picker resources. Signed releases also require
-the woodwind suite.
+and requires the instrument picker resources. Signed releases require the full
+QA receipt with passing instrument tests and the woodwind suite.
 
 Build a QA package after the standalone suite passes.
 
@@ -314,7 +314,8 @@ Before exposing the installer, the packager opens the extracted BowedString
 AU through its Cocoa editor factory and checks that a Bow Pressure drag changes
 the AU parameter. This runs against the extracted component without installing it.
 
-Add `--runtime-evidence "$evidence"` to run each extracted app's
+Pass `--runtime-evidence "$evidence"` when signing, or add it to an unsigned
+build to run each extracted app's
 `--verify-imported-ui` from `/` before the package is exposed at its output
 path. The evidence directory retains the package digest, verifier logs, and
 native frames. Unsigned builds must show package-local Vellum libraries in
