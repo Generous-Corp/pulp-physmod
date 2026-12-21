@@ -73,7 +73,10 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
             return compiled
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_"))}
-        return run_gate(name, [str(probe), str(component)], pathlib.Path("/"), timeout=30, env=env)
+        command = [str(probe), str(component)]
+        if (component / "Contents/Resources/physical-studio-violin.js").is_file():
+            command.append("--catalog")
+        return run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
 
 
 def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:

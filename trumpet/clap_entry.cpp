@@ -1,19 +1,22 @@
 #include "trumpet_instrument.hpp"
 #include <pulp/format/clap_entry.hpp>
 
-PULP_CLAP_BUNDLE_PLUGIN(BbTrumpet, pulp::examples::create_trumpet)
-PULP_CLAP_BUNDLE_PLUGIN(CTrumpet, pulp::examples::create_c_trumpet)
-PULP_CLAP_BUNDLE_PLUGIN(PiccoloTrumpet, pulp::examples::create_piccolo_trumpet)
-PULP_CLAP_BUNDLE_PLUGIN(BbFlugelhorn, pulp::examples::create_bb_flugelhorn)
-PULP_CLAP_BUNDLE_PLUGIN(EbFlugelhorn, pulp::examples::create_eb_flugelhorn)
-PULP_CLAP_BUNDLE_PLUGIN(FrenchHornF, pulp::examples::create_horn_f)
-PULP_CLAP_BUNDLE_PLUGIN(FrenchHornBb, pulp::examples::create_horn_bb)
-PULP_CLAP_BUNDLE_PLUGIN(Euphonium, pulp::examples::create_euphonium)
-PULP_CLAP_BUNDLE_PLUGIN(EbTuba, pulp::examples::create_tuba_eb)
-PULP_CLAP_BUNDLE_PLUGIN(BassTuba, pulp::examples::create_tuba_bass)
-PULP_CLAP_BUNDLE_PLUGIN(AltoTrombone, pulp::examples::create_trombone_alto)
-PULP_CLAP_BUNDLE_PLUGIN(TenorTrombone, pulp::examples::create_trombone_tenor)
-PULP_CLAP_BUNDLE_PLUGIN(TenorBassTrombone, pulp::examples::create_trombone_tenor_bass)
-PULP_CLAP_BUNDLE_PLUGIN(BassTrombone, pulp::examples::create_trombone_bass)
-PULP_CLAP_BUNDLE_PLUGIN(DoubleBassTrombone, pulp::examples::create_trombone_double_bass)
+using pulp::examples::create_brass;
+using pulp::examples::TrumpetProfile;
+
+PULP_CLAP_BUNDLE_PLUGIN(BbTrumpet, create_brass<TrumpetProfile::bb>)
+PULP_CLAP_BUNDLE_PLUGIN(CTrumpet, create_brass<TrumpetProfile::c>)
+PULP_CLAP_BUNDLE_PLUGIN(PiccoloTrumpet, create_brass<TrumpetProfile::piccolo>)
+PULP_CLAP_BUNDLE_PLUGIN(BbFlugelhorn, create_brass<TrumpetProfile::flugelhorn_bb>)
+PULP_CLAP_BUNDLE_PLUGIN(EbFlugelhorn, create_brass<TrumpetProfile::flugelhorn_eb>)
+PULP_CLAP_BUNDLE_PLUGIN(FrenchHornF, create_brass<TrumpetProfile::horn_f>)
+PULP_CLAP_BUNDLE_PLUGIN(FrenchHornBb, create_brass<TrumpetProfile::horn_bb>)
+PULP_CLAP_BUNDLE_PLUGIN(Euphonium, create_brass<TrumpetProfile::euphonium>)
+PULP_CLAP_BUNDLE_PLUGIN(EbTuba, create_brass<TrumpetProfile::tuba_eb>)
+PULP_CLAP_BUNDLE_PLUGIN(BassTuba, create_brass<TrumpetProfile::tuba_bass>)
+PULP_CLAP_BUNDLE_PLUGIN(AltoTrombone, create_brass<TrumpetProfile::trombone_alto>)
+PULP_CLAP_BUNDLE_PLUGIN(TenorTrombone, create_brass<TrumpetProfile::trombone_tenor>)
+PULP_CLAP_BUNDLE_PLUGIN(TenorBassTrombone, create_brass<TrumpetProfile::trombone_tenor_bass>)
+PULP_CLAP_BUNDLE_PLUGIN(BassTrombone, create_brass<TrumpetProfile::trombone_bass>)
+PULP_CLAP_BUNDLE_PLUGIN(DoubleBassTrombone, create_brass<TrumpetProfile::trombone_double_bass>)
 PULP_CLAP_BUNDLE_ENTRY()

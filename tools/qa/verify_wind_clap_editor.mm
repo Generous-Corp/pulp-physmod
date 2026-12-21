@@ -1,7 +1,7 @@
-// Mount a bundled Woodwind CLAP editor in a hidden Cocoa parent.
+// Mount a bundled wind or brass CLAP editor in a hidden Cocoa parent.
 // clang++ -std=c++20 -fobjc-arc -I <sdk>/external/clap/include -framework Cocoa \
-//   tools/qa/verify_woodwind_clap_editor.mm -o build/verify-woodwind-clap-editor
-// build/verify-woodwind-clap-editor </path/to/Woodwind.clap> <descriptor-id>
+//   tools/qa/verify_wind_clap_editor.mm -o build/verify-wind-clap-editor
+// build/verify-wind-clap-editor </path/to/bundle.clap> <descriptor-id> <descriptor-count>
 #import <Cocoa/Cocoa.h>
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
@@ -21,7 +21,9 @@ static NSView* find_studio(NSView* view) {
 
 int main(int argc, char** argv) {
     @autoreleasepool {
-        CHECK(argc == 3);
+        CHECK(argc == 4);
+        const auto expected_count = std::strtoul(argv[3], nullptr, 10);
+        CHECK(expected_count > 0);
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSString* path = [NSString stringWithUTF8String:argv[1]];
         NSBundle* bundle = [NSBundle bundleWithPath:path];
@@ -31,9 +33,9 @@ int main(int argc, char** argv) {
         auto* entry = static_cast<const clap_plugin_entry_t*>(dlsym(image, "clap_entry"));
         CHECK(entry && entry->init(argv[1]));
         auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-        CHECK(factory && factory->get_plugin_count(factory) == 14);
+        CHECK(factory && factory->get_plugin_count(factory) == expected_count);
         const clap_host_t host = {
-            .clap_version = CLAP_VERSION, .name = "Woodwind editor verifier",
+            .clap_version = CLAP_VERSION, .name = "Wind editor verifier",
             .vendor = "Pulp", .url = "https://github.com/Generous-Corp/pulp", .version = "1",
             .get_extension = [](const clap_host_t*, const char*) -> const void* { return nullptr; },
             .request_restart = [](const clap_host_t*) {},
@@ -63,13 +65,34 @@ int main(int argc, char** argv) {
         double before = 0, after = 0;
         CHECK(params->get_value(plugin, 11, &before) && std::abs(before - 0.31) < 0.001);
         CHECK(gui->create(plugin, CLAP_WINDOW_API_COCOA, false));
-        NSView* parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800)];
+        const NSRect frame = NSMakeRect(0, 0, 1280, 800);
+        NSWindow* host_window = [[NSWindow alloc] initWithContentRect:frame
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        NSView* parent = [[NSView alloc] initWithFrame:frame];
+        host_window.contentView = parent;
         const clap_window_t window = {.api = CLAP_WINDOW_API_COCOA, .cocoa = (__bridge void*)parent};
         CHECK(gui->set_parent(plugin, &window));
         CHECK(gui->show(plugin));
-        CHECK(find_studio(parent));
+        NSView* studio = find_studio(parent);
+        CHECK(studio);
         CHECK(params->get_value(plugin, 11, &after) && std::abs(before - after) < 0.001);
-        printf("%s mounted native editor; host breath %.3f -> %.3f\n", argv[2], before, after);
+        double dial_before = 0, dial_after = 0;
+        CHECK(params->get_value(plugin, 1, &dial_before));
+        const auto event = [&](NSEventType type, CGFloat y) {
+            const NSPoint location = [studio convertPoint:NSMakePoint(89, studio.isFlipped ? y : 800 - y)
+                                                   toView:nil];
+            return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:host_window.windowNumber
+                context:nil eventNumber:0 clickCount:1 pressure:type != NSEventTypeLeftMouseUp];
+        };
+        [studio mouseDown:event(NSEventTypeLeftMouseDown, 570)];
+        [studio mouseDragged:event(NSEventTypeLeftMouseDragged, 530)];
+        [studio mouseUp:event(NSEventTypeLeftMouseUp, 530)];
+        CHECK(params->get_value(plugin, 1, &dial_after));
+        CHECK(std::abs(dial_after - dial_before - 0.2) < 0.005);
+        CHECK(params->get_value(plugin, 11, &after) && std::abs(before - after) < 0.001);
+        printf("%s mounted native editor; breath %.3f -> %.3f; dial %.3f -> %.3f\n",
+               argv[2], before, after, dial_before, dial_after);
         gui->destroy(plugin);
         plugin->destroy(plugin);
         entry->deinit();

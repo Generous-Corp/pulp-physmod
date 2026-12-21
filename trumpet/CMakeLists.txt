@@ -41,49 +41,65 @@ target_link_libraries(Trumpet_Core INTERFACE TrumpetEngine)
 if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
     find_package(Vellum CONFIG REQUIRED)
     get_filename_component(trumpet_bundle "${PHYSMOD_TRUMPET_VELLUM_BUNDLE}" ABSOLUTE)
-    foreach(resource IN ITEMS "${trumpet_bundle}" "${trumpet_bundle}.images.json")
-        if(NOT EXISTS "${resource}")
-            message(FATAL_ERROR "Missing Trumpet editor resource: ${resource}")
-        endif()
-    endforeach()
-    target_sources(Trumpet_Standalone PRIVATE vellum_editor.mm)
+    set(trumpet_targets Trumpet_Standalone)
+    if(PHYSMOD_TRUMPET_VARIANT_BUNDLES)
+        list(APPEND trumpet_targets Trumpet_CLAP)
+        target_compile_definitions(Trumpet_CLAP PRIVATE PHYSMOD_TRUMPET_VELLUM_EDITOR=1)
+    endif()
+    target_compile_definitions(Trumpet_Standalone PRIVATE PHYSMOD_TRUMPET_STANDALONE=1)
     set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    set_target_properties(Trumpet_Standalone PROPERTIES OBJCXX_STANDARD 20
-        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
-    target_link_libraries(Trumpet_Standalone PRIVATE Vellum::ApplicationHost)
-    # The Darwin linker can keep absolute Cargo member paths in its debug map.
-    # Drop that map from the distributable standalone.
-    target_link_options(Trumpet_Standalone PRIVATE "$<$<CONFIG:Release>:LINKER:-S>")
-    set(contents "$<TARGET_BUNDLE_DIR:Trumpet_Standalone>/Contents")
-    add_custom_command(TARGET Trumpet_Standalone POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}" "${contents}/Resources/trumpet-studio.js"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}.images.json" "${contents}/Resources/trumpet-studio.js.images.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
-            "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
-        VERBATIM)
-    set_property(TARGET Trumpet_Standalone APPEND PROPERTY LINK_DEPENDS
-        "${trumpet_bundle};${trumpet_bundle}.images.json")
-    foreach(profile IN ITEMS c-trumpet piccolo-trumpet bb-flugelhorn eb-flugelhorn french-horn-f french-horn-bb euphonium eb-tuba bass-tuba alto-trombone tenor-trombone tenor-bass-trombone bass-trombone double-bass-trombone)
-        set(script "${PHYSMOD_TRUMPET_VARIANT_BUNDLES}/${profile}.js")
-        set(images "${script}.images.json")
-        if(PHYSMOD_TRUMPET_VARIANT_BUNDLES)
-            if(NOT EXISTS "${script}")
-                message(FATAL_ERROR "Missing brass profile resource: ${script}")
+
+    set(variants c-trumpet piccolo-trumpet bb-flugelhorn eb-flugelhorn french-horn-f
+        french-horn-bb euphonium eb-tuba bass-tuba alto-trombone tenor-trombone
+        tenor-bass-trombone bass-trombone double-bass-trombone)
+    set(brass_resources)
+    set(stale_resources)
+    foreach(suffix IN ITEMS "" ".images.json" ".snapshot.json")
+        if(NOT EXISTS "${trumpet_bundle}${suffix}")
+            message(FATAL_ERROR "Missing Trumpet editor resource: ${trumpet_bundle}${suffix}")
+        endif()
+        foreach(profile IN LISTS variants)
+            set(resource "${profile}.js${suffix}")
+            if(PHYSMOD_TRUMPET_VARIANT_BUNDLES)
+                set(path "${PHYSMOD_TRUMPET_VARIANT_BUNDLES}/${resource}")
+                if(NOT EXISTS "${path}")
+                    message(FATAL_ERROR "Missing brass profile resource: ${path}")
+                endif()
+                list(APPEND brass_resources "${path}")
+            else()
+                list(APPEND stale_resources "${resource}")
             endif()
-            if(NOT EXISTS "${images}")
-                message(FATAL_ERROR "Missing brass profile resource: ${images}")
-            endif()
-            add_custom_command(TARGET Trumpet_Standalone POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${script}" "${images}" "${contents}/Resources/"
+        endforeach()
+    endforeach()
+    foreach(target IN LISTS trumpet_targets)
+        target_sources(${target} PRIVATE vellum_editor.mm)
+        set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 20
+            BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path/../Frameworks")
+        target_link_libraries(${target} PRIVATE Vellum::ApplicationHost)
+        # Drop the Darwin debug map so Cargo member paths do not enter the bundle.
+        target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:LINKER:-S>")
+        set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}" "${contents}/Resources/trumpet-studio.js"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}.images.json" "${contents}/Resources/trumpet-studio.js.images.json"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}.snapshot.json" "${contents}/Resources/trumpet-studio.js.snapshot.json"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+                "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
+            VERBATIM)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+            "${trumpet_bundle};${trumpet_bundle}.images.json;${trumpet_bundle}.snapshot.json;${brass_resources}")
+        if(brass_resources)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${brass_resources} "${contents}/Resources/"
                 VERBATIM)
-            set_property(TARGET Trumpet_Standalone APPEND PROPERTY LINK_DEPENDS "${script};${images}")
         else()
-            add_custom_command(TARGET Trumpet_Standalone POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E rm -f
-                    "${contents}/Resources/${profile}.js" "${contents}/Resources/${profile}.js.images.json"
+            set(stale_paths ${stale_resources})
+            list(TRANSFORM stale_paths PREPEND "${contents}/Resources/")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E rm -f ${stale_paths}
                 VERBATIM)
         endif()
     endforeach()

@@ -13,6 +13,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 @interface TrumpetProfilePicker : NSPopUpButton
@@ -32,7 +33,7 @@ using examples::TrumpetProfile;
 
 NSString* profile_bundle(TrumpetProfile profile) {
     const auto& entry = examples::trumpet_descriptors[static_cast<std::size_t>(profile)];
-    return [NSBundle.mainBundle pathForResource:[NSString stringWithUTF8String:entry.resource] ofType:@"js"];
+    return [[NSBundle bundleForClass:TrumpetProfilePicker.class] pathForResource:[NSString stringWithUTF8String:entry.resource] ofType:@"js"];
 }
 
 // Keep Piccolo last in the verifier so its fourth-valve check can run
@@ -62,11 +63,11 @@ public:
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
         auto* container = attach_canvas((__bridge NSView*)parent.handle);
-        if (!mount_profile(container, TrumpetProfile::bb)) {
+        if (!mount_profile(container, instrument_->declared_profile())) {
             detach_canvas();
             return false;
         }
-        if (has_variants()) {
+        if (instrument_->supports_profile_selection()) {
             picker_ = [[TrumpetProfilePicker alloc] initWithFrame:NSMakeRect(210,
                 container.isFlipped ? 10 : 764, 156, 26) pullsDown:NO];
             picker_.target = picker_;
@@ -134,14 +135,59 @@ private:
 
     struct ObserverState { bool mounted = false; std::string initial_model; };
 
+    struct ProParameter { NSString* name; state::ParamID id; float default_value; };
+    static auto pro_controls() {
+        return std::to_array<ProParameter>({
+            {@"Breath noise",27,0.25f}, {@"Lip tension",14,0.6f},
+            {@"Overblow",29,0.3f}, {@"Bore",100,0.5f}, {@"Bell flare",19,0.55f},
+            {@"Valve noise",31,0.2f}, {@"Half valve",23,0.0f}, {@"Mute type",26,0.0f},
+            {@"Mute depth",28,0.5f}, {@"Distance",12,0.45f},
+            {@"Bell direction",13,0.7f}, {@"Tail",90,0.55f}, {@"Room",91,0.4f},
+            {@"Output level",7,0.7874016f},
+        });
+    }
+
+    static constexpr state::ParamID easy_ids[]{1u, 22u, 20u, 5u};
+
+    NSData* host_seed(NSString* path) const {
+        NSData* bytes = [NSData dataWithContentsOfFile:[path stringByAppendingString:@".snapshot.json"]];
+        if (!bytes) return nil;
+        NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary* state = envelope[@"state"];
+        NSMutableDictionary* model = state[@"model"];
+        if (!model) return nil;
+        NSMutableDictionary* easy = model[@"parameters"];
+        NSMutableDictionary* pro = model[@"proValues"];
+        for (const auto id : easy_ids) easy[[@(id) stringValue]] = @(params_.get_normalized(id));
+        const float hz = 3.0f + 6.0f * params_.get_normalized(76);
+        easy[@"76"] = @(hz <= 5.0f ? (hz - 3.0f) / 4.0f : (hz - 1.0f) / 8.0f);
+        for (const auto& control : pro_controls()) pro[control.name] = @(params_.get_normalized(control.id));
+        pro[@"Attack"] = @(params_.get_normalized(16));
+        model[@"pressure"] = @(params_.get_normalized(11));
+        return [NSJSONSerialization dataWithJSONObject:@{
+            @"protocol": envelope[@"protocol"], @"kind": @"model-seed",
+            @"state": @{@"application_id": state[@"application_id"],
+                       @"application_state_version": state[@"application_state_version"],
+                       @"model": model}
+        } options:0 error:nil];
+    }
+
     bool mount_profile(NSView* container, TrumpetProfile profile) {
         NSString* path = profile_bundle(profile);
         if (!container || !path) return false;
+        std::string_view initial;
+        __attribute__((objc_precise_lifetime)) NSData* seed = nil;
+        if (!instrument_->supports_profile_selection()) {
+            seed = host_seed(path);
+            if (!seed) return false;
+            initial = {static_cast<const char*>(seed.bytes), seed.length};
+        }
         auto state = std::make_shared<ObserverState>();
         const std::weak_ptr<ObserverState> active = state;
         std::string error;
         auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, {}, [this, active](std::string_view model) {
+            path.fileSystemRepresentation, initial, [this, active](std::string_view model) {
                 if (const auto observer = active.lock()) {
                     if (observer->mounted) apply(model);
                     else observer->initial_model = model;
@@ -157,7 +203,8 @@ private:
         profile_ = profile;
         bend_ = 0.5f;
         state->mounted = true;
-        apply(state->initial_model);
+        last_model_values_.clear();
+        apply(state->initial_model, instrument_->supports_profile_selection());
         state->initial_model.clear();
         lifetime_ = std::move(state);
         [view_ removeFromSuperview];
@@ -167,7 +214,7 @@ private:
         return true;
     }
 
-    void apply(std::string_view json) {
+    void apply(std::string_view json, bool update_parameters = true) {
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
@@ -177,10 +224,14 @@ private:
             if (![value isKindOfClass:NSNumber.class] || !std::isfinite(value.floatValue) ||
                 value.floatValue < 0 || value.floatValue > 1)
                 throw std::runtime_error("Invalid Trumpet parameter");
-            if (params_.get_normalized(id) != value.floatValue)
-                params_.set_normalized(id, value.floatValue);
+            const float next = value.floatValue;
+            const auto previous = last_model_values_.find(id);
+            if (previous != last_model_values_.end() && previous->second == next) return;
+            last_model_values_.insert_or_assign(id, next);
+            if (update_parameters && params_.get_normalized(id) != next)
+                params_.set_normalized(id, next);
         };
-        for (const auto id : {1u, 22u, 20u, 5u})
+        for (const auto id : easy_ids)
             parameter(id, values[[@(id) stringValue]]);
         const float rate = [values[@"76"] floatValue];
         const float hertz = rate <= 0.5f ? 3.0f + 4.0f * rate : 1.0f + 8.0f * rate;
@@ -188,16 +239,7 @@ private:
         const bool blowing = [model[@"blowing"] boolValue];
         parameter(11, (blowing ? model[@"stagePressure"] : nil) ?: model[@"pressure"]);
         NSDictionary* pro = model[@"proValues"];
-        struct ProParameter { NSString* name; state::ParamID id; float default_value; };
-        const ProParameter controls[]{
-            {@"Breath noise",27,0.25f}, {@"Lip tension",14,0.6f},
-            {@"Overblow",29,0.3f}, {@"Bore",100,0.5f}, {@"Bell flare",19,0.55f},
-            {@"Valve noise",31,0.2f}, {@"Half valve",23,0.0f}, {@"Mute type",26,0.0f},
-            {@"Mute depth",28,0.5f}, {@"Distance",12,0.45f},
-            {@"Bell direction",13,0.7f}, {@"Tail",90,0.55f}, {@"Room",91,0.4f},
-            {@"Output level",7,0.7874016f},
-        };
-        for (const auto& control : controls)
+        for (const auto& control : pro_controls())
             parameter(control.id, pro[control.name] ?: @(control.default_value));
         NSString* articulation = model[@"articulation"];
         parameter(16, pro[@"Attack"] ?: ([articulation isEqualToString:@"Legato"] ? @0.0 : @0.35));
@@ -222,6 +264,7 @@ private:
 
     examples::TrumpetInstrument* instrument_;
     format::ParamPort& params_;
+    std::unordered_map<state::ParamID, float> last_model_values_;
     NSView* view_ = nil;
     std::shared_ptr<ObserverState> lifetime_;
     TrumpetProfile profile_ = TrumpetProfile::bb;
@@ -241,6 +284,7 @@ public:
     }
 };
 
+#ifdef PHYSMOD_TRUMPET_STANDALONE
 class VellumTrumpet final : public examples::TrumpetInstrument {
 public:
     VellumTrumpet() : TrumpetInstrument(TrumpetProfile::bb, has_variants()) {}
@@ -632,8 +676,17 @@ int verify_trumpet(const char* evidence_directory) {
         return 0;
     }
 }
+#endif
 } // namespace
 
+#ifdef PHYSMOD_TRUMPET_VELLUM_EDITOR
+pulp::format::EditorFactory* pulp::examples::trumpet_editor_factory() {
+    static TrumpetEditorFactory factory;
+    return &factory;
+}
+#endif
+
+#ifdef PHYSMOD_TRUMPET_STANDALONE
 int run_trumpet(int argc, char** argv) {
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--verify-imported-ui") {
         try { return verify_trumpet(argc == 3 ? argv[2] : nullptr); }
@@ -652,3 +705,4 @@ int run_trumpet(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+#endif

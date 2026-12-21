@@ -76,6 +76,9 @@ public:
 
     void release() override { for (auto& engine : engines_) engine.reset(); }
 
+    TrumpetProfile declared_profile() const { return profile_; }
+    bool supports_profile_selection() const { return variants_; }
+
     void enqueue_editor_midi(midi::MidiEvent event) { editor_midi_.push_now(event); }
     void select_editor_profile(TrumpetProfile profile) {
         if (variants_) requested_profile_.store(profile, std::memory_order_release);
@@ -178,51 +181,23 @@ private:
     double process_seconds_ = 0.0;
 };
 
-inline std::unique_ptr<format::Processor> create_trumpet() {
-    return std::make_unique<TrumpetInstrument>();
-}
-inline std::unique_ptr<format::Processor> create_c_trumpet() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::c);
-}
-inline std::unique_ptr<format::Processor> create_piccolo_trumpet() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::piccolo);
-}
-inline std::unique_ptr<format::Processor> create_bb_flugelhorn() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::flugelhorn_bb);
-}
-inline std::unique_ptr<format::Processor> create_eb_flugelhorn() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::flugelhorn_eb);
-}
-inline std::unique_ptr<format::Processor> create_horn_f() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::horn_f);
-}
-inline std::unique_ptr<format::Processor> create_horn_bb() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::horn_bb);
-}
-inline std::unique_ptr<format::Processor> create_euphonium() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::euphonium);
-}
-inline std::unique_ptr<format::Processor> create_tuba_eb() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::tuba_eb);
-}
-inline std::unique_ptr<format::Processor> create_tuba_bass() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::tuba_bass);
-}
-inline std::unique_ptr<format::Processor> create_trombone_alto() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::trombone_alto);
-}
-inline std::unique_ptr<format::Processor> create_trombone_tenor() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::trombone_tenor);
-}
-inline std::unique_ptr<format::Processor> create_trombone_tenor_bass() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::trombone_tenor_bass);
-}
-inline std::unique_ptr<format::Processor> create_trombone_bass() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::trombone_bass);
-}
-inline std::unique_ptr<format::Processor> create_trombone_double_bass() {
-    return std::make_unique<TrumpetInstrument>(TrumpetProfile::trombone_double_bass);
-}
+#ifdef PHYSMOD_TRUMPET_VELLUM_EDITOR
+format::EditorFactory* trumpet_editor_factory();
 
+class TrumpetWithEditor final : public TrumpetInstrument {
+public:
+    explicit TrumpetWithEditor(TrumpetProfile profile) : TrumpetInstrument(profile) {}
+    format::EditorFactory* editor_factory() override { return trumpet_editor_factory(); }
+};
+#endif
+
+template <TrumpetProfile Profile>
+std::unique_ptr<format::Processor> create_brass() {
+#ifdef PHYSMOD_TRUMPET_VELLUM_EDITOR
+    return std::make_unique<TrumpetWithEditor>(Profile);
+#else
+    return std::make_unique<TrumpetInstrument>(Profile);
+#endif
+}
 
 }
