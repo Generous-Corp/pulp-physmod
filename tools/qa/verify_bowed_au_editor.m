@@ -1,7 +1,7 @@
 // Verify the Cocoa editor of an exact AU bundle without installing it.
 // clang -fobjc-arc tools/qa/verify_bowed_au_editor.m -framework Cocoa \
 //   -framework AudioUnit -framework AudioToolbox -o build/verify-bowed-au-editor
-// build/verify-bowed-au-editor /absolute/path/to/BowedString.component
+// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog]
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -10,9 +10,20 @@
 #include <stdlib.h>
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
+static NSPopUpButton *instrument_picker(NSView *view) {
+    if ([NSStringFromClass(view.class) isEqualToString:@"PhysicalStudioInstrumentPicker"])
+        return (NSPopUpButton *)view;
+    for (NSView *child in view.subviews) {
+        NSPopUpButton *picker = instrument_picker(child);
+        if (picker) return picker;
+    }
+    return nil;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
-        REQUIRE(argc == 2);
+        REQUIRE(argc == 2 || (argc == 3 && strcmp(argv[2], "--catalog") == 0));
+        const BOOL verify_catalog = argc == 3;
         [NSApplication sharedApplication];
         NSBundle *bundle = [NSBundle bundleWithPath:@(argv[1])];
         REQUIRE(bundle != nil);
@@ -71,6 +82,28 @@ int main(int argc, char **argv) {
             REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &after) == noErr);
             REQUIRE(fabsf((after - before) - 20) < 0.1f);
             printf("Factory %s, imported Bow Pressure %.2f -> %.2f\n", factoryClass, before, after);
+            if (verify_catalog) {
+                NSPopUpButton *picker = instrument_picker(view);
+                REQUIRE(picker.numberOfItems == 8);
+                const NSInteger initial = picker.selectedTag;
+                for (NSMenuItem *item in picker.itemArray) {
+                    if (item.tag == initial) continue;
+                    NSView *previous = studio;
+                    REQUIRE([picker selectItemWithTag:item.tag]);
+                    REQUIRE([picker sendAction:picker.action to:picker.target]);
+                    studio = [view hitTest:knob];
+                    REQUIRE(picker.selectedTag == item.tag);
+                    REQUIRE(studio != previous &&
+                            [NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
+                    printf("Switched AU editor to %s\n", item.title.UTF8String);
+                }
+                REQUIRE([picker selectItemWithTag:initial]);
+                REQUIRE([picker sendAction:picker.action to:picker.target]);
+                REQUIRE(picker.selectedTag == initial);
+                AudioUnitParameterValue restored = 0;
+                REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &restored) == noErr);
+                REQUIRE(fabsf(restored - after) < 0.1f);
+            }
             window.contentView = nil;
             REQUIRE(AudioUnitUninitialize(unit) == noErr);
             printf("Mounted %s at %.0fx%.0f from %s\n", NSStringFromClass(view.class).UTF8String,
