@@ -30,7 +30,8 @@ const entry = fileURLToPath(new URL(percussion ? '../../gong/ui/physical_studio.
 const generated = join('ui', 'generated');
 const assetFiles = join('assets', 'generated', 'main', 'files');
 const materialized = 'main.materialized.json';
-const installed = existsSync(resolve(vellum, 'install-manifest.json'));
+const installed = existsSync(resolve(vellum, 'design-ir/src/index.js')) &&
+    existsSync(resolve(vellum, 'ui/src/index.js'));
 const designPackage = resolve(vellum, installed ? 'design-ir' : 'packages/vellum-design-ir');
 const uiPackage = resolve(vellum, installed ? 'ui' : 'packages/vellum-ui');
 const { collectBrowserInteractionCoverage, emptyAuthoredOverlay } = await import(pathToFileURL(
