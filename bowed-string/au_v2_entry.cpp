@@ -7,10 +7,8 @@
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
 #ifdef PHYSMOD_VELLUM_EDITOR
-namespace pulp::examples {
-std::unique_ptr<format::Processor> create_vellum_bowed_string();
-}
-PULP_AU_INSTRUMENT(BowedStringAU, pulp::examples::create_vellum_bowed_string)
+#include "vellum_editor.hpp"
+PULP_AU_INSTRUMENT(BowedStringAU, [] { return pulp::examples::create_vellum_bowed_string(); })
 #else
 PULP_AU_INSTRUMENT(BowedStringAU, pulp::examples::create_bowed_string)
 #endif

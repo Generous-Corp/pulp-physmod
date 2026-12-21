@@ -18,6 +18,8 @@
 
 namespace { std::atomic<bool> quit{false}; void stop(int) { quit.store(true); } }
 #ifdef PHYSMOD_VELLUM_EDITOR
+#include "vellum_editor.hpp"
+
 namespace { pulp::audio::RollingAudioCaptureBuffer* keyboard_capture = nullptr; }
 namespace {
 void configure_offscreen_verification(const char* output_directory) {
@@ -29,7 +31,6 @@ void configure_offscreen_verification(const char* output_directory) {
 }
 }
 namespace pulp::examples {
-std::unique_ptr<format::Processor> create_vellum_bowed_string(audio::RollingAudioCaptureBuffer* capture);
 int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> section_notes = {}, bool dynamics = false, bool presentation = false, bool burst = false, bool controls = false, bool cello_sweep = false, bool sustained = false);
 }
 #endif

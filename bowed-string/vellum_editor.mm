@@ -587,7 +587,7 @@ private:
 };
 
 std::unique_ptr<format::Processor> create_vellum_bowed_string(
-    audio::RollingAudioCaptureBuffer* capture = nullptr) {
+    audio::RollingAudioCaptureBuffer* capture) {
     NSString* seed = [studio_bundle() pathForResource:@"physical-studio.snapshot" ofType:@"json"];
     auto* snapshot = dictionary(seed ? [NSData dataWithContentsOfFile:seed] : nil);
     NSString* instrument = snapshot[@"state"][@"model"][@"instrument"];
