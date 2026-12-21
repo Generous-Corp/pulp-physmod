@@ -91,6 +91,9 @@ public:
 
     void release() override { for (auto& engine : engines_) engine.reset(); }
 
+    WoodwindProfile declared_profile() const { return static_cast<WoodwindProfile>(profile_); }
+    bool supports_profile_selection() const { return selectable_; }
+
     void enqueue_editor_midi(midi::MidiEvent event) { editor_midi_.push_now(event); }
     void select_profile(WoodwindProfile profile) {
         if (selectable_) requested_.store(static_cast<std::uint8_t>(profile), std::memory_order_release);
@@ -191,9 +194,23 @@ private:
     bool has_note_ = false;
 };
 
+#ifdef PHYSMOD_WOODWIND_VELLUM_EDITOR
+format::EditorFactory* woodwind_editor_factory();
+
+class WoodwindWithEditor final : public WoodwindInstrument {
+public:
+    explicit WoodwindWithEditor(WoodwindProfile profile) : WoodwindInstrument(profile) {}
+    format::EditorFactory* editor_factory() override { return woodwind_editor_factory(); }
+};
+#endif
+
 template <WoodwindProfile profile>
 std::unique_ptr<format::Processor> create_woodwind() {
+#ifdef PHYSMOD_WOODWIND_VELLUM_EDITOR
+    return std::make_unique<WoodwindWithEditor>(profile);
+#else
     return std::make_unique<WoodwindInstrument>(profile);
+#endif
 }
 
 }

@@ -6,12 +6,14 @@
 #include <vellum/app_host/application_host.hpp>
 #include "../ui/fixed_design_editor.hpp"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
 
 @interface WoodwindPicker : NSPopUpButton
 @property(nonatomic, copy) void (^onSelection)(NSInteger);
@@ -41,10 +43,11 @@ public:
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
         auto* container = attach_canvas((__bridge NSView*)parent.handle);
-        if (!mount(container, WoodwindProfile::flute)) {
+        if (!mount(container, instrument_->declared_profile())) {
             detach_canvas();
             return false;
         }
+        if (!instrument_->supports_profile_selection()) return true;
         picker_ = [[WoodwindPicker alloc] initWithFrame:NSMakeRect(265, container.isFlipped ? 10 : 764, 170, 26)
             pullsDown:NO];
         picker_.target = picker_;
@@ -92,15 +95,59 @@ public:
 private:
     struct Observer { bool mounted = false; std::string initial; };
 
+    static constexpr state::ParamID easy_ids[]{1u, 76u, 22u, 20u, 5u};
+
+    static auto pro_controls() {
+        return std::to_array<std::pair<NSString*, state::ParamID>>({
+            {@"Breath noise",27}, {@"Tongue hardness",18}, {@"Overblow",19}, {@"Flutter rate",12},
+            {@"Half hole",71}, {@"Key noise",78}, {@"Growl rate",13},
+            {@"Compression",82}, {@"Output level",7}, {@"Distance",93}, {@"Mic spread",94},
+            {@"Room",91}, {@"Room size",92},
+        });
+    }
+
+    NSData* host_seed(NSBundle* bundle, NSString* resource) const {
+        NSString* snapshot = [bundle pathForResource:[resource stringByAppendingString:@".js.snapshot"]
+                                              ofType:@"json"];
+        if (!snapshot) return nil;
+        NSData* bytes = [NSData dataWithContentsOfFile:snapshot];
+        if (!bytes) return nil;
+        NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary* state = envelope[@"state"];
+        NSMutableDictionary* model = state[@"model"];
+        if (!model) return nil;
+        NSMutableDictionary* easy = model[@"parameters"];
+        NSMutableDictionary* pro = model[@"proValues"];
+        for (const auto id : easy_ids) easy[[@(id) stringValue]] = @(params_.get_normalized(id));
+        for (const auto& [name, id] : pro_controls()) pro[name] = @(params_.get_normalized(id));
+        model[@"pressure"] = @(params_.get_normalized(11));
+        return [NSJSONSerialization dataWithJSONObject:@{
+            @"protocol": envelope[@"protocol"], @"kind": @"model-seed",
+            @"state": @{@"application_id": state[@"application_id"],
+                       @"application_state_version": state[@"application_state_version"],
+                       @"model": model}
+        } options:0 error:nil];
+    }
+
     bool mount(NSView* container, WoodwindProfile profile) {
-        const char* resource = examples::woodwind_resources[static_cast<std::size_t>(profile)];
-        NSString* path = [NSBundle.mainBundle pathForResource:[NSString stringWithUTF8String:resource] ofType:@"js"];
+        NSString* resource = [NSString stringWithUTF8String:
+            examples::woodwind_resources[static_cast<std::size_t>(profile)]];
+        NSBundle* bundle = [NSBundle bundleForClass:WoodwindPicker.class];
+        NSString* path = [bundle pathForResource:resource ofType:@"js"];
         if (!container || !path) return false;
+        std::string_view initial;
+        __attribute__((objc_precise_lifetime)) NSData* seed = nil;
+        if (!instrument_->supports_profile_selection()) {
+            seed = host_seed(bundle, resource);
+            if (!seed) return false;
+            initial = {static_cast<const char*>(seed.bytes), seed.length};
+        }
         auto state = std::make_shared<Observer>();
         const std::weak_ptr<Observer> active = state;
         std::string error;
         auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, {}, [this, active](std::string_view snapshot) {
+            path.fileSystemRepresentation, initial, [this, active](std::string_view snapshot) {
                 if (const auto observer = active.lock()) {
                     if (observer->mounted) apply(snapshot);
                     else observer->initial = snapshot;
@@ -115,7 +162,8 @@ private:
         profile_ = profile;
         instrument_->select_profile(profile);
         bend_ = 0.5f;
-        apply(state->initial);
+        last_model_values_.clear();
+        apply(state->initial, instrument_->supports_profile_selection());
         state->initial.clear();
         state->mounted = true;
         observer_ = std::move(state);
@@ -135,7 +183,7 @@ private:
         note_ = next;
     }
 
-    void apply(std::string_view snapshot) {
+    void apply(std::string_view snapshot, bool update_parameters = true) {
         auto* data = [NSData dataWithBytes:snapshot.data() length:snapshot.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
@@ -145,18 +193,16 @@ private:
             if (![value isKindOfClass:NSNumber.class] || !std::isfinite(value.floatValue) ||
                 value.floatValue < 0 || value.floatValue > 1)
                 throw std::runtime_error("Invalid Woodwind control " + std::to_string(id));
-            if (params_.get_normalized(id) != value.floatValue)
-                params_.set_normalized(id, value.floatValue);
+            const float next = value.floatValue;
+            const auto previous = last_model_values_.find(id);
+            if (previous != last_model_values_.end() && previous->second == next) return;
+            last_model_values_.insert_or_assign(id, next);
+            if (update_parameters && params_.get_normalized(id) != next)
+                params_.set_normalized(id, next);
         };
-        for (const auto id : {1u, 76u, 22u, 20u, 5u}) set(id, easy[[@(id) stringValue]]);
+        for (const auto id : easy_ids) set(id, easy[[@(id) stringValue]]);
         set(11, [model[@"blowing"] boolValue] ? model[@"stagePressure"] : model[@"pressure"]);
-        const std::pair<NSString*, state::ParamID> names[]{
-            {@"Breath noise",27}, {@"Tongue hardness",18}, {@"Overblow",19}, {@"Flutter rate",12},
-            {@"Half hole",71}, {@"Key noise",78}, {@"Growl rate",13},
-            {@"Compression",82}, {@"Output level",7}, {@"Distance",93}, {@"Mic spread",94},
-            {@"Room",91}, {@"Room size",92},
-        };
-        for (const auto& [name, id] : names) set(id, pro[name]);
+        for (const auto& [name, id] : pro_controls()) set(id, pro[name]);
         const float bend = [model[@"bend"] floatValue];
         if (std::isfinite(bend) && bend >= 0 && bend <= 1 && bend != bend_) {
             bend_ = bend;
@@ -171,6 +217,7 @@ private:
 
     WoodwindInstrument* instrument_;
     format::ParamPort& params_;
+    std::unordered_map<state::ParamID, float> last_model_values_;
     NSView* view_ = nil;
     WoodwindPicker* picker_ = nil;
     std::shared_ptr<Observer> observer_;
@@ -189,6 +236,7 @@ public:
     }
 };
 
+#ifdef PHYSMOD_WOODWIND_STANDALONE
 class VellumWoodwind final : public WoodwindInstrument {
 public:
     VellumWoodwind() : WoodwindInstrument(WoodwindProfile::flute, true) {}
@@ -414,8 +462,15 @@ int verify(const char* output_path) {
         return 0;
     }
 }
+#endif
 }
 
+pulp::format::EditorFactory* pulp::examples::woodwind_editor_factory() {
+    static WoodwindFactory factory;
+    return &factory;
+}
+
+#ifdef PHYSMOD_WOODWIND_STANDALONE
 int run_woodwind(int argc, char** argv) {
     if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--verify-imported-ui") {
         try { return verify(argc == 3 ? argv[2] : nullptr); }
@@ -434,3 +489,4 @@ int run_woodwind(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+#endif
