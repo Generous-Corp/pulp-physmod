@@ -290,6 +290,19 @@ def expected_vellum_libraries(contents: pathlib.Path, manifest: dict[str, list[s
             for name in ("libvellum-authoring.dylib", "libvellum-gpu.dylib", providers[0])}
 
 
+def invalid_editor_frame(directory: pathlib.Path) -> str | None:
+    for frame in sorted(directory.glob("*.png")):
+        with frame.open("rb") as stream:
+            header = stream.read(24)
+        if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+            return f"Packaged verifier produced an invalid PNG: {frame.name}"
+        width = int.from_bytes(header[16:20], "big")
+        height = int.from_bytes(header[20:24], "big")
+        if (width, height) != (1280, 800):
+            return f"Packaged viewport for {frame.name} was {width}×{height}, expected 1280×800"
+    return None
+
+
 def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                           extracted_apps: dict[str, pathlib.Path] | None = None,
                           require_library_trace: bool = False) -> list[dict[str, Any]]:
@@ -348,7 +361,9 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                 except ValueError as exc:
                     result["reason"] = str(exc)
                     continue
-            if proc.returncode:
+            if reason := invalid_editor_frame(run_path):
+                result["reason"] = reason
+            elif proc.returncode:
                 result["reason"] = "Packaged verifier failed"
             elif payload_manifest(app, omit_finder_metadata=True) != result["bundle_manifest"]:
                 result["reason"] = "Standalone bundle changed during verification"
