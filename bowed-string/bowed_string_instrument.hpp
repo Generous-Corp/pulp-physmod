@@ -189,6 +189,15 @@ public:
     }
 
     void define_parameters(state::StateStore& store) override {
+        // The section cello body needs a broader, darker radiation profile in
+        // its low-mid register. Keep the authored defaults for individual
+        // strings and the other sections, where the existing balance is tuned.
+        const float body_size_default = voicing_.section &&
+            voicing_.id == std::string_view{"cello-section"} ? 70.0f : 60.0f;
+        const float wood_default = voicing_.section &&
+            voicing_.id == std::string_view{"cello-section"} ? 25.0f : 45.0f;
+        const float resonance_default = voicing_.section &&
+            voicing_.id == std::string_view{"cello-section"} ? 75.0f : 55.0f;
         store.add_parameter({.id = kBowLevel, .name = "Level", .unit = "%",
                              .range = {0.0f, 100.0f, 80.0f, 0.1f}});
         store.add_parameter({.id = kBowTune, .name = "Tune", .unit = "st",
@@ -239,11 +248,11 @@ public:
         store.add_parameter({.id = kBowFingerNoise, .name = "Finger Noise", .unit = "%",
                              .range = {0.0f, 100.0f, 0.0f, 0.1f}});
         store.add_parameter({.id = kBowBodySize, .name = "Body Size", .unit = "%",
-                             .range = {0.0f, 100.0f, 60.0f, 0.1f}});
+                             .range = {0.0f, 100.0f, body_size_default, 0.1f}});
         store.add_parameter({.id = kBowWood, .name = "Wood", .unit = "%",
-                             .range = {0.0f, 100.0f, 45.0f, 0.1f}});
+                             .range = {0.0f, 100.0f, wood_default, 0.1f}});
         store.add_parameter({.id = kBowResonance, .name = "Resonance", .unit = "%",
-                             .range = {0.0f, 100.0f, 55.0f, 0.1f}});
+                             .range = {0.0f, 100.0f, resonance_default, 0.1f}});
         store.add_parameter({.id = kBowWolf, .name = "Wolf Tone", .unit = "%",
                              .range = {0.0f, 100.0f, 10.0f, 0.1f}});
     }
