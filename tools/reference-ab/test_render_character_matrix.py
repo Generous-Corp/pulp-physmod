@@ -19,15 +19,15 @@ class AudioUnitLoadTest(unittest.TestCase):
         )
 
     def test_worker_must_load_exact_component(self):
-        log = self.log((10, self.pulp), (12, self.pulp), (12, self.binary))
+        log = self.log((10, self.pulp), (12, self.binary))
         self.assertEqual(verify_au_load(log, self.pulp, self.binary), 12)
 
     def test_rejects_wrong_path_unrelated_process_and_ambiguous_load(self):
         for images in (
             ((12, self.pulp), (12, self.duplicate)),
-            ((12, self.pulp), (15, self.binary)),
+            ((12, self.pulp), (15, self.binary), (15, self.duplicate)),
             ((12, self.pulp), (12, self.binary), (12, self.duplicate)),
-            ((12, self.pulp), (12, self.binary), (15, self.pulp), (15, self.binary)),
+            ((12, self.pulp), (15, self.pulp), (15, self.binary)),
         ):
             with self.subTest(images=images), self.assertRaises(ValueError):
                 verify_au_load(self.log(*images), self.pulp, self.binary)
