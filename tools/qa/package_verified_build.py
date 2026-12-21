@@ -214,8 +214,16 @@ def main():
         if args.runtime_evidence:
             evidence = args.runtime_evidence
             evidence.mkdir(parents=True, exist_ok=False)
-            checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
-                                          require_library_trace=not signing)
+            try:
+                checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
+                                              require_library_trace=not signing)
+            finally:
+                # AppKit can register a bundle even when its verifier never activates.
+                # Remove only the expanded copies, before the scratch directory is deleted.
+                lsregister = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+                              'LaunchServices.framework/Support/lsregister')
+                for app in extracted_apps.values():
+                    subprocess.run([lsregister, '-u', str(app)], check=True)
             checks.extend([au_check, *audio_checks])
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
