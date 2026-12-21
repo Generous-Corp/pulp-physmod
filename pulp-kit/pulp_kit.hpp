@@ -175,7 +175,9 @@ public:
         return {1200, 480, 780, 420, 1600, 900};
     }
 
+#ifndef PHYSMOD_VELLUM_SDK
     std::unique_ptr<view::View> create_view() override;
+#endif
 
     void define_parameters(state::StateStore& store) override {
         // Four released knobs per voice, always in the same order. Level is a percentage
@@ -611,4 +613,6 @@ inline std::unique_ptr<format::Processor> create_pulp_kit() {
 
 }  // namespace pulp::examples
 
+#ifndef PHYSMOD_VELLUM_SDK
 #include "pulp_kit_view.hpp"
+#endif

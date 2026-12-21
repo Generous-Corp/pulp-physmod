@@ -1,6 +1,6 @@
 #pragma once
 #include "../physical_studio_ui_state.hpp"
-#ifndef PHYSMOD_VELLUM_EDITOR
+#if !defined(PHYSMOD_VELLUM_EDITOR) && !defined(PHYSMOD_VELLUM_SDK)
 #include "../physical_studio_view.hpp"
 #endif
 #include "assets/cello_asset.hpp"
@@ -121,7 +121,7 @@ public:
           requested_profile_(profile), active_profile_(profile),
           ui_state_{.instrument_id = voicing_.id} {}
 
-#ifndef PHYSMOD_VELLUM_EDITOR
+#if !defined(PHYSMOD_VELLUM_EDITOR) && !defined(PHYSMOD_VELLUM_SDK)
     std::unique_ptr<view::View> create_view() override;
 #endif
 
@@ -1270,7 +1270,7 @@ inline std::unique_ptr<format::Processor> create_bowed_string() {
 }  // namespace pulp::examples
 
 namespace pulp::examples {
-#ifndef PHYSMOD_VELLUM_EDITOR
+#if !defined(PHYSMOD_VELLUM_EDITOR) && !defined(PHYSMOD_VELLUM_SDK)
 inline std::unique_ptr<view::View> BowedStringInstrument::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), voicing_.name, std::initializer_list<physical_studio_ui::Control>{
         {kBowLevel, "Level"}, {kBowTune, "Tune"}, {kBowDecay, "Decay"}, {kBowTone, "Tone"}, {kBowForce, "Bow Force"}, {kBowPosition, "Bow Position"}

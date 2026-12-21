@@ -1,5 +1,7 @@
 #pragma once
+#ifndef PHYSMOD_VELLUM_SDK
 #include "../physical_studio_view.hpp"
+#endif
 
 // VaDrum -- a circuit-faithful analog bass drum.
 //
@@ -40,7 +42,9 @@ enum VaDrumParams {
 
 class VaDrum : public format::Processor {
 public:
+#ifndef PHYSMOD_VELLUM_SDK
     std::unique_ptr<view::View> create_view() override;
+#endif
 
     format::PluginDescriptor descriptor() const override {
         return {
@@ -198,6 +202,7 @@ inline std::unique_ptr<format::Processor> create_va_drum() {
 
 }  // namespace pulp::examples
 
+#ifndef PHYSMOD_VELLUM_SDK
 namespace pulp::examples {
 inline std::unique_ptr<view::View> VaDrum::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Va Drum", std::initializer_list<physical_studio_ui::Control>{
@@ -205,3 +210,4 @@ inline std::unique_ptr<view::View> VaDrum::create_view() {
     });
 }
 }  // namespace pulp::examples
+#endif

@@ -1,5 +1,7 @@
 #pragma once
+#ifndef PHYSMOD_VELLUM_SDK
 #include "../physical_studio_view.hpp"
+#endif
 
 // ModalInstrument -- one polyphonic, spec-driven modal instrument.
 //
@@ -109,7 +111,9 @@ inline signal::ModalSpec default_marimba_spec() {
 
 class ModalInstrument : public format::Processor {
 public:
+#ifndef PHYSMOD_VELLUM_SDK
     std::unique_ptr<view::View> create_view() override;
+#endif
 
     static constexpr int kNumVoices = 16;
 
@@ -558,6 +562,7 @@ inline std::unique_ptr<format::Processor> create_modal_instrument() {
 
 }  // namespace pulp::examples
 
+#ifndef PHYSMOD_VELLUM_SDK
 namespace pulp::examples {
 inline std::unique_ptr<view::View> ModalInstrument::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Modal Instrument", std::initializer_list<physical_studio_ui::Control>{
@@ -565,3 +570,4 @@ inline std::unique_ptr<view::View> ModalInstrument::create_view() {
     });
 }
 }  // namespace pulp::examples
+#endif

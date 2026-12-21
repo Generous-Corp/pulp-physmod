@@ -1,5 +1,7 @@
 #pragma once
+#ifndef PHYSMOD_VELLUM_SDK
 #include "../physical_studio_view.hpp"
+#endif
 
 // GongInstrument -- a polyphonic struck gong / tam-tam.
 //
@@ -52,7 +54,9 @@ enum GongParams {
 
 class GongInstrument : public format::Processor {
 public:
+#ifndef PHYSMOD_VELLUM_SDK
     std::unique_ptr<view::View> create_view() override;
+#endif
 
     static constexpr int kNumVoices = 8;
 
@@ -267,6 +271,7 @@ inline std::unique_ptr<format::Processor> create_gong() {
 
 }  // namespace pulp::examples
 
+#ifndef PHYSMOD_VELLUM_SDK
 namespace pulp::examples {
 inline std::unique_ptr<view::View> GongInstrument::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Gong", std::initializer_list<physical_studio_ui::Control>{
@@ -274,3 +279,4 @@ inline std::unique_ptr<view::View> GongInstrument::create_view() {
     });
 }
 }  // namespace pulp::examples
+#endif

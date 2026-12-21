@@ -8,10 +8,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#ifndef PHYSMOD_VELLUM_SDK
 #include <pulp/view/ui_components.hpp>
 #include <pulp/view/frame_clock.hpp>
 #include <pulp/view/screenshot.hpp>
 #include <pulp/view/widgets.hpp>
+#endif
 
 #include <array>
 #include <fstream>
@@ -36,6 +38,7 @@ using pulp::examples::create_gong;
 namespace {
 double cents(double f, double ref) { return 1200.0 * std::log2(f / ref); }
 
+#ifndef PHYSMOD_VELLUM_SDK
 pulp::view::View* find_view(pulp::view::View& root, const std::string& id) {
     if (root.id() == id) return &root;
     for (std::size_t i = 0; i < root.child_count(); ++i) {
@@ -50,6 +53,7 @@ std::size_t count_knobs(pulp::view::View& root) {
         count += count_knobs(*root.child_at(i));
     return count;
 }
+#endif
 
 template <std::size_t N>
 bool strictly_increasing(const std::array<double, N>& values) {
@@ -92,6 +96,7 @@ TEST_CASE("all processor descriptors carry the release version", "[release][vers
         CHECK(processor->descriptor().version == PULP_PHYSMOD_VERSION);
 }
 
+#ifndef PHYSMOD_VELLUM_SDK
 TEST_CASE("BowedString imported surface has native parameter hit targets",
           "[instrument][bowed-string][editor]") {
     using namespace pulp::examples;
@@ -465,6 +470,7 @@ TEST_CASE("Physical Studio desktop typing keyboard maps QWERTY to notes",
     typing.all_notes_off();
     CHECK(released.back() == 74);
 }
+#endif
 
 TEST_CASE("Physical Studio UI state round-trips per instrument", "[instrument][editor][state]") {
     using pulp::examples::physical_studio_ui::InstrumentUiState;
@@ -492,6 +498,7 @@ TEST_CASE("Cello UI state travels through plugin state hooks",
     source->set_state_store(&source_store);
     source->define_parameters(source_store);
     const auto initial = source->serialize_plugin_state();
+#ifndef PHYSMOD_VELLUM_SDK
     auto editor = source->create_view();
     auto* typed = dynamic_cast<pulp::examples::physical_studio_ui::InstrumentEditor*>(editor.get());
     REQUIRE(typed != nullptr);
@@ -505,6 +512,16 @@ TEST_CASE("Cello UI state travels through plugin state hooks",
     CHECK(typed->is_control_visible("keyboard"));
     CHECK_FALSE(typed->ui_state().is_visible("vibrato"));
     CHECK_FALSE(typed->is_control_visible("vibrato"));
+#else
+    const std::string encoded_initial(initial.begin(), initial.end());
+    auto state = pulp::examples::physical_studio_ui::InstrumentUiState::deserialize(encoded_initial);
+    REQUIRE(state.has_value());
+    state->mode = "pro";
+    state->selected_page = "motion";
+    state->set_visible("vibrato", false);
+    const auto encoded = state->serialize();
+    REQUIRE(source->deserialize_plugin_state(std::vector<uint8_t>(encoded.begin(), encoded.end())));
+#endif
     const auto saved = source->serialize_plugin_state();
     REQUIRE(saved != initial);
 
@@ -918,6 +935,7 @@ TEST_CASE("PulpKit Snappy is neutral at default and scales only the noise path",
     REQUIRE(on_energy > 0.0);
 }
 
+#ifndef PHYSMOD_VELLUM_SDK
 TEST_CASE("PulpKit editor exposes every control in one MIDI-ordered surface",
           "[instrument][pulp-kit][editor]") {
     using namespace pulp::examples;
@@ -1034,6 +1052,7 @@ TEST_CASE("PulpKit editor exposes every control in one MIDI-ordered surface",
         CHECK(column->flash_intensity() == 1.0f);
     }
 }
+#endif
 
 TEST_CASE("PulpKit bass-drum sweeps pin numeric reference-facing behavior",
           "[instrument][pulp-kit][parity]") {

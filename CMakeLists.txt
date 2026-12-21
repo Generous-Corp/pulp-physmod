@@ -32,6 +32,10 @@ add_compile_definitions(PULP_PHYSMOD_VERSION="${PROJECT_VERSION}")
 # the instruments only.
 find_package(Pulp REQUIRED)
 
+if(PULP_SDK_UI_FROM_VELLUM)
+    add_compile_definitions(PHYSMOD_VELLUM_SDK=1)
+endif()
+
 # Installed SDKs have used both the historical lowercase target names and the
 # namespaced ``Pulp::`` exports. Resolve each dependency once so the instrument
 # sources remain portable across SDK generations and a stale package fails with

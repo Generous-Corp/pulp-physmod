@@ -1,5 +1,7 @@
 #pragma once
+#ifndef PHYSMOD_VELLUM_SDK
 #include "../physical_studio_view.hpp"
+#endif
 
 // PreparedPiano -- a polyphonic prepared-string instrument.
 //
@@ -84,7 +86,9 @@ enum class PrepType { Buzz = 0, Mute = 1, Mass = 2, Open = 3 };
 
 class PreparedPiano : public format::Processor {
 public:
+#ifndef PHYSMOD_VELLUM_SDK
     std::unique_ptr<view::View> create_view() override;
+#endif
 
     static constexpr int kNumVoices = 16;
     static constexpr int kNumModes = 48;
@@ -812,6 +816,7 @@ inline std::unique_ptr<format::Processor> create_prepared_piano() {
 
 }  // namespace pulp::examples
 
+#ifndef PHYSMOD_VELLUM_SDK
 namespace pulp::examples {
 inline std::unique_ptr<view::View> PreparedPiano::create_view() {
     return std::make_unique<physical_studio_ui::InstrumentEditor>(state(), "Prepared Piano", std::initializer_list<physical_studio_ui::Control>{
@@ -819,3 +824,4 @@ inline std::unique_ptr<view::View> PreparedPiano::create_view() {
     });
 }
 }  // namespace pulp::examples
+#endif
