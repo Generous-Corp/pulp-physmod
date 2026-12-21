@@ -180,12 +180,32 @@ def main():
                     raise ValueError(f'Malformed render: {path}')
                 sustain_rms(signal, path)
                 evidence.append({'label': label, 'command': command, 'file': path.name,
+                                 'initial_parameters': params.get(label, {}),
+                                 'automation': automation.get(label, []),
                                  'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), **identity})
                 if label == 'reference':
                     comparison['reference'].append(path.name)
                 else:
                     comparison['candidates'][label] = path.name
         rows.append(comparison)
+        # A requested parameter change must be observable in the render.  This
+        # catches stale bundles, wrong descriptor IDs, and hosts that silently
+        # ignore an initial parameter before an A/B score is trusted.
+        candidate_evidence = [item for item in evidence if item['file'] in comparison['candidates'].values()]
+        by_hash = {}
+        for item in candidate_evidence:
+            by_hash.setdefault(item['sha256'], []).append(item)
+        for items in by_hash.values():
+            for first in items:
+                for second in items:
+                    if first['label'] >= second['label']:
+                        continue
+                    requested_change = (first['initial_parameters'] != second['initial_parameters'] or
+                                        first['automation'] != second['automation'])
+                    if requested_change:
+                        raise ValueError(
+                            f'Candidates {first["label"]!r} and {second["label"]!r} requested '
+                            'different parameters but rendered byte-identical audio')
     (output/'render-receipt.json').write_text(json.dumps(evidence, indent=2) + '\n')
     (output/'character-matrix.json').write_text(json.dumps(rows, indent=2) + '\n')
     print(output/'character-matrix.json')
