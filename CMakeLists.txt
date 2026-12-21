@@ -54,6 +54,11 @@ physmod_pick_target(PHYSMOD_FORMAT_TARGET Pulp::format pulp::format)
 physmod_pick_target(PHYSMOD_SIGNAL_TARGET Pulp::signal pulp::signal)
 physmod_pick_target(PHYSMOD_VIEW_TARGET Pulp::view pulp::view)
 
+option(PHYSMOD_BUILD_TESTS "Build instrument smoke tests" ON)
+if(PHYSMOD_BUILD_TESTS)
+    enable_testing()
+endif()
+
 add_subdirectory(va-drum)          # bass drum (shared voice header for the kit)
 add_subdirectory(pulp-kit)         # 13-voice drum machine
 add_subdirectory(modal-instrument) # mallets + strings
@@ -67,7 +72,6 @@ if(PHYSMOD_PMS_SOURCE)
 endif()
 
 
-option(PHYSMOD_BUILD_TESTS "Build instrument smoke tests" ON)
 if(PHYSMOD_BUILD_TESTS)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     include(FetchContent)
@@ -75,7 +79,6 @@ if(PHYSMOD_BUILD_TESTS)
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
         GIT_TAG v3.7.1)
     FetchContent_MakeAvailable(Catch2)
-    enable_testing()
     add_executable(physmod-instrument-tests test/test_instruments.cpp)
     target_include_directories(physmod-instrument-tests PRIVATE
         ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
