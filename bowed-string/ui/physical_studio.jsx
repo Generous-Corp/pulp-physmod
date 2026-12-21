@@ -690,7 +690,7 @@ function Studio({ model }) {
     const playing = model.notes.length > 0 || Boolean(pluckVisible);
     useEffect(() => {
         if (!model.pluck) return undefined;
-        const timer = setTimeout(() => setHiddenPluck(model.pluckId), 450);
+        const timer = setTimeout(() => setHiddenPluck(model.pluckId), 120);
         return () => clearTimeout(timer);
     }, [model.pluckId]);
     useEffect(() => {
