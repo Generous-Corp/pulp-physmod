@@ -1,5 +1,8 @@
 #pragma once
+#include "../physical_studio_ui_state.hpp"
+#ifndef PHYSMOD_VELLUM_EDITOR
 #include "../physical_studio_view.hpp"
+#endif
 #include "assets/cello_asset.hpp"
 
 // BowedString -- a polyphonic bowed-string instrument built on the MSW digital
