@@ -621,6 +621,24 @@ TEST_CASE("Low section cello retains body harmonics across bow contact changes",
     }
 }
 
+TEST_CASE("Cello Section uses its measured body defaults",
+          "[instrument][bowed-string][parameters]") {
+    using namespace pulp::examples;
+    pulp::state::StateStore cello_store;
+    BowedStringInstrument cello(BowedStringProfile::cello_section);
+    cello.define_parameters(cello_store);
+    CHECK(cello_store.get_value(kBowBodySize) == Catch::Approx(70.0f));
+    CHECK(cello_store.get_value(kBowWood) == Catch::Approx(25.0f));
+    CHECK(cello_store.get_value(kBowResonance) == Catch::Approx(75.0f));
+
+    pulp::state::StateStore violin_store;
+    BowedStringInstrument violin(BowedStringProfile::violin_section);
+    violin.define_parameters(violin_store);
+    CHECK(violin_store.get_value(kBowBodySize) == Catch::Approx(60.0f));
+    CHECK(violin_store.get_value(kBowWood) == Catch::Approx(45.0f));
+    CHECK(violin_store.get_value(kBowResonance) == Catch::Approx(55.0f));
+}
+
 TEST_CASE("Cello strokes vary within a phrase and repeat on a fresh render", "[instrument][bowed-string][audio]") {
     using namespace pulp::examples;
     BowedStringInstrument instrument(BowedStringProfile::cello_section);
