@@ -43,14 +43,20 @@ def verify_au_load(log, pulp, binary):
             pid, path = match.groups()
             images.setdefault(pid, set()).add(Path(path))
     workers = []
+    host_pids = set()
     for pid, paths in images.items():
+        if pulp in paths:
+            host_pids.add(pid)
         components = {path.resolve() for path in paths if any(
             parent.suffix == '.component' for parent in path.parents)}
-        if pulp in paths and components:
+        if components:
             workers.append((pid, components))
-    if len(workers) != 1 or workers[0][1] != {binary}:
-        raise ValueError(f'Could not verify exactly one render process loaded {binary}: {workers}')
-    return int(workers[0][0])
+    matching = [(pid, components) for pid, components in workers if components == {binary}]
+    if len(host_pids) != 1 or len(matching) != 1:
+        raise ValueError(
+            f'Could not verify host and exactly one render process loaded {binary}: '
+            f'host_pids={sorted(host_pids)}, workers={workers}')
+    return int(matching[0][0])
 
 
 def main():
