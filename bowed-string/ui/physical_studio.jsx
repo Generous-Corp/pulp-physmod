@@ -238,7 +238,8 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
         }
     }
     control = controlByNode.get(node.id) ?? control;
-    if (control && model[control.field] !== control.authoredValue) {
+    // The host round-trips normalized parameters through a 32-bit float.
+    if (control && Math.fround(model[control.field]) !== Math.fround(control.authoredValue)) {
         if (node.text === control.authoredText) {
             return { ...node, text: control.format?.(model[control.field]) ?? Math.round(model[control.field] * 100) + '%' };
         }
@@ -327,9 +328,11 @@ function bowUp(model) {
     return model.bow ? { ...hold(model, 'bow', null), bow: null } : model;
 }
 
-const moveDial = field => (model, event) => model.dragging === field ? ({
-    ...model, [field]: clamp(model[field] - event.deltaY / 200, 0, 1),
-}) : model;
+const moveDial = field => (model, event) => {
+    if (model.dragging !== field) return model;
+    const next = clamp(model[field] - event.deltaY / 200, 0, 1);
+    return next === model[field] ? model : { ...model, [field]: next };
+};
 
 const shiftOctave = (model, direction) => ({
     ...model, keyboardBase: clamp(model.keyboardBase + 12 * direction, 24, 60),
