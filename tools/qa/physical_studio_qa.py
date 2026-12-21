@@ -79,6 +79,44 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
         return run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
 
 
+def wind_clap_editor_gates(build: pathlib.Path, editors: dict) -> list[dict[str, Any]]:
+    targets = [(name, count) for name, count in (("Trumpet", 15), ("Woodwind", 14))
+               if name in editors]
+    if not targets:
+        return []
+    cache = build / "CMakeCache.txt"
+    pulp_config = next((line.partition("=")[2] for line in cache.read_text().splitlines()
+                        if line.startswith("Pulp_DIR:")), "") if cache.is_file() else ""
+    includes = pathlib.Path(pulp_config) / "../../../external/clap/include"
+    if not pulp_config or not (includes / "clap/clap.h").is_file():
+        return [{"name": "wind-clap-editor-probe", "status": "fail",
+                 "reason": "The configured Pulp SDK is missing its CLAP headers"}]
+    source = pathlib.Path(__file__).resolve().with_name("verify_wind_clap_editor.mm")
+    results = []
+    with tempfile.TemporaryDirectory(prefix="physmod-wind-clap.") as directory:
+        probe = pathlib.Path(directory) / "probe"
+        compiled = run_gate("wind-clap-editor-probe", [
+            "xcrun", "clang++", "-std=c++20", "-fobjc-arc", "-I", str(includes.resolve()),
+            "-framework", "Cocoa", str(source), "-o", str(probe),
+        ], pathlib.Path(directory), timeout=45)
+        if compiled["status"] != "pass":
+            return [compiled]
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("DYLD_", "PULP_"))}
+        env["PULP_AUDIO_DEVICE"] = "null"
+        for name, count in targets:
+            bundle = build / "CLAP" / f"{name}.clap"
+            before = payload_manifest(bundle, omit_finder_metadata=True)
+            result = run_gate(f"wind-clap-editor-{name}", [
+                str(probe), str(bundle), "--all", str(count),
+            ], pathlib.Path("/"), timeout=180, env=env)
+            if before != payload_manifest(bundle, omit_finder_metadata=True):
+                result.update(status="fail", reason="CLAP bundle changed during verification")
+            result["bundle_manifest"] = before
+            results.append(result)
+    return results
+
+
 def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:
     source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au.swift")
     with tempfile.TemporaryDirectory(prefix="physmod-au-audio.") as directory:
@@ -483,6 +521,7 @@ def main() -> int:
         gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
     if args.verify_standalone and not args.standalone_only:
         gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
+        gates.extend(wind_clap_editor_gates(build, imported_editors(build)))
     if args.design_file:
         gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:

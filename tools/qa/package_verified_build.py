@@ -129,6 +129,13 @@ def main():
 
     if signing:
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
+        for item in plugins:
+            name = item['instrument']
+            if item['format'] != 'CLAP' or name not in ('Trumpet', 'Woodwind'):
+                continue
+            gate = gates.get(f'wind-clap-editor-{name}', {})
+            if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
+                raise ValueError(f'Missing native CLAP editor verification for {name}')
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()

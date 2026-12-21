@@ -1,7 +1,7 @@
 // Mount a bundled wind or brass CLAP editor in a hidden Cocoa parent.
 // clang++ -std=c++20 -fobjc-arc -I <sdk>/external/clap/include -framework Cocoa \
 //   tools/qa/verify_wind_clap_editor.mm -o build/verify-wind-clap-editor
-// build/verify-wind-clap-editor </path/to/bundle.clap> <descriptor-id> <descriptor-count>
+// build/verify-wind-clap-editor </path/to/bundle.clap> <descriptor-id|--all> <descriptor-count>
 #import <Cocoa/Cocoa.h>
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <string_view>
+#include <unordered_set>
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "Failed: %s\n", #condition); exit(1); } } while (0)
 
@@ -19,21 +21,8 @@ static NSView* find_studio(NSView* view) {
     return nil;
 }
 
-int main(int argc, char** argv) {
+static void verify_editor(const clap_plugin_factory_t* factory, const char* descriptor_id) {
     @autoreleasepool {
-        CHECK(argc == 4);
-        const auto expected_count = std::strtoul(argv[3], nullptr, 10);
-        CHECK(expected_count > 0);
-        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        NSString* path = [NSString stringWithUTF8String:argv[1]];
-        NSBundle* bundle = [NSBundle bundleWithPath:path];
-        CHECK(bundle.executablePath);
-        void* image = dlopen(bundle.executablePath.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
-        CHECK(image);
-        auto* entry = static_cast<const clap_plugin_entry_t*>(dlsym(image, "clap_entry"));
-        CHECK(entry && entry->init(argv[1]));
-        auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-        CHECK(factory && factory->get_plugin_count(factory) == expected_count);
         const clap_host_t host = {
             .clap_version = CLAP_VERSION, .name = "Wind editor verifier",
             .vendor = "Pulp", .url = "https://github.com/Generous-Corp/pulp", .version = "1",
@@ -42,7 +31,7 @@ int main(int argc, char** argv) {
             .request_process = [](const clap_host_t*) {},
             .request_callback = [](const clap_host_t*) {},
         };
-        const auto* plugin = factory->create_plugin(factory, &host, argv[2]);
+        const auto* plugin = factory->create_plugin(factory, &host, descriptor_id);
         CHECK(plugin && plugin->init(plugin));
         auto* params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
         auto* gui = static_cast<const clap_plugin_gui_t*>(plugin->get_extension(plugin, CLAP_EXT_GUI));
@@ -92,9 +81,37 @@ int main(int argc, char** argv) {
         CHECK(std::abs(dial_after - dial_before - 0.2) < 0.005);
         CHECK(params->get_value(plugin, 11, &after) && std::abs(before - after) < 0.001);
         printf("%s mounted native editor; breath %.3f -> %.3f; dial %.3f -> %.3f\n",
-               argv[2], before, after, dial_before, dial_after);
+               descriptor_id, before, after, dial_before, dial_after);
         gui->destroy(plugin);
         plugin->destroy(plugin);
+    }
+}
+
+int main(int argc, char** argv) {
+    @autoreleasepool {
+        CHECK(argc == 4);
+        const auto expected_count = std::strtoul(argv[3], nullptr, 10);
+        CHECK(expected_count > 0);
+        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        NSString* path = [NSString stringWithUTF8String:argv[1]];
+        NSBundle* bundle = [NSBundle bundleWithPath:path];
+        CHECK(bundle.executablePath);
+        void* image = dlopen(bundle.executablePath.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        CHECK(image);
+        auto* entry = static_cast<const clap_plugin_entry_t*>(dlsym(image, "clap_entry"));
+        CHECK(entry && entry->init(argv[1]));
+        auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+        CHECK(factory && factory->get_plugin_count(factory) == expected_count);
+        if (std::string_view(argv[2]) == "--all") {
+            std::unordered_set<std::string_view> ids;
+            for (uint32_t index = 0; index < expected_count; ++index) {
+                const auto* descriptor = factory->get_plugin_descriptor(factory, index);
+                CHECK(descriptor && descriptor->id && ids.insert(descriptor->id).second);
+                verify_editor(factory, descriptor->id);
+            }
+        } else {
+            verify_editor(factory, argv[2]);
+        }
         entry->deinit();
     }
 }
