@@ -973,13 +973,28 @@ try {
         await cp(join(easyProject, assetFiles), join(stage, assetFiles), { recursive: true });
     }
     const stagedDesign = join(stage, generated, materialized);
-    await writeFile(stagedDesign, JSON.stringify(easy));
+    // Keep the raw browser capture for the interaction audit. The runtime
+    // reads the lowered tree and does not need the embedded DOM snapshots.
+    const nativeDocument = document => {
+        const { captureEvidence: _captureEvidence, ...properties } = document.root.properties;
+        return { ...document, root: { ...document.root, properties } };
+    };
+    const nativeDesign = {
+        ...nativeDocument(easy),
+        studioProGroups: Object.fromEntries(Object.entries(proDocs)
+            .map(([group, design]) => [group, nativeDocument(design)])),
+        ...(pinned && { studioPinnedEasy: nativeDocument(pinned) }),
+    };
+    await writeFile(stagedDesign, JSON.stringify(nativeDesign));
 
     const bundle = join(stage, basename(output));
     const build = resolve(uiPackage, 'scripts/build-project.mjs');
     execFileSync(process.execPath, [build, entry, bundle, stagedDesign], { stdio: 'inherit' });
     const context = { setTimeout: () => 1, clearTimeout: () => {} };
-    runInNewContext(await readFile(bundle, 'utf8'), context, { timeout: 5000 });
+    const script = await readFile(bundle, 'utf8');
+    assert.ok(Buffer.byteLength(script) <= 16 * 1024 * 1024,
+        'The editor bundle exceeds the Vellum native host limit of 16 MiB');
+    runInNewContext(script, context, { timeout: 5000 });
     const runtime = context.__vellum;
     runtime.renderJSON();
     const snapshot = runtime.snapshotStateJSON();

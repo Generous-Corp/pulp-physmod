@@ -663,7 +663,9 @@ static int render_section_ab(StudioEditor& editor, format::Processor& processor,
 int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> section_notes, bool dynamics, bool presentation, bool burst, bool controls, bool cello_sweep, bool sustained) {
     const bool render_sections = !section_notes.empty();
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        auto* application = [NSApplication sharedApplication];
+        if (!presentation || burst)
+            [application setActivationPolicy:NSApplicationActivationPolicyProhibited];
         const std::filesystem::path output(output_directory);
         std::filesystem::create_directories(output);
         float cello_bow_x = 800, cello_bow_y = 267;
@@ -1190,9 +1192,14 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 for (const auto style : {1, 2, 3, 0}) {
                     click(style_x[style], 595);
                     const auto frame = capture(("playing-style-" + std::to_string(style) + ".png").c_str());
-                    if (std::abs(store.get_normalized(kBowPlayingStyle) - style / 3.0f) > 1e-5 ||
-                        frame == before)
-                        throw std::runtime_error("Playing style did not reach the native parameter and frame");
+                    const float actual = store.get_normalized(kBowPlayingStyle);
+                    if (std::abs(actual - style / 3.0f) > 1e-5)
+                        throw std::runtime_error("Playing style " + std::to_string(style) +
+                            " did not reach the native parameter (normalized value " +
+                            std::to_string(actual) + ")");
+                    if (frame == before)
+                        throw std::runtime_error("Playing style " + std::to_string(style) +
+                            " reached the parameter but did not change the rendered frame");
                     before = frame;
                 }
             }

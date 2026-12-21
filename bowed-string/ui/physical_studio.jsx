@@ -721,7 +721,8 @@ function Studio({ model }) {
         }
     }
     const painted = updatePaint(document.root, model, vibration);
-    const root = pinned ? layoutPinnedDials(painted, model) : painted;
+    const root = withLayout(pinned ? layoutPinnedDials(painted, model) : painted,
+        { width: 1280, height: 800 });
     const bindings = pro ? proBindings[model.proGroup] : pinned ? {
         ...pinnedBindings,
         bindings: [
@@ -739,7 +740,6 @@ function Studio({ model }) {
         document: { ...document, root },
         bindings,
         actions: actionNames,
-        viewport: { width: 1280, height: 800 },
     });
 }
 

@@ -199,7 +199,7 @@ private:
 
 int verify(const char* output_path) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
         VellumWoodwind processor;
         state::StateStore params;
         processor.set_state_store(&params);
