@@ -79,7 +79,8 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
         return run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
 
 
-def wind_clap_editor_gates(build: pathlib.Path, editors: dict) -> list[dict[str, Any]]:
+def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
+                           extracted_claps: dict[str, pathlib.Path] | None = None) -> list[dict[str, Any]]:
     targets = [(name, count) for name, count in (("Trumpet", 15), ("Woodwind", 14))
                if name in editors]
     if not targets:
@@ -105,7 +106,12 @@ def wind_clap_editor_gates(build: pathlib.Path, editors: dict) -> list[dict[str,
                if not key.startswith(("DYLD_", "PULP_"))}
         env["PULP_AUDIO_DEVICE"] = "null"
         for name, count in targets:
-            bundle = build / "CLAP" / f"{name}.clap"
+            bundle = (build / "CLAP" / f"{name}.clap" if extracted_claps is None
+                      else extracted_claps.get(name))
+            if bundle is None or not bundle.is_dir():
+                results.append({"name": f"wind-clap-editor-{name}", "status": "fail",
+                                "reason": "Missing native CLAP bundle"})
+                continue
             before = payload_manifest(bundle, omit_finder_metadata=True)
             result = run_gate(f"wind-clap-editor-{name}", [
                 str(probe), str(bundle), "--all", str(count),

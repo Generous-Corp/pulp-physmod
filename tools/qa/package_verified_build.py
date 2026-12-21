@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from physical_studio_qa import (artifact_gate, au_audio_gates, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
-                                string_evidence)
+                                string_evidence, wind_clap_editor_gates)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -25,7 +25,7 @@ def verify_package_payload(package, staged_root, expanded):
 
     installed = {}
     extracted_apps = {}
-    extracted_aus = {}
+    extracted_plugins = {}
     for info in components:
         location = PurePosixPath(ET.parse(info).getroot().get('install-location', '/'))
         if not location.is_absolute() or '..' in location.parts:
@@ -39,9 +39,9 @@ def verify_package_payload(package, staged_root, expanded):
             parts = PurePosixPath(path).parts
             if len(parts) == 4 and parts[0] == 'Applications' and parts[2:] == ('Contents', 'Info.plist'):
                 extracted_apps[Path(parts[1]).stem] = (info.parent / 'Payload' / name).parent.parent
-            if (len(parts) == 7 and parts[:4] == ('Library', 'Audio', 'Plug-Ins', 'Components')
-                    and parts[4].endswith('.component') and parts[5:] == ('Contents', 'Info.plist')):
-                extracted_aus[Path(parts[4]).stem] = (info.parent / 'Payload' / name).parent.parent
+            if (len(parts) == 7 and parts[:3] == ('Library', 'Audio', 'Plug-Ins')
+                    and parts[5:] == ('Contents', 'Info.plist')):
+                extracted_plugins[(parts[3], parts[4])] = (info.parent / 'Payload' / name).parent.parent
 
     expected = payload_manifest(staged_root, omit_finder_metadata=True)
     if installed != expected:
@@ -49,9 +49,7 @@ def verify_package_payload(package, staged_root, expanded):
                           if installed.get(key) != expected.get(key))
         raise ValueError(f'Expanded payload differs from staging: {mismatch[:10]}')
     print(f'Verified {len(installed)} files and symlinks in expanded payload')
-    if 'BowedString' not in extracted_aus:
-        raise ValueError('The expanded installer lacks the BowedString AU')
-    return extracted_apps, extracted_aus
+    return extracted_apps, extracted_plugins
 
 
 def require_verified_plugins(gate, plugins):
@@ -212,11 +210,14 @@ def main():
                             '--install-location', '/', str(package)], check=True)
         # The canonical recipe signs the copies under root in place. Compare
         # the package with those signed bytes before exposing the artifact.
-        extracted_apps, extracted_aus = verify_package_payload(package, root, Path(scratch) / 'expanded')
-        for target in [*extracted_apps.values(), *extracted_aus.values()]:
+        extracted_apps, extracted_plugins = verify_package_payload(package, root, Path(scratch) / 'expanded')
+        expected_plugins = {(destinations[item['format']], Path(item['bundle']).name) for item in plugins}
+        if extracted_plugins.keys() != expected_plugins:
+            raise ValueError('The expanded installer does not contain the expected plug-in bundles')
+        for target in [*extracted_apps.values(), *extracted_plugins.values()]:
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
-        if extracted_aus.keys() != {item['instrument'] for item in plugins if item['format'] == 'AU'}:
-            raise ValueError('The expanded installer lacks one or more expected AU bundles')
+        extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
+                         if kind == 'Components'}
         au_check = bowed_au_editor_gate(extracted_aus['BowedString'])
         if au_check['status'] != 'pass':
             raise ValueError('Extracted BowedString AU editor verification failed\n'
@@ -240,6 +241,9 @@ def main():
                 for app in extracted_apps.values():
                     subprocess.run([lsregister, '-u', str(app)], check=True)
             checks.extend([au_check, *audio_checks])
+            extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
+                               if kind == 'CLAP'}
+            checks.extend(wind_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
             }, indent=2) + '\n')
