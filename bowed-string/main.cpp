@@ -11,6 +11,7 @@
 #include <charconv>
 #include <span>
 #include <iostream>
+#include <filesystem>
 #include <thread>
 #include <string_view>
 #include <vector>
@@ -18,6 +19,15 @@
 namespace { std::atomic<bool> quit{false}; void stop(int) { quit.store(true); } }
 #ifdef PHYSMOD_VELLUM_EDITOR
 namespace { pulp::audio::RollingAudioCaptureBuffer* keyboard_capture = nullptr; }
+namespace {
+void configure_offscreen_verification(const char* output_directory) {
+    std::filesystem::create_directories(output_directory);
+    ::setenv("PULP_HEADLESS", "1", 1);
+    ::setenv("PULP_AUDIO_DEVICE", "null", 1);
+    const auto screenshot = std::filesystem::path(output_directory) / "screenshot.png";
+    ::setenv("PULP_SCREENSHOT", screenshot.c_str(), 1);
+}
+}
 namespace pulp::examples {
 std::unique_ptr<format::Processor> create_vellum_bowed_string(audio::RollingAudioCaptureBuffer* capture);
 int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> section_notes = {}, bool dynamics = false, bool presentation = false, bool burst = false, bool controls = false, bool cello_sweep = false, bool sustained = false);
@@ -44,18 +54,30 @@ int main(int argc, char** argv) {
         const uint8_t notes[] = {static_cast<uint8_t>(note)};
         return pulp::examples::verify_vellum_editor(argv[2], notes, true, false, false, false, true);
     }
-    if (argc == 3 && std::string_view(argv[1]) == "--verify-bow-controls")
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-bow-controls") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2], {}, false, false, false, true);
-    if (argc == 3 && std::string_view(argv[1]) == "--trace-drag-offscreen")
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--trace-drag-offscreen") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2], {}, false, true, true);
-    if (argc == 3 && std::string_view(argv[1]) == "--verify-sustained-bow")
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-sustained-bow") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2], {}, false, true, true, false, false, true);
-    if (argc == 3 && std::string_view(argv[1]) == "--trace-bow")
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--trace-bow") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2], {}, false, true, false, false, false, true);
-    if (argc == 3 && std::string_view(argv[1]) == "--trace-drag")
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--trace-drag") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2], {}, false, true);
-    if (argc == 3 && std::string_view(argv[1]) == "--verify-imported-ui")
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--verify-imported-ui") {
+        configure_offscreen_verification(argv[2]);
         return pulp::examples::verify_vellum_editor(argv[2]);
+    }
     const bool dynamics = argc >= 3 && std::string_view(argv[1]) == "--render-section-dynamics";
     if (dynamics || (argc >= 3 && std::string_view(argv[1]) == "--render-section-ab")) {
         std::vector<uint8_t> notes;
