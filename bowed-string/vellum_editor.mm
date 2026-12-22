@@ -26,9 +26,11 @@
 @interface PhysicalStudioInstrumentPicker : NSButton
 @property(nonatomic, copy) void (^onSelection)(NSInteger);
 @property(nonatomic, readonly) NSInteger selectedTag;
+@property(nonatomic, readonly) NSInteger numberOfItems;
+@property(nonatomic, readonly) NSArray<NSMenuItem*>* itemArray;
 - (void)addItemWithTitle:(NSString*)title;
 - (void)setLastItemTag:(NSInteger)tag;
-- (void)selectItemWithTag:(NSInteger)tag;
+- (BOOL)selectItemWithTag:(NSInteger)tag;
 - (void)selectInstrument:(id)sender;
 @end
 
@@ -56,6 +58,8 @@
     return self;
 }
 - (NSInteger)selectedTag { return selectedTag_; }
+- (NSInteger)numberOfItems { return items_.count; }
+- (NSArray<NSMenuItem*>*)itemArray { return [items_ copy]; }
 - (void)addItemWithTitle:(NSString*)title {
     NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:@selector(selectMenuItem:) keyEquivalent:@""];
     item.target = self;
@@ -68,16 +72,17 @@
 - (void)setLastItemTag:(NSInteger)tag {
     items_.lastObject.tag = tag;
 }
-- (void)selectItemWithTag:(NSInteger)tag {
-    selectedTag_ = tag;
+- (BOOL)selectItemWithTag:(NSInteger)tag {
     for (NSMenuItem* item in items_) {
         if (item.tag == tag) {
+            selectedTag_ = tag;
             self.title = item.title;
-            item.state = NSControlStateValueOn;
-            return;
+            for (NSMenuItem* candidate in items_)
+                candidate.state = candidate == item ? NSControlStateValueOn : NSControlStateValueOff;
+            return YES;
         }
-        item.state = NSControlStateValueOff;
     }
+    return NO;
 }
 - (void)selectMenuItem:(NSMenuItem*)sender {
     [self selectItemWithTag:sender.tag];
