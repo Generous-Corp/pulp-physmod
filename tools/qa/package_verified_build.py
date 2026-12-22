@@ -206,6 +206,12 @@ def main():
             subprocess.run(['ditto', '--norsrc', str(source), str(target)], check=True)
             if payload_manifest(target, omit_finder_metadata=True) != item['bundle_manifest']:
                 raise ValueError(f'Staged copy differs from checked plug-in: {source.name}')
+        notices = Path(__file__).resolve().parents[2] / 'notices'
+        targets = sorted(root.glob('Applications/*.app')) + sorted(
+            (root / 'Library/Audio/Plug-Ins').glob('*/*'))
+        for target in targets:
+            for name in ('PMS-NOTICE.txt', 'PMS-Apache-2.0.txt'):
+                (target / 'Contents/Resources' / name).write_bytes((notices / name).read_bytes())
         subprocess.run(['xattr', '-rc', str(root)], check=True)
         if signing:
             package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)

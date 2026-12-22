@@ -1,0 +1,11 @@
+Physical Modeling Synthesis (PMS)
+Upstream project by Andreas Xirtus and contributors
+https://github.com/xirtus/pms
+Upstream revision: 4a1c47ff7254b8b23a2199b4fa70e8cd893d29ce
+
+Physical Studio incorporates PMS physical-modeling code and instrument
+illustrations. The wind models are integrated with the Pulp processor and
+parameter controls. The instrument plates are adapted for the native editors.
+
+PMS declares MIT OR Apache-2.0. This distribution uses the Apache-2.0 option.
+The license text is provided in PMS-Apache-2.0.txt.
