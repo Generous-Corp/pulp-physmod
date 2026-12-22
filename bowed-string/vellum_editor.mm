@@ -32,8 +32,6 @@
 @implementation PhysicalStudioInstrumentPicker
 - (void)configureHeaderLabel {
     self.bordered = NO;
-    self.bezeled = NO;
-    self.drawsBackground = NO;
     self.showsBorderOnlyWhileMouseInside = YES;
     self.alignment = NSTextAlignmentLeft;
     self.font = [NSFont systemFontOfSize:28 weight:NSFontWeightBold];
