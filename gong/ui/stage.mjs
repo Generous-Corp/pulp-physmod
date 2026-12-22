@@ -21,11 +21,6 @@ export function bindPercussionStage({ stage, viewBox, bind, action, drumOnly = f
         }
         const radius = Math.hypot(x - 300, y - 215) / 150;
         if (radius < 1) return strikePercussion({ ...model, contact }, 'gong', radius);
-        if (Math.hypot((x - 640) / 114, (y - 244) / 36) < 1 ||
-                (x > 528 && x < 752 && y > 244 && y < 350)) {
-            return strikePercussion({ ...model, contact }, 'drum',
-                Math.min(1, Math.hypot((x - 640) / 112, (y - 244) / 34)));
-        }
         return model;
     });
     bind(target, 'drag', action + ':move', (model, event) => model.contact

@@ -126,7 +126,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
     if (dialMatch) dial = dials[Number(dialMatch[1])];
 
     const stick = stickButton(node);
-    if (stick && model.stick !== initialStick) {
+    if (stick) {
         const backgroundColor = stick === model.stick ? '#f08a6e66' : '#00000000';
         next = { ...next, properties: { ...next.properties, paint: { ...next.properties.paint, backgroundColor } } };
     }
