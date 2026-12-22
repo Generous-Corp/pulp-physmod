@@ -89,12 +89,12 @@ TEST_CASE("VaDrum renders a bounded, non-silent bass drum", "[instrument][va-dru
 }
 
 TEST_CASE("VaDrum editor strike uses the same engine as a MIDI note", "[instrument][va-drum]") {
-    VaDrum editor;
+    pulp::examples::VaDrum editor;
     REQUIRE_FALSE(editor.strike_editor_drum(128, 100));
     REQUIRE_FALSE(editor.strike_editor_drum(36, 0));
     REQUIRE(editor.strike_editor_drum(36, 100));
     const auto from_editor = render(editor, {}, 0.5);
-    VaDrum midi;
+    pulp::examples::VaDrum midi;
     const auto from_midi = render(midi, {{0, 36, 100}}, 0.5);
     REQUIRE(peak(from_editor) > 0.01);
     REQUIRE(from_editor == from_midi);
