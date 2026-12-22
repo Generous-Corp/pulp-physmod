@@ -50,27 +50,46 @@ if(PHYSMOD_KIT_VELLUM_BUNDLE)
     endif()
     find_package(Vellum CONFIG REQUIRED)
     get_filename_component(kit_bundle "${PHYSMOD_KIT_VELLUM_BUNDLE}" ABSOLUTE)
-    foreach(resource IN ITEMS "${kit_bundle}" "${kit_bundle}.images.json")
+    set(kit_resources "${kit_bundle}" "${kit_bundle}.images.json")
+    if(TARGET PulpKit_AU)
+        list(APPEND kit_resources "${kit_bundle}.snapshot.json")
+    endif()
+    foreach(resource IN LISTS kit_resources)
         if(NOT EXISTS "${resource}")
             message(FATAL_ERROR "Missing Studio Kit editor resource: ${resource}")
         endif()
     endforeach()
-    target_sources(PulpKit_Standalone PRIVATE vellum_editor.mm)
-    target_compile_definitions(PulpKit_Standalone PRIVATE PHYSMOD_KIT_USE_VELLUM)
     set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    set_target_properties(PulpKit_Standalone PROPERTIES OBJCXX_STANDARD 20
-        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
-    target_link_libraries(PulpKit_Standalone PRIVATE Vellum::ApplicationHost)
-    set(contents "$<TARGET_BUNDLE_DIR:PulpKit_Standalone>/Contents")
-    add_custom_command(TARGET PulpKit_Standalone POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}" "${contents}/Resources/kit-studio.js"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}.images.json" "${contents}/Resources/kit-studio.js.images.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
-            "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
-        VERBATIM)
-    set_property(TARGET PulpKit_Standalone APPEND PROPERTY LINK_DEPENDS
-        "${kit_bundle};${kit_bundle}.images.json")
+    set(kit_editor_targets PulpKit_Standalone)
+    if(TARGET PulpKit_AU)
+        list(APPEND kit_editor_targets PulpKit_AU)
+        target_compile_definitions(PulpKit_AU PRIVATE PHYSMOD_KIT_AU=1)
+    endif()
+    foreach(target IN LISTS kit_editor_targets)
+        target_sources(${target} PRIVATE vellum_editor.mm)
+        target_compile_definitions(${target} PRIVATE PHYSMOD_KIT_USE_VELLUM)
+        set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 20
+            BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path/../Frameworks")
+        target_link_libraries(${target} PRIVATE Vellum::ApplicationHost)
+        set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
+        set(snapshot_copy)
+        set(editor_resources "${kit_bundle};${kit_bundle}.images.json")
+        if(target STREQUAL PulpKit_AU)
+            set(snapshot_copy COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${kit_bundle}.snapshot.json" "${contents}/Resources/kit-studio.snapshot.json")
+            list(APPEND editor_resources "${kit_bundle}.snapshot.json")
+        endif()
+        add_custom_command(TARGET ${target} PRE_LINK
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}" "${contents}/Resources/kit-studio.js"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${kit_bundle}.images.json" "${contents}/Resources/kit-studio.js.images.json"
+            ${snapshot_copy}
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+                "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
+            VERBATIM)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+            "${editor_resources}")
+    endforeach()
 endif()

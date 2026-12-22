@@ -62,6 +62,7 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path, *,
 PERCUSSION_AU_EDITOR_MODES = {
     "PreparedPiano": "--prepared-piano",
     "ModalInstrument": "--modal",
+    "PulpKit": "--kit",
 }
 
 
