@@ -69,6 +69,7 @@ public:
             resource = @"physical-studio";
         }
         auto* canvas = attach_canvas(container);
+        canvas_ = canvas;
         if (!mount(canvas, resource, current_values(), std::nullopt)) {
             detach_canvas();
             return false;
@@ -97,7 +98,7 @@ public:
     }
 
     bool select_profile(BowedStringProfile profile) {
-        if (!picker_ || !view_.superview || !instrument_) return false;
+        if (!picker_ || !canvas_ || !instrument_) return false;
         if (profile == active_profile_) return true;
         saved_values_[static_cast<std::size_t>(active_profile_)] = current_values();
         const auto& saved = saved_values_[static_cast<std::size_t>(profile)];
@@ -110,7 +111,7 @@ public:
             for (std::size_t i = 0; i < values.size(); ++i)
                 values[i] = defaults.get_normalized(static_cast<state::ParamID>(i));
         }
-        if (!mount(view_.superview, profile_resource(profile), values, profile)) return false;
+        if (!mount(canvas_, profile_resource(profile), values, profile)) return false;
         active_profile_ = profile;
         [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
         return true;
@@ -129,6 +130,7 @@ public:
         observer_lifetime_.reset();
         [view_ removeFromSuperview];
         view_ = nil;
+        canvas_ = nil;
         detach_canvas();
         release_notes();
     }
@@ -140,6 +142,7 @@ public:
         notes_.fill(false);
         [view_ removeFromSuperview];
         view_ = nil;
+        canvas_ = nil;
         detach_canvas();
     }
 
@@ -543,6 +546,7 @@ private:
     std::string_view mode_ = "easy";
     std::shared_ptr<bool> observer_lifetime_;
     PhysicalStudioInstrumentPicker* picker_ = nil;
+    __unsafe_unretained NSView* canvas_ = nil;
     BowedStringProfile active_profile_ = BowedStringProfile::cello;
     std::array<std::optional<Values>, 8> saved_values_{};
     NSDictionary* __strong saved_presets_[8]{};

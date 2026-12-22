@@ -161,7 +161,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
     if (eventNote !== null) {
         if (path && active)
             next = { ...next, properties: { ...next.properties, path: { ...path, fill: '#F08A6E' } } };
-        else if (path && offset && !node.id.endsWith(':shape'))
+        else if (path && offset && !black && !node.id.endsWith(':shape'))
             next = { ...next, properties: { ...next.properties, path: { ...path, fill: inRange ? ivory : '#74747a' } } };
         if (node.kind === 'view' && (active || offset))
             next = { ...next, compositing: { ...next.compositing, opacity: active || inRange ? 1 : 0.55 } };
