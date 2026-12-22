@@ -74,14 +74,14 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
 
 
 def au_editor_gate(name: str, component: pathlib.Path, mode: str | None) -> dict[str, Any]:
-    source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au_editor.m")
+    source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au_editor.mm")
     component = component.resolve()
     if not component.is_dir():
         return {"name": name, "status": "fail", "stdout": "",
                 "stderr": f"Missing AU bundle: {component}"}
     with tempfile.TemporaryDirectory(prefix="physmod-au-editor.") as directory:
         probe = pathlib.Path(directory) / "probe"
-        compiled = run_gate(name, ["xcrun", "clang", "-fobjc-arc", str(source),
+        compiled = run_gate(name, ["xcrun", "clang++", "-std=c++20", "-fobjc-arc", str(source),
                                    "-framework", "Cocoa", "-framework", "AudioUnit",
                                    "-framework", "AudioToolbox", "-o", str(probe)],
                             pathlib.Path(directory), timeout=30)

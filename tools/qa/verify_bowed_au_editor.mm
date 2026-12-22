@@ -1,5 +1,5 @@
 // Verify the Cocoa editor of an exact AU bundle without installing it.
-// clang -fobjc-arc tools/qa/verify_bowed_au_editor.m -framework Cocoa \
+// clang++ -std=c++20 -fobjc-arc tools/qa/verify_bowed_au_editor.mm -framework Cocoa \
 //   -framework AudioUnit -framework AudioToolbox -o build/verify-bowed-au-editor
 // build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--wind-catalog|--modal|--prepared-piano|--kit|--gong|--va-drum]
 #import <Cocoa/Cocoa.h>
@@ -8,6 +8,9 @@
 #import <AudioUnit/AudioUnit.h>
 #import <dlfcn.h>
 #include <stdlib.h>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
 static NSPopUpButton *instrument_picker(NSView *view, NSString *pickerClass) {
@@ -29,8 +32,43 @@ static NSView *studio_view(NSView *view) {
     return nil;
 }
 
+@interface NSView (VellumHostCapture)
+- (BOOL)capturePng:(std::vector<std::uint8_t>&)png error:(std::string&)error;
+@end
+
+static std::vector<std::uint8_t> capture_cello_span(NSView *view, NSString *name) {
+    REQUIRE([view respondsToSelector:@selector(capturePng:error:)]);
+    std::vector<std::uint8_t> png;
+    std::string error;
+    if (![view capturePng:png error:error]) {
+        fprintf(stderr, "Could not capture hosted Cello: %s\n", error.c_str());
+        exit(1);
+    }
+    NSData *data = [NSData dataWithBytes:png.data() length:png.size()];
+    NSString *directory = NSProcessInfo.processInfo.environment[@"PHYSMOD_AU_EDITOR_EVIDENCE"];
+    if (directory.length) {
+        REQUIRE([[NSFileManager defaultManager] createDirectoryAtPath:directory
+            withIntermediateDirectories:YES attributes:nil error:nil]);
+        REQUIRE([data writeToFile:[directory stringByAppendingPathComponent:name] atomically:YES]);
+    }
+    NSBitmapImageRep *image = [NSBitmapImageRep imageRepWithData:data];
+    // Match the standalone verifier's span before the moveable bow and bridge.
+    constexpr NSInteger x = 365, y = 245, width = 430, height = 80;
+    REQUIRE(image && !image.isPlanar && image.bitsPerSample == 8 &&
+            image.pixelsWide >= x + width && image.pixelsHigh >= y + height);
+    REQUIRE((image.bitsPerPixel == 24 || image.bitsPerPixel == 32) && image.bitmapData);
+    const auto stride = image.bitsPerPixel / 8;
+    std::vector<std::uint8_t> pixels;
+    pixels.reserve(width * height * stride);
+    for (NSInteger row = y; row < y + height; ++row) {
+        const auto *begin = image.bitmapData + row * image.bytesPerRow + x * stride;
+        pixels.insert(pixels.end(), begin, begin + width * stride);
+    }
+    return pixels;
+}
+
 static float render_peak(AudioUnit unit, Float64 *sample_time, unsigned blocks) {
-    enum { frames = 512 };
+    constexpr UInt32 frames = 512;
     float left[frames], right[frames];
     struct {
         UInt32 count;
@@ -43,7 +81,8 @@ static float render_peak(AudioUnit unit, Float64 *sample_time, unsigned blocks) 
         output.buffers[0].mDataByteSize = sizeof(left);
         output.buffers[1].mDataByteSize = sizeof(right);
         REQUIRE(AudioUnitRender(unit, &flags, &time, 0, frames, (AudioBufferList *)&output) == noErr);
-        const float *channels[] = {output.buffers[0].mData, output.buffers[1].mData};
+        const float *channels[] = {static_cast<const float *>(output.buffers[0].mData),
+                                   static_cast<const float *>(output.buffers[1].mData)};
         for (unsigned channel = 0; channel < 2; ++channel) {
             for (unsigned i = 0; i < frames; ++i) {
                 REQUIRE(isfinite(channels[channel][i]));
@@ -84,7 +123,8 @@ int main(int argc, char **argv) {
             return 1;
         }
         NSDictionary *info = [bundle objectForInfoDictionaryKey:@"AudioComponents"][0];
-        AudioComponentFactoryFunction factory = dlsym(image, [info[@"factoryFunction"] UTF8String]);
+        AudioComponentFactoryFunction factory = reinterpret_cast<AudioComponentFactoryFunction>(
+            dlsym(image, [info[@"factoryFunction"] UTF8String]));
         REQUIRE(factory != NULL);
         NSString *subtype = info[@"subtype"];
         const BOOL brass = wind && [subtype isEqual:@"PTrp"];
@@ -102,7 +142,7 @@ int main(int argc, char **argv) {
         UInt32 size = 0;
         REQUIRE(AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &size, NULL) == noErr);
         REQUIRE(size >= sizeof(AudioUnitCocoaViewInfo));
-        AudioUnitCocoaViewInfo *viewInfo = calloc(1, size);
+        AudioUnitCocoaViewInfo *viewInfo = static_cast<AudioUnitCocoaViewInfo *>(calloc(1, size));
         REQUIRE(viewInfo != NULL);
         REQUIRE(AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, viewInfo, &size) == noErr);
         NSBundle *viewBundle = [NSBundle bundleWithURL:(__bridge NSURL *)viewInfo->mCocoaAUViewBundleLocation];
@@ -115,7 +155,8 @@ int main(int argc, char **argv) {
             if (percussion || verify_catalog) {
                 AudioStreamBasicDescription format = {
                     .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
-                    .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                    .mFormatFlags = static_cast<AudioFormatFlags>(kAudioFormatFlagsNativeFloatPacked) |
+                                    kAudioFormatFlagIsNonInterleaved,
                     .mBytesPerPacket = sizeof(float), .mFramesPerPacket = 1,
                     .mBytesPerFrame = sizeof(float), .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
                 };
@@ -247,6 +288,7 @@ int main(int argc, char **argv) {
                     REQUIRE([view hitTest:grip] == studio);
                     Float64 sample_time = 0;
                     REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
+                    const auto resting = capture_cello_span(studio, @"cello-rest.png");
                     [studio mouseDown:mouse(NSEventTypeLeftMouseDown, grip)];
                     NSPoint dragged = grip;
                     for (unsigned step = 1; step <= 3; ++step) {
@@ -255,10 +297,13 @@ int main(int argc, char **argv) {
                         const float peak = render_peak(unit, &sample_time, 12);
                         REQUIRE(peak > 0.001f && peak < 1.0f);
                     }
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]];
+                    REQUIRE(capture_cello_span(studio, @"cello-vibrating.png") != resting);
                     [studio mouseUp:mouse(NSEventTypeLeftMouseUp, dragged)];
+                    REQUIRE(capture_cello_span(studio, @"cello-released.png") == resting);
                     (void)render_peak(unit, &sample_time, 750);
                     REQUIRE(render_peak(unit, &sample_time, 16) < 0.001f);
-                    puts("Imported Cello bow sounded across three drag segments and released to silence");
+                    puts("Imported Cello bow sounded across three drags; strings moved and returned exactly on release");
                 }
             }
             window.contentView = nil;
