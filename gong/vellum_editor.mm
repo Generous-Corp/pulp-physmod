@@ -21,17 +21,26 @@
 #include <stdexcept>
 #include <string_view>
 
+@interface GongStudioResourceAnchor : NSObject
+@end
+@implementation GongStudioResourceAnchor
+@end
+
 namespace {
 using namespace pulp;
 
 
 // The authored Percussion instrument splits its keyboard at MIDI 50.
-// Keep the two released plug-ins independent and combine only in the app.
+// The editor keyboard is split in both formats, while DAW MIDI retains the
+// released Gong AU's full-range note mapping.
 class Percussion : public examples::GongInstrument {
 public:
     Percussion() {
         drum_.set_state_store(&drum_params);
         drum_.define_parameters(drum_params);
+#ifdef PHYSMOD_GONG_AU
+        wet.store(0.f);
+#endif
     }
     format::ViewSize view_size() const override { return {1280,800,1280,800,1280,800}; }
     void prepare(const format::PrepareContext& ctx) override {
@@ -86,7 +95,11 @@ public:
         while (hits.try_pop(hit)) route(hit, 0);
         for (size_t i=0; i<events.size(); ++i) {
             const auto& e = events[i];
+#ifdef PHYSMOD_GONG_AU
+            gong_events_.add(e);
+#else
             if (e.is_note_on() && e.velocity()) route({e.note()<50,e.note(),e.velocity()}, e.sample_offset);
+#endif
         }
         for (auto& bounce : bounces_) {
             if (bounce.remaining < 0) continue;
@@ -126,8 +139,13 @@ public:
         for (size_t i=0; i<n; ++i) {
             const float mid = .5f * (channels[0][i]+channels[1][i]);
             const float side = .5f * (channels[0][i]-channels[1][i]) * spread;
+#ifdef PHYSMOD_GONG_AU
+            left[i] += amount * (mid + side);
+            right[i] += amount * (mid - side);
+#else
             left[i] = std::tanh(left[i]+amount*(mid+side));
             right[i] = std::tanh(right[i]+amount*(mid-side));
+#endif
         }
     }
 private:
@@ -154,12 +172,18 @@ public:
 
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_) return false;
-        NSString* path = [NSBundle.mainBundle pathForResource:@"gong-studio" ofType:@"js"];
+        NSBundle* bundle = [NSBundle bundleForClass:GongStudioResourceAnchor.class];
+        NSString* path = [bundle pathForResource:@"gong-studio" ofType:@"js"];
         if (!path) return false;
+        std::string initial_state;
+#ifdef PHYSMOD_GONG_AU
+        initial_state = host_seed(bundle);
+        if (initial_state.empty()) return false;
+#endif
         auto token = std::make_shared<int>(0);
         std::string error;
         auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, {}, [this, weak = std::weak_ptr(token)](std::string_view json) {
+            path.fileSystemRepresentation, initial_state, [this, weak = std::weak_ptr(token)](std::string_view json) {
                 if (!weak.expired()) accept_strike(json);
             }, error);
         if (!next) {
@@ -188,6 +212,37 @@ public:
     int last_note() const { return last_note_; }
 
 private:
+#ifdef PHYSMOD_GONG_AU
+    std::string host_seed(NSBundle* bundle) {
+        using namespace examples;
+        NSString* path = [bundle pathForResource:@"gong-studio.snapshot" ofType:@"json"];
+        NSData* bytes = path ? [NSData dataWithContentsOfFile:path] : nil;
+        if (!bytes) return {};
+        NSDictionary* snapshot = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSDictionary* model = snapshot[@"state"][@"model"];
+        NSMutableDictionary* params = model[@"parameters"];
+        NSMutableDictionary* pro = model[@"proValues"];
+        if (![params isKindOfClass:NSMutableDictionary.class] ||
+            ![pro isKindOfClass:NSMutableDictionary.class]) return {};
+        const auto normalized = [&](state::ParamID id) { return params_.get_normalized(id); };
+        params[@"bloom"] = @(normalized(kGongBloom));
+        params[@"size"] = @(std::clamp(1.05f - normalized(kGongTune), 0.f, 1.f));
+        params[@"beater"] = @(normalized(kGongHardness));
+        pro[@"Shimmer"] = @(std::clamp(normalized(kGongTone) - (.2f + .6f * last_radius_) + .55f, 0.f, 1.f));
+        pro[@"Room"] = @0.f;
+        NSData* state = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+        if (!state.length) return {};
+        std::string seed(static_cast<const char*>(state.bytes), state.length);
+        // Record the exact mapped snapshot, including controls that cover only
+        // a subset of the released AU's parameter range.
+        seeding_ = true;
+        accept_strike(seed);
+        seeding_ = false;
+        return seed;
+    }
+#endif
+
     void accept_strike(std::string_view json) {
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -198,6 +253,14 @@ private:
         using namespace examples;
         const auto set = [&](state::ParamID id, float value) {
             value = std::clamp(value, 0.f, 1.f);
+            if (!std::isfinite(value)) return;
+#ifdef PHYSMOD_GONG_AU
+            if (seeding_ || previous_editor_values_[id] == value) {
+                previous_editor_values_[id] = value;
+                return;
+            }
+            previous_editor_values_[id] = value;
+#endif
             if (params_.get_normalized(id) != value) params_.set_normalized(id, value);
         };
         const auto proValue = [&](NSString* key, float fallback) {
@@ -255,6 +318,10 @@ private:
     float last_radius_ = .4f;
     Percussion& processor_;
     format::ParamPort& params_;
+#ifdef PHYSMOD_GONG_AU
+    std::array<float, examples::kGongBloom + 1> previous_editor_values_{};
+    bool seeding_ = false;
+#endif
     NSView* view_ = nil;
     std::shared_ptr<int> lifetime_;
     std::uint64_t serial_ = 0;
@@ -486,3 +553,10 @@ int run_gong(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+
+
+#ifdef PHYSMOD_GONG_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_gong_au() {
+    return std::make_unique<VellumGong>();
+}
+#endif

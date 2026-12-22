@@ -1,7 +1,7 @@
 // Verify the Cocoa editor of an exact AU bundle without installing it.
 // clang -fobjc-arc tools/qa/verify_bowed_au_editor.m -framework Cocoa \
 //   -framework AudioUnit -framework AudioToolbox -o build/verify-bowed-au-editor
-// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--wind-catalog|--modal|--prepared-piano|--kit]
+// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--wind-catalog|--modal|--prepared-piano|--kit|--gong]
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -62,12 +62,14 @@ int main(int argc, char **argv) {
         const BOOL modal = argc == 3 && strcmp(argv[2], "--modal") == 0;
         const BOOL piano = argc == 3 && strcmp(argv[2], "--prepared-piano") == 0;
         const BOOL kit = argc == 3 && strcmp(argv[2], "--kit") == 0;
-        const BOOL percussion = modal || piano || kit;
+        const BOOL gong = argc == 3 && strcmp(argv[2], "--gong") == 0;
+        const BOOL percussion = modal || piano || kit || gong;
+        const BOOL normalized = modal || gong;
         const BOOL wind = argc == 3 && strcmp(argv[2], "--wind-catalog") == 0;
         REQUIRE(argc == 2 || verify_catalog || percussion || wind);
-        NSString *expectedSubtype = modal ? @"PMod" : piano ? @"PPrP" : kit ? @"PKit" : @"PBoS";
-        AudioUnitParameterID parameter = modal ? 3 : piano ? 19 : kit ? 2 : wind ? 1 : 4;
-        const CGFloat x = piano ? 489 : 89;
+        NSString *expectedSubtype = modal ? @"PMod" : piano ? @"PPrP" : kit ? @"PKit" : gong ? @"PGng" : @"PBoS";
+        AudioUnitParameterID parameter = modal ? 3 : piano ? 19 : kit ? 2 : gong ? 5 : wind ? 1 : 4;
+        const CGFloat x = piano ? 489 : gong ? 289 : 89;
         const CGFloat y = piano || wind ? 570 : percussion ? 577 : 567;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -122,7 +124,7 @@ int main(int argc, char **argv) {
             }
             if (percussion) {
                 REQUIRE(AudioUnitSetParameter(unit, parameter, kAudioUnitScope_Global, 0,
-                    modal ? 0.3f : 30.0f, 0) == noErr);
+                    normalized ? 0.3f : 30.0f, 0) == noErr);
             }
             if (wind)
                 REQUIRE(AudioUnitSetParameter(unit, 11, kAudioUnitScope_Global, 0, 0.31f, 0) == noErr);
@@ -155,14 +157,14 @@ int main(int argc, char **argv) {
             [target mouseUp:mouse(NSEventTypeLeftMouseUp, end)];
             REQUIRE(AudioUnitGetParameter(unit, parameter, kAudioUnitScope_Global, 0, &after) == noErr);
             if (percussion) {
-                const float seed = modal ? 0.3f : 30.0f;
-                const float scale = modal ? 1.0f : 100.0f;
+                const float seed = normalized ? 0.3f : 30.0f;
+                const float scale = normalized ? 1.0f : 100.0f;
                 REQUIRE(fabsf(before - seed) < 0.001f * scale);
                 REQUIRE((after - before) / scale > 0.15f && (after - before) / scale < 0.3f);
                 Float64 sample_time = 0;
                 REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
                 const NSPoint strike_point = modal ? NSMakePoint(289, 106) :
-                    piano ? NSMakePoint(430, 162.4) : NSMakePoint(677, 368);
+                    piano ? NSMakePoint(430, 162.4) : gong ? NSMakePoint(537, 310) : NSMakePoint(677, 368);
                 const NSPoint strike = [studio convertPoint:strike_point toView:nil];
                 REQUIRE([view hitTest:strike] == studio);
                 [studio mouseDown:mouse(NSEventTypeLeftMouseDown, strike)];

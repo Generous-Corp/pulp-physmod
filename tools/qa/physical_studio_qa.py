@@ -63,6 +63,7 @@ PERCUSSION_AU_EDITOR_MODES = {
     "PreparedPiano": "--prepared-piano",
     "ModalInstrument": "--modal",
     "PulpKit": "--kit",
+    "Gong": "--gong",
 }
 
 

@@ -6,4 +6,9 @@
 #include "gong_instrument.hpp"
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
+#ifdef PHYSMOD_GONG_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_gong_au();
+PULP_AU_INSTRUMENT(GongAU, create_vellum_gong_au)
+#else
 PULP_AU_INSTRUMENT(GongAU, pulp::examples::create_gong)
+#endif
