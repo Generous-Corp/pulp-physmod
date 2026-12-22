@@ -23,20 +23,66 @@
 #include <stdexcept>
 #include <span>
 
-@interface PhysicalStudioInstrumentPicker : NSPopUpButton
+@interface PhysicalStudioInstrumentPicker : NSButton
 @property(nonatomic, copy) void (^onSelection)(NSInteger);
+@property(nonatomic, readonly) NSInteger selectedTag;
+- (void)addItemWithTitle:(NSString*)title;
+- (void)setLastItemTag:(NSInteger)tag;
+- (void)selectItemWithTag:(NSInteger)tag;
 - (void)selectInstrument:(id)sender;
-- (void)configureHeaderLabel;
 @end
 
-@implementation PhysicalStudioInstrumentPicker
-- (void)configureHeaderLabel {
-    self.bordered = NO;
-    self.showsBorderOnlyWhileMouseInside = YES;
-    self.alignment = NSTextAlignmentLeft;
-    self.font = [NSFont systemFontOfSize:28 weight:NSFontWeightBold];
-    self.contentTintColor = NSColor.controlTextColor;
-    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+@implementation PhysicalStudioInstrumentPicker {
+    NSMutableArray<NSMenuItem*>* items_;
+    NSInteger selectedTag_;
+}
+@synthesize onSelection;
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        items_ = [NSMutableArray array];
+        selectedTag_ = -1;
+        self.bordered = YES;
+        self.bezeled = YES;
+        self.bezelStyle = NSBezelStyleRounded;
+        self.showsBorderOnlyWhileMouseInside = YES;
+        self.alignment = NSTextAlignmentLeft;
+        self.font = [NSFont systemFontOfSize:28 weight:NSFontWeightBold];
+        self.contentTintColor = NSColor.controlTextColor;
+        self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        self.target = self;
+        self.action = @selector(selectInstrument:);
+    }
+    return self;
+}
+- (NSInteger)selectedTag { return selectedTag_; }
+- (void)addItemWithTitle:(NSString*)title {
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:@selector(selectMenuItem:) keyEquivalent:@""];
+    item.target = self;
+    [items_ addObject:item];
+    NSMenu* menu = self.menu ?: [[NSMenu alloc] initWithTitle:@"Instrument"];
+    menu.autoenablesItems = NO;
+    [menu addItem:item];
+    self.menu = menu;
+}
+- (void)setLastItemTag:(NSInteger)tag {
+    items_.lastObject.tag = tag;
+}
+- (void)selectItemWithTag:(NSInteger)tag {
+    selectedTag_ = tag;
+    for (NSMenuItem* item in items_) {
+        if (item.tag == tag) {
+            self.title = item.title;
+            item.state = NSControlStateValueOn;
+            return;
+        }
+        item.state = NSControlStateValueOff;
+    }
+}
+- (void)selectMenuItem:(NSMenuItem*)sender {
+    [self selectItemWithTag:sender.tag];
+    [self selectInstrument:self];
 }
 - (void)selectInstrument:(id)sender {
     (void)sender;
@@ -84,9 +130,7 @@ public:
             return false;
         }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
-            picker_ = [[PhysicalStudioInstrumentPicker alloc]
-                initWithFrame:NSMakeRect(42, studio_height - 72, 214, 42) pullsDown:NO];
-            [picker_ configureHeaderLabel];
+            picker_ = [[PhysicalStudioInstrumentPicker alloc] initWithFrame:NSMakeRect(42, studio_height - 72, 214, 42)];
             picker_.target = picker_;
             picker_.action = @selector(selectInstrument:);
             for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
@@ -94,7 +138,7 @@ public:
                                        BowedStringProfile::cello_section, BowedStringProfile::violin_section,
                                        BowedStringProfile::viola_section, BowedStringProfile::double_bass_section}) {
                 [picker_ addItemWithTitle:[NSString stringWithUTF8String:bowed_string_voicing(profile).name]];
-                picker_.lastItem.tag = static_cast<NSInteger>(profile);
+                [picker_ setLastItemTag:static_cast<NSInteger>(profile)];
             }
             [picker_ setAccessibilityLabel:@"Instrument"];
             [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
