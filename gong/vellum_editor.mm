@@ -110,7 +110,7 @@ public:
         }
         gong_events_.sort();
         drum_events_.sort();
-        set_plate_response(hammered.load() - .7, std::exp2(2.0 * (.6 - bloom_time.load())));
+        set_plate_response(hammered.load() - .7f, std::exp2(2.0 * (.6f - bloom_time.load())));
         const float damp = damping.load();
         if (damp > 0 && damp != last_damping_) damp_ringing_plate(1.0 / (1 + 39 * damp));
         last_damping_ = damp;
