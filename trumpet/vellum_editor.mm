@@ -63,7 +63,7 @@ public:
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_ || !instrument_) return false;
         auto* container = attach_canvas((__bridge NSView*)parent.handle);
-        if (!mount_profile(container, instrument_->declared_profile())) {
+        if (!mount_profile(container, instrument_->editor_profile())) {
             detach_canvas();
             return false;
         }
@@ -86,6 +86,7 @@ public:
                 if (profile != profile_ && !mount_profile(view_.superview, profile))
                     [picker_ selectItemWithTag:static_cast<NSInteger>(profile_)];
             };
+            [picker_ selectItemWithTag:static_cast<NSInteger>(profile_)];
             [container addSubview:picker_];
         }
         return true;
@@ -178,7 +179,12 @@ private:
         if (!container || !path) return false;
         std::string_view initial;
         __attribute__((objc_precise_lifetime)) NSData* seed = nil;
-        if (!instrument_->supports_profile_selection()) {
+#ifdef PHYSMOD_TRUMPET_AU
+        const bool use_host_parameters = true;
+#else
+        const bool use_host_parameters = !instrument_->supports_profile_selection();
+#endif
+        if (use_host_parameters) {
             seed = host_seed(path);
             if (!seed) return false;
             initial = {static_cast<const char*>(seed.bytes), seed.length};
@@ -204,7 +210,7 @@ private:
         bend_ = 0.5f;
         state->mounted = true;
         last_model_values_.clear();
-        apply(state->initial_model, instrument_->supports_profile_selection());
+        apply(state->initial_model, !use_host_parameters);
         state->initial_model.clear();
         lifetime_ = std::move(state);
         [view_ removeFromSuperview];

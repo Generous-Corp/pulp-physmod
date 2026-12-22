@@ -92,11 +92,24 @@ def au_editor_gate(name: str, component: pathlib.Path, mode: str | None) -> dict
         if mode:
             command.append(mode)
         before = payload_manifest(component, omit_finder_metadata=True)
-        result = run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
+        result = run_gate(name, command, pathlib.Path("/"), timeout=180 if mode == "--wind-catalog" else 60, env=env)
         if before != payload_manifest(component, omit_finder_metadata=True):
             result.update(status="fail", reason="AU bundle changed during verification")
         result["bundle_manifest"] = before
         return result
+
+
+def wind_au_names(build: pathlib.Path) -> tuple[str, ...]:
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return ()
+    values = {line.partition(":")[0]: line.partition("=")[2] for line in cache.read_text().splitlines()
+              if ":" in line and "=" in line and not line.startswith(("#", "//"))}
+    if not values.get("PHYSMOD_PMS_SOURCE"):
+        return ()
+    return tuple(name for name, option in (("Trumpet", "PHYSMOD_TRUMPET_VELLUM_BUNDLE"),
+                                          ("Woodwind", "PHYSMOD_WOODWIND_VELLUM_BUNDLES"))
+                 if values.get(option))
 
 
 def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
@@ -173,7 +186,8 @@ def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
     wind = {**({"Trumpet": "trumpet"} if has_trumpet else {}),
             **({"Woodwind": "woodwind"} if woodwind_configured(build) else {})}
     for fmt, suffix in FORMATS:
-        instruments = (*INSTRUMENTS, *wind) if fmt == "CLAP" else INSTRUMENTS
+        instruments = (*INSTRUMENTS, *wind) if fmt == "CLAP" else (
+            (*INSTRUMENTS, *wind_au_names(build)) if fmt == "AU" else INSTRUMENTS)
         for instrument in instruments:
             bundle = build / fmt / f"{instrument}.{suffix}"
             executable = bundle / "Contents" / "MacOS" / instrument
@@ -549,6 +563,9 @@ def main() -> int:
         gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
         for name, mode in PERCUSSION_AU_EDITOR_MODES.items():
             gates.append(au_editor_gate(f"au-editor-{name}", build / "AU" / f"{name}.component", mode))
+        for name in wind_au_names(build):
+            gates.append(au_editor_gate(f"wind-au-editor-{name}", build / "AU" / f"{name}.component",
+                                        "--wind-catalog"))
         gates.extend(wind_clap_editor_gates(build, imported_editors(build)))
     if args.design_file:
         gates.append(run_design_import(args, root, build))

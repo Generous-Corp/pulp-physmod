@@ -28,6 +28,9 @@ if(PHYSMOD_WOODWIND_VELLUM_BUNDLES)
         message(FATAL_ERROR "The embedded Woodwind editor requires macOS")
     endif()
     list(APPEND woodwind_formats Standalone)
+    if(PULP_HAS_AUSDK)
+        list(APPEND woodwind_formats AU)
+    endif()
 endif()
 
 pulp_add_plugin(Woodwind
@@ -37,6 +40,7 @@ pulp_add_plugin(Woodwind
     MANUFACTURER "Pulp"
     VERSION "${PROJECT_VERSION}"
     CATEGORY Instrument
+    ACCEPTS_MIDI
     PLUGIN_CODE "PWwd"
     MANUFACTURER_CODE "Pulp")
 target_link_libraries(Woodwind_Core INTERFACE WoodwindEngine)
@@ -56,7 +60,12 @@ if(PHYSMOD_WOODWIND_VELLUM_BUNDLES)
         endforeach()
     endforeach()
     target_compile_definitions(Woodwind_Standalone PRIVATE PHYSMOD_WOODWIND_STANDALONE=1)
-    foreach(target IN ITEMS Woodwind_Standalone Woodwind_CLAP)
+    set(woodwind_targets Woodwind_Standalone Woodwind_CLAP)
+    if(TARGET Woodwind_AU)
+        list(APPEND woodwind_targets Woodwind_AU)
+        target_compile_definitions(Woodwind_AU PRIVATE PHYSMOD_WOODWIND_AU=1)
+    endif()
+    foreach(target IN LISTS woodwind_targets)
         target_sources(${target} PRIVATE vellum_editor.mm)
         target_compile_definitions(${target} PRIVATE PHYSMOD_WOODWIND_VELLUM_EDITOR=1)
         set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 20
@@ -65,7 +74,7 @@ if(PHYSMOD_WOODWIND_VELLUM_BUNDLES)
         target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:LINKER:-S>")
         set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${resources}")
-        add_custom_command(TARGET ${target} POST_BUILD
+        add_custom_command(TARGET ${target} PRE_LINK
             COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${resources} "${contents}/Resources/"

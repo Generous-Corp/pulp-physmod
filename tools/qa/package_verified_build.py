@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from physical_studio_qa import (PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
-                                string_evidence, wind_clap_editor_gates)
+                                string_evidence, wind_au_names, wind_clap_editor_gates)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -128,8 +128,10 @@ def main():
     editors = imported_editors(build)
     if signing and 'Woodwind' not in editors:
         raise ValueError('The signed Physical Studio release requires Woodwind coverage')
+    wind_aus = wind_au_names(build)
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
+    expected.update(('AU', name) for name in wind_aus)
     if {(item['format'], item['instrument']) for item in plugins} != expected:
         raise ValueError('Build is missing one or more expected plug-in bundles')
 
@@ -141,11 +143,12 @@ def main():
                 gate = gates.get(f'au-editor-{name}', {})
                 if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
                     raise ValueError(f'Missing native AU editor verification for {name}')
-            if item['format'] != 'CLAP' or name not in ('Trumpet', 'Woodwind'):
+            kind = item['format']
+            if not ((kind == 'CLAP' and name in ('Trumpet', 'Woodwind')) or (kind == 'AU' and name in wind_aus)):
                 continue
-            gate = gates.get(f'wind-clap-editor-{name}', {})
+            gate = gates.get(f'wind-{kind.lower()}-editor-{name}', {})
             if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
-                raise ValueError(f'Missing native CLAP editor verification for {name}')
+                raise ValueError(f'Missing native {kind} editor verification for {name}')
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -225,6 +228,8 @@ def main():
         editor_checks = [bowed_au_editor_gate(extracted_aus['BowedString'])]
         editor_checks.extend(au_editor_gate(f'au-editor-{name}', extracted_aus[name], mode)
                              for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
+        editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
+                             for name in wind_aus)
         failed_editors = [gate for gate in editor_checks if gate['status'] != 'pass']
         if failed_editors:
             raise ValueError('Extracted AU editor verification failed\n' + '\n'.join(
