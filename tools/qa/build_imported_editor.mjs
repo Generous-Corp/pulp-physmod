@@ -953,10 +953,25 @@ function verifyEditor(runtime, overlays) {
     act(root, 'keyUp', { key: 'a' });
     assert.deepEqual(model().notes, []);
     assert.deepEqual(stagePaths(), restingPaths, 'Strings failed to return to their resting paths');
-    act(root, 'keyDown', { key: 'x' });
-    assert.equal(model().keyboardBase, nextOctave);
+    const base = model().keyboardBase;
+    const shift = nextOctave === base ? -12 : 12;
+    const [low, high] = easy.stringGeometry?.range ?? [36, 76];
+    const wasInRange = note => note >= low && note <= high;
+    const whiteKeys = nodes(rendered.tree).flatMap(node => {
+        const match = /performance-keyboard:\d+_note-(\d+)$/.exec(node.id);
+        const note = match ? Number(match[1]) : -1;
+        return [0, 2, 4, 5, 7, 9, 11].includes(note % 12) ? [{ id: node.id, note }] : [];
+    });
+    assert.ok(whiteKeys.some(({ note }) => wasInRange(note) !== wasInRange(note + shift)));
+    act(root, 'keyDown', { key: shift > 0 ? 'x' : 'z' });
+    assert.equal(model().keyboardBase, base + shift);
+    const shiftedKeys = new Map(nodes(rendered.tree).map(node => [node.id, node]));
+    for (const { id, note } of whiteKeys) {
+        assert.equal(/#74747a/i.test(JSON.stringify(shiftedKeys.get(id))), !wasInRange(note + shift),
+            'White-key shading after octave change for MIDI ' + (note + shift));
+    }
     act(root, 'keyDown', { key: 'a' });
-    assert.deepEqual(model().notes, [nextOctave + 12]);
+    assert.deepEqual(model().notes, [base + shift + 12]);
     act(root, 'keyUp', { key: 'a' });
     assert.deepEqual(model().notes, []);
     return coverage;

@@ -123,6 +123,20 @@ function keyIdentity(node) {
     return match ? Number(match[1]) : null;
 }
 
+const inInstrumentRange = note => note >= geometry.range[0] && note <= geometry.range[1];
+const isWhiteKey = note => [0, 2, 4, 5, 7, 9, 11].includes(note % 12);
+
+function findIvoryFill(node) {
+    const note = keyIdentity(node);
+    const fill = node.properties?.path?.fill;
+    if (note !== null && isWhiteKey(note) && fill?.kind === 'linear') return fill;
+    for (const child of node.children) {
+        const ivory = findIvoryFill(child);
+        if (ivory) return ivory;
+    }
+}
+const ivoryFill = findIvoryFill(importedDesign.root);
+
 function proLabel(field, value) {
     if (field === 'bowSpeed') return (0.07 + 0.5 * value).toFixed(2) + ' m/s';
     if (field === 'rosinGrip') return value.toFixed(2);
@@ -205,7 +219,9 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
     }
     if (octaveOffset && typeof node.text === 'string') {
         if (keyboard && /^C[1-8]$/.test(node.text)) {
-            return { ...node, text: 'C' + (Number(node.text[1]) + octaveOffset / 12) };
+            const note = 12 * (Number(node.text[1]) + 1) + octaveOffset;
+            const text = { ...node.properties.text, color: inInstrumentRange(note) ? '#8e8e93' : '#3a3a40' };
+            return { ...node, text: 'C' + (note / 12 - 1), properties: { ...node.properties, text } };
         }
         if (/^C[1-8]–C[1-8] · /.test(node.text)) {
             const first = model.keyboardBase / 12 - 1;
@@ -253,12 +269,20 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
         }
         if (d) return { ...node, properties: { ...node.properties, path: { ...node.properties.path, d } } };
     }
-    const note = model.notes.length && node.kind === 'path' ? keyIdentity(node) : null;
-    if (note !== null && model.notes.includes(note + octaveOffset)) {
-        return {
-            ...node,
-            properties: { ...node.properties, path: { ...node.properties.path, fill: '#e0915a' } },
-        };
+    const capturedNote = keyboard && (octaveOffset || model.notes.length) ? keyIdentity(node) : null;
+    if (capturedNote !== null) {
+        const note = capturedNote + octaveOffset;
+        const active = model.notes.includes(note);
+        const inRange = inInstrumentRange(note);
+        const rangeChanged = inRange !== inInstrumentRange(capturedNote);
+        const path = node.properties?.path;
+        if (path && (active || (rangeChanged && isWhiteKey(note) && ivoryFill))) {
+            const fill = active ? '#e0915a' : inRange ? ivoryFill : '#74747a';
+            return { ...node, properties: { ...node.properties, path: { ...path, fill } } };
+        }
+        if (rangeChanged && !isWhiteKey(note) && !node.id.endsWith(':shape')) {
+            node = { ...node, compositing: { ...node.compositing, opacity: inRange ? 1 : 0.55 } };
+        }
     }
     if (!node.children.length) return node;
     const pinned = model.pins.length && model.mode === 'easy';
