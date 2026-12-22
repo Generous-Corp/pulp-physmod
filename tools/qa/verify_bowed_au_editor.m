@@ -34,9 +34,11 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         NSBundle *bundle = [NSBundle bundleWithPath:@(argv[1])];
         REQUIRE(bundle != nil);
-        void *image = dlopen(bundle.executablePath.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        NSString *executable = bundle.executablePath;
+        REQUIRE(executable != nil);
+        void *image = dlopen(executable.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
         if (!image) {
-            fprintf(stderr, "Could not load %s: %s\n", bundle.executablePath.fileSystemRepresentation, dlerror());
+            fprintf(stderr, "Could not load %s: %s\n", executable.fileSystemRepresentation, dlerror());
             return 1;
         }
         NSDictionary *info = [bundle objectForInfoDictionaryKey:@"AudioComponents"][0];
