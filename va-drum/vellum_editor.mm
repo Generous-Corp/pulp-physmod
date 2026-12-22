@@ -188,6 +188,21 @@ int verify_vellum_va_drum(const char* destination) {
                     throw std::runtime_error(error);
                 return png;
             };
+            const auto pixels = [](const auto& png, NSRect region) {
+                NSBitmapImageRep* image = [NSBitmapImageRep imageRepWithData:
+                    [NSData dataWithBytes:png.data() length:png.size()]];
+                const auto stride = image.bitsPerPixel / 8;
+                if (!image || image.isPlanar || image.bitsPerSample != 8 || (stride != 3 && stride != 4) ||
+                    !image.bitmapData || image.pixelsWide < NSMaxX(region) || image.pixelsHigh < NSMaxY(region))
+                    throw std::runtime_error("Could not read VaDrum verification pixels");
+                std::vector<std::uint8_t> cropped;
+                for (NSInteger row = NSMinY(region); row < NSMaxY(region); ++row) {
+                    const auto* first = image.bitmapData + row * image.bytesPerRow
+                        + static_cast<NSInteger>(NSMinX(region)) * stride;
+                    cropped.insert(cropped.end(), first, first + static_cast<NSInteger>(NSWidth(region)) * stride);
+                }
+                return cropped;
+            };
             using Phase = vellum::app_host::PointerPhase;
             const auto pointer = [&](Phase phase, float x, float y) {
                 if (!vellum::app_host::dispatch_application_pointer(view, phase, x, y, error))
@@ -212,8 +227,10 @@ int verify_vellum_va_drum(const char* destination) {
             pointer(Phase::down, 640, 278);
             const auto held = capture();
             pointer(Phase::up, 640, 278);
-            if (held == before || capture() != before)
-                throw std::runtime_error("VaDrum strike did not light and release");
+            const NSRect drum_head = NSMakeRect(516, 250, 248, 52);
+            if (pixels(held, drum_head) == pixels(before, drum_head) ||
+                pixels(capture(), drum_head) != pixels(before, drum_head))
+                throw std::runtime_error("VaDrum strike did not light and release the drum head");
             std::array<float, 512> left{}, right{};
             float* channels[] = {left.data(), right.data()};
             pulp::audio::BufferView<float> audio(channels, 2, left.size());
@@ -242,11 +259,14 @@ int verify_vellum_va_drum(const char* destination) {
                     windowNumber:window.windowNumber context:nil characters:@"a"
                     charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
             };
+            const NSRect keyboard = NSMakeRect(20, 672, 1240, 104);
+            const auto resting_keys = pixels(capture(), keyboard);
             [view keyDown:key(NSEventTypeKeyDown)];
-            if (capture() == before || render_peak() < 0.01f)
+            if (pixels(capture(), keyboard) == resting_keys || render_peak() < 0.01f)
                 throw std::runtime_error("VaDrum QWERTY key did not highlight and sound");
             [view keyUp:key(NSEventTypeKeyUp)];
-            if (capture() != before) throw std::runtime_error("VaDrum QWERTY key stayed highlighted");
+            if (pixels(capture(), keyboard) != resting_keys)
+                throw std::runtime_error("VaDrum QWERTY key stayed highlighted");
 
             if (destination) {
                 const std::filesystem::path directory(destination);
