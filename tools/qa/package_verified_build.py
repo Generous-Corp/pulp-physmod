@@ -126,9 +126,9 @@ def main():
             raise ValueError('Signing requires a full QA receipt with passing instrument tests')
     plugins = [item for item in artifact_gate(build)['present'] if item['format'] != 'standalone']
     editors = imported_editors(build)
-    if signing and 'Woodwind' not in editors:
-        raise ValueError('The signed Physical Studio release requires Woodwind coverage')
     wind_aus = wind_au_names(build)
+    if signing and ('Woodwind' not in editors or set(wind_aus) != {'Trumpet', 'Woodwind'}):
+        raise ValueError('The signed Physical Studio release requires native Trumpet and Woodwind AU coverage')
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
     expected.update(('AU', name) for name in wind_aus)
@@ -139,14 +139,17 @@ def main():
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
         for item in plugins:
             name = item['instrument']
-            if item['format'] == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
-                gate = gates.get(f'au-editor-{name}', {})
-                if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
-                    raise ValueError(f'Missing native AU editor verification for {name}')
             kind = item['format']
-            if not ((kind == 'CLAP' and name in ('Trumpet', 'Woodwind')) or (kind == 'AU' and name in wind_aus)):
+            if kind == 'AU' and name == 'BowedString':
+                gate_name = 'bowed-string-au-editor'
+            elif kind == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
+                gate_name = f'au-editor-{name}'
+            elif ((kind == 'CLAP' and name in ('Trumpet', 'Woodwind'))
+                  or (kind == 'AU' and name in wind_aus)):
+                gate_name = f'wind-{kind.lower()}-editor-{name}'
+            else:
                 continue
-            gate = gates.get(f'wind-{kind.lower()}-editor-{name}', {})
+            gate = gates.get(gate_name, {})
             if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
                 raise ValueError(f'Missing native {kind} editor verification for {name}')
 
