@@ -17,12 +17,58 @@
 #include <stdexcept>
 #include <string_view>
 
+@interface StudioKitResourceAnchor : NSObject
+@end
+@implementation StudioKitResourceAnchor
+@end
+
 namespace {
 using namespace pulp;
+
+#ifdef PHYSMOD_KIT_AU
+constexpr state::ParamID kit_room = examples::kPulpKitParamCount;
+#endif
+
+template <typename Set>
+void apply_kit_controls(NSDictionary* params, NSDictionary* pro, Set&& set) {
+    using namespace examples;
+    const auto pro_value = [&](NSString* key, float fallback) {
+        NSNumber* value = pro[key];
+        return [value isKindOfClass:NSNumber.class] ? value.floatValue : fallback;
+    };
+    set(kPulpKitKickTone, pro_value(@"Beater", .5f));
+    set(kPulpKitKickTune, 1.f/3 + (pro_value(@"Kick tension", .4f) - .4f) * .5f);
+    set(kPulpKitKickDecay, [params[@"kick"] floatValue] + .6f - pro_value(@"Port", .6f));
+    set(kPulpKitSnareTone, [params[@"snare"] floatValue]);
+    set(kPulpKitSnareSnappy, pro_value(@"Wires", .7f));
+    set(kPulpKitSnareTune, 1.f/3 + (pro_value(@"Snare tension", .6f) - .6f) * .5f);
+    set(kPulpKitRimTone, pro_value(@"Rim tone", .3f));
+    for (auto base : {kPulpKitLowTomLevel, kPulpKitMidTomLevel, kPulpKitHiTomLevel}) {
+        set(base + 1, 1.f/3 + ([params[@"toms"] floatValue] + pro_value(@"Tuning", .5f) - 1.f) * .5f);
+        set(base + 2, pro_value(@"Sustain", .55f));
+        set(base + 3, pro_value(@"Resonant head", .4f));
+    }
+#ifdef PHYSMOD_KIT_AU
+    set(kPulpKitCymbalLevel, [params[@"cymbals"] floatValue]);
+    set(kit_room, [params[@"room"] floatValue]);
+#else
+    set(kPulpKitCymbalLevel, [params[@"cymbals"] floatValue] * .7f);
+#endif
+    set(kPulpKitCymbalDecay, pro_value(@"Wash", .6f));
+    set(kPulpKitOpenHatDecay, pro_value(@"Hi-hat openness", .2f));
+}
+
 
 class StudioKit : public examples::PulpKit {
 public:
     format::ViewSize view_size() const override { return {1280, 800, 1280, 800, 1280, 800}; }
+#ifdef PHYSMOD_KIT_AU
+    void define_parameters(state::StateStore& store) override {
+        PulpKit::define_parameters(store);
+        store.add_parameter({.id = kit_room, .name = "Room", .unit = "%",
+                             .range = {0.f, 100.f, 0.f, 0.1f}});
+    }
+#endif
     void prepare(const format::PrepareContext& ctx) override {
         PulpKit::prepare(ctx);
         const int block = std::max(1, ctx.max_buffer_size);
@@ -32,7 +78,7 @@ public:
         wet_l_.resize(block);
         wet_r_.resize(block);
         smooth_ = float(-std::expm1(-1.0 / (.02 * ctx.sample_rate)));
-        amount_ = room_level.load();
+        amount_ = room_amount();
     }
 
     void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
@@ -41,7 +87,8 @@ public:
         if (ctx.should_reset_dsp_state()) room_.reset();
         if (output.num_channels() < 2) return;
         auto l = output.channel(0), r = output.channel(1);
-        const float target = room_level.load(std::memory_order_relaxed);
+        const float target = room_amount();
+        if (amount_ == 0.f && target == 0.f) return;
         for (size_t start = 0; start < l.size(); start += wet_l_.size()) {
             const auto n = std::min(wet_l_.size(), l.size() - start);
             room_.process_block(l.data() + start, r.data() + start, wet_l_.data(), wet_r_.data(), int(n));
@@ -54,6 +101,13 @@ public:
     }
     std::atomic<float> room_level{.45f};
 private:
+    float room_amount() {
+#ifdef PHYSMOD_KIT_AU
+        return state().get_normalized(kit_room);
+#else
+        return room_level.load(std::memory_order_relaxed);
+#endif
+    }
     signal::ClassicReverbT<> room_;
     std::vector<float> wet_l_, wet_r_;
     float amount_ = 0, smooth_ = 0;
@@ -71,12 +125,18 @@ public:
 
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_) return false;
-        NSString* path = [NSBundle.mainBundle pathForResource:@"kit-studio" ofType:@"js"];
+        NSBundle* bundle = [NSBundle bundleForClass:StudioKitResourceAnchor.class];
+        NSString* path = [bundle pathForResource:@"kit-studio" ofType:@"js"];
         if (!path) return false;
+        std::string initial_state;
+#ifdef PHYSMOD_KIT_AU
+        initial_state = host_seed(bundle);
+        if (initial_state.empty()) return false;
+#endif
         auto token = std::make_shared<int>(0);
         std::string error;
         auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, {}, [this, weak = std::weak_ptr(token)](std::string_view json) {
+            path.fileSystemRepresentation, initial_state, [this, weak = std::weak_ptr(token)](std::string_view json) {
                 if (!weak.expired()) accept_strike(json);
             }, error);
         if (!next) {
@@ -105,6 +165,45 @@ public:
     int last_note() const { return last_note_; }
 
 private:
+#ifdef PHYSMOD_KIT_AU
+    std::string host_seed(NSBundle* bundle) {
+        using namespace examples;
+        NSString* path = [bundle pathForResource:@"kit-studio.snapshot" ofType:@"json"];
+        NSData* bytes = path ? [NSData dataWithContentsOfFile:path] : nil;
+        if (!bytes) return {};
+        NSDictionary* snapshot = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSDictionary* model = snapshot[@"state"][@"model"];
+        NSMutableDictionary* params = model[@"parameters"];
+        NSMutableDictionary* pro = model[@"proValues"];
+        if (![params isKindOfClass:NSMutableDictionary.class] ||
+            ![pro isKindOfClass:NSMutableDictionary.class]) return {};
+        const auto value = [&](state::ParamID id) { return params_.get_normalized(id); };
+        const auto tune_position = [&](state::ParamID id, float center) {
+            return std::clamp(center + 2.f * (value(id) - 1.f/3), 0.f, 1.f);
+        };
+        params[@"kick"] = @(value(kPulpKitKickDecay));
+        params[@"snare"] = @(value(kPulpKitSnareTone));
+        params[@"toms"] = @(tune_position(kPulpKitMidTomTune, .5f));
+        params[@"cymbals"] = @(value(kPulpKitCymbalLevel));
+        params[@"room"] = @(value(kit_room));
+        pro[@"Beater"] = @(value(kPulpKitKickTone));
+        pro[@"Kick tension"] = @(tune_position(kPulpKitKickTune, .4f));
+        pro[@"Wires"] = @(value(kPulpKitSnareSnappy));
+        pro[@"Snare tension"] = @(tune_position(kPulpKitSnareTune, .6f));
+        pro[@"Rim tone"] = @(value(kPulpKitRimTone));
+        pro[@"Sustain"] = @(value(kPulpKitMidTomDecay));
+        pro[@"Resonant head"] = @(value(kPulpKitMidTomTone));
+        pro[@"Wash"] = @(value(kPulpKitCymbalDecay));
+        pro[@"Hi-hat openness"] = @(value(kPulpKitOpenHatDecay));
+        apply_kit_controls(params, pro, [&](state::ParamID id, float next) {
+            previous_editor_values_[id] = std::clamp(next, 0.f, 1.f);
+        });
+        NSData* state = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+        return state.length ? std::string(static_cast<const char*>(state.bytes), state.length) : std::string{};
+    }
+#endif
+
     void accept_strike(std::string_view json) {
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -112,32 +211,19 @@ private:
 
         NSDictionary* params = model[@"parameters"];
         NSDictionary* pro = model[@"proValues"];
-        using namespace examples;
-        const auto set = [&](state::ParamID id, float value) {
-            value = std::clamp(value, 0.f, 1.f);
-            if (params_.get_normalized(id) != value) params_.set_normalized(id, value);
-        };
-        const auto proValue = [&](NSString* key, float fallback) {
-            NSNumber* n = pro[key];
-            return [n isKindOfClass:NSNumber.class] ? n.floatValue : fallback;
-        };
         if (![params isKindOfClass:NSDictionary.class]) return;
+#ifndef PHYSMOD_KIT_AU
         processor_.room_level.store([params[@"room"] floatValue], std::memory_order_relaxed);
-        set(kPulpKitKickTone, proValue(@"Beater", .5f));
-        set(kPulpKitKickTune, 1.f/3 + (proValue(@"Kick tension", .4f) - .4f) * .5f);
-        set(kPulpKitKickDecay, [params[@"kick"] floatValue] + .6f - proValue(@"Port", .6f));
-        set(kPulpKitSnareTone, [params[@"snare"] floatValue]);
-        set(kPulpKitSnareSnappy, proValue(@"Wires", .7f));
-        set(kPulpKitSnareTune, 1.f/3 + (proValue(@"Snare tension", .6f) - .6f) * .5f);
-        set(kPulpKitRimTone, proValue(@"Rim tone", .3f));
-        for (auto base : {kPulpKitLowTomLevel, kPulpKitMidTomLevel, kPulpKitHiTomLevel}) {
-            set(base + 1, 1.f/3 + ([params[@"toms"] floatValue] + proValue(@"Tuning", .5f) - 1.f) * .5f);
-            set(base + 2, proValue(@"Sustain", .55f));
-            set(base + 3, proValue(@"Resonant head", .4f));
-        }
-        set(kPulpKitCymbalLevel, [params[@"cymbals"] floatValue] * .7f);
-        set(kPulpKitCymbalDecay, proValue(@"Wash", .6f));
-        set(kPulpKitOpenHatDecay, proValue(@"Hi-hat openness", .2f));
+#endif
+        apply_kit_controls(params, pro, [&](state::ParamID id, float value) {
+            if (!std::isfinite(value)) return;
+            value = std::clamp(value, 0.f, 1.f);
+#ifdef PHYSMOD_KIT_AU
+            if (previous_editor_values_[id] == value) return;
+            previous_editor_values_[id] = value;
+#endif
+            if (params_.get_normalized(id) != value) params_.set_normalized(id, value);
+        });
         id value = model[@"strike"];
         if (![value isKindOfClass:NSDictionary.class]) return;
         NSDictionary* strike = value;
@@ -148,7 +234,7 @@ private:
         NSString* stick = model[@"stick"];
         float velocity = [stick isEqual:@"Brushes"] ? 52 : [stick isEqual:@"Rods"] ? 78 :
                          [stick isEqual:@"Mallets"] ? 88 : 100;
-        if (note.intValue == 53) velocity *= 0.6f + proValue(@"Bell level", .4f);
+        if (note.intValue == 53) velocity *= 0.6f + ([pro[@"Bell level"] isKindOfClass:NSNumber.class] ? [pro[@"Bell level"] floatValue] : .4f);
         velocity *= 1.f - .25f * [strike[@"radius"] floatValue];
         if (processor_.strike_editor_pad(note.intValue, std::clamp(int(velocity), 1, 127))) {
             last_note_ = note.intValue;
@@ -159,6 +245,9 @@ private:
 
     StudioKit& processor_;
     format::ParamPort& params_;
+#ifdef PHYSMOD_KIT_AU
+    std::array<float, kit_room + 1> previous_editor_values_{};
+#endif
     NSView* view_ = nil;
     std::shared_ptr<int> lifetime_;
     std::uint64_t serial_ = 0;
@@ -349,3 +438,10 @@ int run_kit(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+
+
+#ifdef PHYSMOD_KIT_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_kit_au() {
+    return std::make_unique<VellumKit>();
+}
+#endif

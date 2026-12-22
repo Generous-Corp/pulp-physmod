@@ -5,4 +5,9 @@
 #include "pulp_kit.hpp"
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
+#ifdef PHYSMOD_KIT_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_kit_au();
+PULP_AU_INSTRUMENT(PulpKitAU, create_vellum_kit_au)
+#else
 PULP_AU_INSTRUMENT(PulpKitAU, pulp::examples::create_pulp_kit)
+#endif

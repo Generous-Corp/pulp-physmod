@@ -5,4 +5,9 @@
 #include "modal_instrument.hpp"
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
+#ifdef PHYSMOD_MODAL_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_modal_au();
+PULP_AU_INSTRUMENT(ModalInstrumentAU, create_vellum_modal_au)
+#else
 PULP_AU_INSTRUMENT(ModalInstrumentAU, pulp::examples::create_modal_instrument)
+#endif

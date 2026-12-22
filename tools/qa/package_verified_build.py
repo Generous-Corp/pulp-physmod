@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import (artifact_gate, au_audio_gates, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
+from physical_studio_qa import (PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
                                 string_evidence, wind_clap_editor_gates)
 
@@ -137,6 +137,10 @@ def main():
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
         for item in plugins:
             name = item['instrument']
+            if item['format'] == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
+                gate = gates.get(f'au-editor-{name}', {})
+                if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
+                    raise ValueError(f'Missing native AU editor verification for {name}')
             if item['format'] != 'CLAP' or name not in ('Trumpet', 'Woodwind'):
                 continue
             gate = gates.get(f'wind-clap-editor-{name}', {})
@@ -218,10 +222,13 @@ def main():
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
         extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                          if kind == 'Components'}
-        au_check = bowed_au_editor_gate(extracted_aus['BowedString'])
-        if au_check['status'] != 'pass':
-            raise ValueError('Extracted BowedString AU editor verification failed\n'
-                             + au_check['stdout'] + au_check['stderr'])
+        editor_checks = [bowed_au_editor_gate(extracted_aus['BowedString'])]
+        editor_checks.extend(au_editor_gate(f'au-editor-{name}', extracted_aus[name], mode)
+                             for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
+        failed_editors = [gate for gate in editor_checks if gate['status'] != 'pass']
+        if failed_editors:
+            raise ValueError('Extracted AU editor verification failed\n' + '\n'.join(
+                gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_editors))
         audio_checks = au_audio_gates(extracted_aus)
         failed_audio = [gate for gate in audio_checks if gate['status'] != 'pass']
         if failed_audio:
@@ -240,7 +247,7 @@ def main():
                               'LaunchServices.framework/Support/lsregister')
                 for app in extracted_apps.values():
                     subprocess.run([lsregister, '-u', str(app)], check=True)
-            checks.extend([au_check, *audio_checks])
+            checks.extend([*editor_checks, *audio_checks])
             extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                                if kind == 'CLAP'}
             checks.extend(wind_clap_editor_gates(build, editors, extracted_claps=extracted_claps))

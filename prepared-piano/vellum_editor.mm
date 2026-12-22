@@ -13,6 +13,11 @@
 #include <iostream>
 #include <stdexcept>
 
+@interface PreparedPianoResourceAnchor : NSObject
+@end
+@implementation PreparedPianoResourceAnchor
+@end
+
 namespace {
 using namespace pulp;
 using examples::PreparedPiano;
@@ -43,7 +48,7 @@ NSDictionary* read_layout(NSString* path) {
 std::string restore_layout(NSDictionary* layout) {
     if (!layout || !unit_number(layout[@"hammer"]) || !unit_number(layout[@"strength"]) ||
         ![layout[@"positions"] isKindOfClass:NSDictionary.class]) return {};
-    NSString* seed = [NSBundle.mainBundle pathForResource:@"prepared-studio.snapshot" ofType:@"json"];
+    NSString* seed = [[NSBundle bundleForClass:PreparedPianoResourceAnchor.class] pathForResource:@"prepared-studio.snapshot" ofType:@"json"];
     NSData* data = seed ? [NSData dataWithContentsOfFile:seed] : nil;
     if (!data) return {};
     NSMutableDictionary* snapshot = [NSJSONSerialization JSONObjectWithData:data
@@ -117,13 +122,18 @@ public:
 
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || !instrument_ || view_) return false;
-        NSString* bundle = [NSBundle.mainBundle pathForResource:@"prepared-studio" ofType:@"js"];
+        NSString* bundle = [[NSBundle bundleForClass:PreparedPianoResourceAnchor.class] pathForResource:@"prepared-studio" ofType:@"js"];
         if (!bundle) return false;
         auto lifetime = std::make_shared<bool>(true);
         std::weak_ptr<bool> active = lifetime;
         std::string error;
         saved_layout_ = read_layout(layout_path_);
+#ifdef PHYSMOD_PREPARED_PIANO_AU
+        const std::string initial_state = host_seed();
+        if (initial_state.empty()) return false;
+#else
         const std::string initial_state = restore_layout(saved_layout_);
+#endif
         view_ = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
             bundle.fileSystemRepresentation, initial_state, [this, active](std::string_view json) {
                 if (active.lock()) apply(json);
@@ -206,19 +216,7 @@ private:
         }
     }
 
-    void apply(std::string_view json) {
-        NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
-        NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSDictionary* model = envelope[@"state"][@"model"];
-        const auto parameter = [&](NSString* key, state::ParamID id, float& previous) {
-            NSNumber* number = model[key];
-            if (![number isKindOfClass:NSNumber.class]) return;
-            const float value = number.floatValue;
-            if (std::isfinite(value) && value >= 0 && value <= 1 && previous != value) {
-                params_.set_normalized(id, value);
-                previous = value;
-            }
-        };
+    void for_each_parameter(const auto& parameter) {
         parameter(@"hammer", examples::kPrepTone, hammer_);
         parameter(@"strength", examples::kPrepStrength, strength_);
         parameter(@"strikePoint", examples::kPrepStrikePoint, strike_point_);
@@ -238,6 +236,41 @@ private:
         parameter(@"unisonDetune", examples::kPrepUnisonDetune, unison_detune_);
         parameter(@"duplex", examples::kPrepDuplex, duplex_);
         parameter(@"sympathetic", examples::kPrepSympathetic, sympathetic_);
+    }
+
+#ifdef PHYSMOD_PREPARED_PIANO_AU
+    std::string host_seed() {
+        NSBundle* bundle = [NSBundle bundleForClass:PreparedPianoResourceAnchor.class];
+        NSString* path = [bundle pathForResource:@"prepared-studio.snapshot" ofType:@"json"];
+        NSData* bytes = path ? [NSData dataWithContentsOfFile:path] : nil;
+        if (!bytes) return {};
+        NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary* model = envelope[@"state"][@"model"];
+        if (!model) return {};
+        for_each_parameter([&](NSString* key, state::ParamID id, float& previous) {
+            previous = params_.get_normalized(id);
+            model[key] = @(previous);
+        });
+        NSData* state = [NSJSONSerialization dataWithJSONObject:envelope options:0 error:nil];
+        return state.length ? std::string(static_cast<const char*>(state.bytes), state.length) : std::string{};
+    }
+#endif
+
+    void apply(std::string_view json) {
+        NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
+        NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSDictionary* model = envelope[@"state"][@"model"];
+        const auto parameter = [&](NSString* key, state::ParamID id, float& previous) {
+            NSNumber* number = model[key];
+            if (![number isKindOfClass:NSNumber.class]) return;
+            const float value = number.floatValue;
+            if (std::isfinite(value) && value >= 0 && value <= 1 && previous != value) {
+                params_.set_normalized(id, value);
+                previous = value;
+            }
+        };
+        for_each_parameter(parameter);
         NSMutableDictionary* by_note = [NSMutableDictionary dictionary];
         for (NSDictionary* prep in model[@"preparations"]) by_note[prep[@"note"]] = prep;
         for (NSNumber* note in model[@"courses"]) {
@@ -991,3 +1024,9 @@ int run_prepared_piano(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+
+#ifdef PHYSMOD_PREPARED_PIANO_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_prepared_piano_au() {
+    return std::make_unique<VellumPreparedPiano>(nil);
+}
+#endif

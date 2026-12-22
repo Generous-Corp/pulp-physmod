@@ -1,7 +1,7 @@
 // Verify the Cocoa editor of an exact AU bundle without installing it.
 // clang -fobjc-arc tools/qa/verify_bowed_au_editor.m -framework Cocoa \
 //   -framework AudioUnit -framework AudioToolbox -o build/verify-bowed-au-editor
-// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog]
+// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--modal|--prepared-piano|--kit]
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -20,23 +20,73 @@ static NSPopUpButton *instrument_picker(NSView *view) {
     return nil;
 }
 
+static NSView *studio_view(NSView *view) {
+    if ([NSStringFromClass(view.class) isEqualToString:@"VellumApplicationView"]) return view;
+    for (NSView *child in view.subviews) {
+        NSView *studio = studio_view(child);
+        if (studio) return studio;
+    }
+    return nil;
+}
+
+static float render_peak(AudioUnit unit, Float64 *sample_time, unsigned blocks) {
+    enum { frames = 512 };
+    float left[frames], right[frames];
+    struct {
+        UInt32 count;
+        AudioBuffer buffers[2];
+    } output = {2, {{1, sizeof(left), left}, {1, sizeof(right), right}}};
+    float peak = 0;
+    for (unsigned block = 0; block < blocks; ++block) {
+        AudioTimeStamp time = {.mSampleTime = *sample_time, .mFlags = kAudioTimeStampSampleTimeValid};
+        AudioUnitRenderActionFlags flags = 0;
+        output.buffers[0].mDataByteSize = sizeof(left);
+        output.buffers[1].mDataByteSize = sizeof(right);
+        REQUIRE(AudioUnitRender(unit, &flags, &time, 0, frames, (AudioBufferList *)&output) == noErr);
+        const float *channels[] = {output.buffers[0].mData, output.buffers[1].mData};
+        for (unsigned channel = 0; channel < 2; ++channel) {
+            for (unsigned i = 0; i < frames; ++i) {
+                REQUIRE(isfinite(channels[channel][i]));
+                peak = fmaxf(peak, fabsf(channels[channel][i]));
+            }
+        }
+        *sample_time += frames;
+    }
+    return peak;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
-        REQUIRE(argc == 2 || (argc == 3 && strcmp(argv[2], "--catalog") == 0));
-        const BOOL verify_catalog = argc == 3;
+        REQUIRE(argc == 2 || argc == 3);
+        const BOOL verify_catalog = argc == 3 && strcmp(argv[2], "--catalog") == 0;
+        const BOOL modal = argc == 3 && strcmp(argv[2], "--modal") == 0;
+        const BOOL piano = argc == 3 && strcmp(argv[2], "--prepared-piano") == 0;
+        const BOOL kit = argc == 3 && strcmp(argv[2], "--kit") == 0;
+        const BOOL percussion = modal || piano || kit;
+        REQUIRE(argc == 2 || verify_catalog || percussion);
+        NSString *subtype = modal ? @"PMod" : piano ? @"PPrP" : kit ? @"PKit" : @"PBoS";
+        AudioUnitParameterID parameter = modal ? 3 : piano ? 19 : kit ? 2 : 4;
+        const CGFloat x = piano ? 489 : 89;
+        const CGFloat y = piano ? 570 : percussion ? 577 : 567;
         [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSBundle *bundle = [NSBundle bundleWithPath:@(argv[1])];
         REQUIRE(bundle != nil);
-        void *image = dlopen(bundle.executablePath.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
-        REQUIRE(image != NULL);
+        NSString *executable = bundle.executablePath;
+        REQUIRE(executable != nil);
+        void *image = dlopen(executable.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        if (!image) {
+            fprintf(stderr, "Could not load %s: %s\n", executable.fileSystemRepresentation, dlerror());
+            return 1;
+        }
         NSDictionary *info = [bundle objectForInfoDictionaryKey:@"AudioComponents"][0];
         AudioComponentFactoryFunction factory = dlsym(image, [info[@"factoryFunction"] UTF8String]);
         REQUIRE(factory != NULL);
-        REQUIRE([info[@"type"] isEqual:@"aumu"] && [info[@"subtype"] isEqual:@"PBoS"] &&
+        REQUIRE([info[@"type"] isEqual:@"aumu"] && [info[@"subtype"] isEqual:subtype] &&
                 [info[@"manufacturer"] isEqual:@"Pulp"]);
         // Register privately to avoid resolving an installed copy by subtype.
         AudioComponentDescription desc = {'aumu', 'PBqa', 'Pulp', 0, 0};
-        AudioComponent component = AudioComponentRegister(&desc, CFSTR("BowedString QA"), 1, factory);
+        AudioComponent component = AudioComponentRegister(&desc, CFSTR("Physical Studio QA"), 1, factory);
         REQUIRE(component != NULL);
         AudioUnit unit = NULL;
         REQUIRE(AudioComponentInstanceNew(component, &unit) == noErr);
@@ -53,21 +103,37 @@ int main(int argc, char **argv) {
         const char *factoryClass = class_getName(viewClass);
         REQUIRE(strstr(factoryClass, "ContractViewFactory") != NULL);
         @autoreleasepool {
+            if (percussion || verify_catalog) {
+                AudioStreamBasicDescription format = {
+                    .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+                    .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                    .mBytesPerPacket = sizeof(float), .mFramesPerPacket = 1,
+                    .mBytesPerFrame = sizeof(float), .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
+                };
+                REQUIRE(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output,
+                    0, &format, sizeof(format)) == noErr);
+                REQUIRE(AudioUnitInitialize(unit) == noErr);
+            }
+            if (percussion) {
+                REQUIRE(AudioUnitSetParameter(unit, parameter, kAudioUnitScope_Global, 0,
+                    modal ? 0.3f : 30.0f, 0) == noErr);
+            }
             id<AUCocoaUIBase> editor = [[viewClass alloc] init];
             NSView *view = [editor uiViewForAudioUnit:unit withSize:NSMakeSize(1280, 800)];
             REQUIRE(view != nil && view.subviews.count > 0);
-            REQUIRE(view.frame.size.width == 1280 && view.frame.size.height == 800);
+            NSView *studio = studio_view(view);
+            REQUIRE(studio != nil);
+            REQUIRE(studio.bounds.size.width == 1280 && studio.bounds.size.height == 800);
+            REQUIRE(view.bounds.size.width >= 640 && view.bounds.size.width <= 1280);
+            REQUIRE(view.bounds.size.height >= 400 && view.bounds.size.height <= 800);
             NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds
                 styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
             window.contentView = view;
-            NSPoint knob = [view convertPoint:NSMakePoint(89, view.isFlipped ? 567 : 233) toView:nil];
-            NSView *studio = [view hitTest:knob];
-            REQUIRE([NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
-            REQUIRE(AudioUnitInitialize(unit) == noErr);
+            if (!percussion && !verify_catalog) REQUIRE(AudioUnitInitialize(unit) == noErr);
             AudioUnitParameterValue before = 0, after = 0;
-            REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &before) == noErr);
-            NSPoint start = [studio convertPoint:NSMakePoint(89, 567) toView:nil];
-            NSPoint end = [studio convertPoint:NSMakePoint(89, 527) toView:nil];
+            REQUIRE(AudioUnitGetParameter(unit, parameter, kAudioUnitScope_Global, 0, &before) == noErr);
+            NSPoint start = [studio convertPoint:NSMakePoint(x, y) toView:nil];
+            NSPoint end = [studio convertPoint:NSMakePoint(x, y - 40) toView:nil];
             NSView *target = [view hitTest:start];
             REQUIRE(target == studio);
             NSEvent *(^mouse)(NSEventType, NSPoint) = ^NSEvent *(NSEventType type, NSPoint point) {
@@ -79,9 +145,29 @@ int main(int argc, char **argv) {
             [target mouseDown:mouse(NSEventTypeLeftMouseDown, start)];
             [target mouseDragged:mouse(NSEventTypeLeftMouseDragged, end)];
             [target mouseUp:mouse(NSEventTypeLeftMouseUp, end)];
-            REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &after) == noErr);
-            REQUIRE(fabsf((after - before) - 20) < 0.1f);
-            printf("Factory %s, imported Bow Pressure %.2f -> %.2f\n", factoryClass, before, after);
+            REQUIRE(AudioUnitGetParameter(unit, parameter, kAudioUnitScope_Global, 0, &after) == noErr);
+            if (percussion) {
+                const float seed = modal ? 0.3f : 30.0f;
+                const float scale = modal ? 1.0f : 100.0f;
+                REQUIRE(fabsf(before - seed) < 0.001f * scale);
+                REQUIRE((after - before) / scale > 0.15f && (after - before) / scale < 0.3f);
+                Float64 sample_time = 0;
+                REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
+                const NSPoint strike_point = modal ? NSMakePoint(289, 106) :
+                    piano ? NSMakePoint(430, 162.4) : NSMakePoint(677, 368);
+                const NSPoint strike = [studio convertPoint:strike_point toView:nil];
+                REQUIRE([view hitTest:strike] == studio);
+                [studio mouseDown:mouse(NSEventTypeLeftMouseDown, strike)];
+                [studio mouseUp:mouse(NSEventTypeLeftMouseUp, strike)];
+                const float peak = render_peak(unit, &sample_time, 8);
+                REQUIRE(peak > 0.01f && peak < 1.0f);
+                printf("Imported %s strike produced peak %.5f in an offline AU render\n",
+                    subtype.UTF8String, peak);
+            } else {
+                REQUIRE(fabsf((after - before) - 20) < 0.1f);
+            }
+            printf("Factory %s, %s parameter %u %.2f -> %.2f\n",
+                factoryClass, subtype.UTF8String, (unsigned)parameter, before, after);
             if (verify_catalog) {
                 NSPopUpButton *picker = instrument_picker(view);
                 REQUIRE(picker.numberOfItems == 8);
@@ -91,7 +177,7 @@ int main(int argc, char **argv) {
                     NSView *previous = studio;
                     REQUIRE([picker selectItemWithTag:item.tag]);
                     REQUIRE([picker sendAction:picker.action to:picker.target]);
-                    studio = [view hitTest:knob];
+                    studio = studio_view(view);
                     REQUIRE(picker.selectedTag == item.tag);
                     REQUIRE(studio != previous &&
                             [NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
@@ -101,8 +187,39 @@ int main(int argc, char **argv) {
                 REQUIRE([picker sendAction:picker.action to:picker.target]);
                 REQUIRE(picker.selectedTag == initial);
                 AudioUnitParameterValue restored = 0;
-                REQUIRE(AudioUnitGetParameter(unit, 4, kAudioUnitScope_Global, 0, &restored) == noErr);
+                REQUIRE(AudioUnitGetParameter(unit, parameter, kAudioUnitScope_Global, 0, &restored) == noErr);
                 REQUIRE(fabsf(restored - after) < 0.1f);
+
+                REQUIRE([picker selectItemWithTag:0]); // solo cello
+                REQUIRE([picker sendAction:picker.action to:picker.target]);
+                studio = studio_view(view);
+                REQUIRE(studio != nil);
+                NSString *snapshotPath = [bundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
+                NSData *snapshotBytes = snapshotPath ? [NSData dataWithContentsOfFile:snapshotPath] : nil;
+                REQUIRE(snapshotBytes != nil);
+                NSDictionary *snapshot = [NSJSONSerialization JSONObjectWithData:snapshotBytes options:0 error:nil];
+                NSArray *contact = snapshot[@"state"][@"model"][@"stageContacts"][@"bow"];
+                NSPoint bow = NSMakePoint(800, 267);
+                if (contact) {
+                    REQUIRE([contact isKindOfClass:NSArray.class] && contact.count == 2);
+                    bow = NSMakePoint([contact[0] doubleValue], [contact[1] doubleValue]);
+                }
+                const NSPoint grip = [studio convertPoint:bow toView:nil];
+                REQUIRE([view hitTest:grip] == studio);
+                Float64 sample_time = 0;
+                REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
+                [studio mouseDown:mouse(NSEventTypeLeftMouseDown, grip)];
+                NSPoint dragged = grip;
+                for (unsigned step = 1; step <= 3; ++step) {
+                    dragged = [studio convertPoint:NSMakePoint(bow.x + 12 * step, bow.y + 12 * step) toView:nil];
+                    [studio mouseDragged:mouse(NSEventTypeLeftMouseDragged, dragged)];
+                    const float peak = render_peak(unit, &sample_time, 12);
+                    REQUIRE(peak > 0.001f && peak < 1.0f);
+                }
+                [studio mouseUp:mouse(NSEventTypeLeftMouseUp, dragged)];
+                (void)render_peak(unit, &sample_time, 750);
+                REQUIRE(render_peak(unit, &sample_time, 16) < 0.001f);
+                puts("Imported Cello bow sounded across three drag segments and released to silence");
             }
             window.contentView = nil;
             REQUIRE(AudioUnitUninitialize(unit) == noErr);

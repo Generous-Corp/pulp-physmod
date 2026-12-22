@@ -16,8 +16,40 @@
 #include <stdexcept>
 #include <string_view>
 
+@interface ModalStudioResourceAnchor : NSObject
+@end
+@implementation ModalStudioResourceAnchor
+@end
+
 namespace {
 using namespace pulp;
+
+template <typename Apply>
+void for_each_parameter(Apply&& apply) {
+    apply(examples::kModalHardness, @"hardness");
+    apply(examples::kModalStrikePosition, @"strikePoint");
+    apply(examples::kModalDecay, @"decay");
+    apply(examples::kModalMaterial, @"material");
+    apply(examples::kModalWidth, @"width");
+    apply(examples::kModalRoom, @"room");
+    apply(examples::kModalDistance, @"distance");
+    apply(examples::kModalTail, @"tail");
+    apply(examples::kModalTuningRatio, @"tuningRatio");
+    apply(examples::kModalBarDamping, @"barDamping");
+    apply(examples::kModalOvertoneTilt, @"overtoneTilt");
+    apply(examples::kModalDetune, @"detune");
+    apply(examples::kModalTubeLevel, @"tubeLevel");
+    apply(examples::kModalTubeTuning, @"tubeTuning");
+    apply(examples::kModalTubeDamping, @"tubeDamping");
+    apply(examples::kModalMalletMass, @"malletMass");
+    apply(examples::kModalContactTime, @"contactTime");
+    apply(examples::kModalDeadStroke, @"deadStroke");
+    apply(examples::kModalRollSpeed, @"rollSpeed");
+    apply(examples::kModalPitchBend, @"bend");
+    apply(examples::kModalModulation, @"modulation");
+    apply(examples::kModalLetRing, @"letRing");
+}
+
 
 class ModalEditor final : public examples::FixedDesignEditor {
 public:
@@ -31,12 +63,31 @@ public:
 
     bool attach(const format::NativeParent& parent) override {
         if (!supports_parent(parent.kind) || !parent.handle || view_) return false;
-        NSString* path = [NSBundle.mainBundle pathForResource:@"modal-studio" ofType:@"js"];
+        NSBundle* bundle = [NSBundle bundleForClass:ModalStudioResourceAnchor.class];
+        NSString* path = [bundle pathForResource:@"modal-studio" ofType:@"js"];
         if (!path) return false;
+        std::string initial_state;
+#ifdef PHYSMOD_MODAL_AU
+        NSString* seed = [bundle pathForResource:@"modal-studio.snapshot" ofType:@"json"];
+        NSData* bytes = seed ? [NSData dataWithContentsOfFile:seed] : nil;
+        if (!bytes) return false;
+        NSDictionary* snapshot = [NSJSONSerialization JSONObjectWithData:bytes
+            options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary* values = snapshot[@"state"][@"model"][@"parameters"];
+        if (![values isKindOfClass:NSMutableDictionary.class]) return false;
+        for_each_parameter([&](state::ParamID id, NSString* key) {
+            const float value = params_.get_normalized(id);
+            previous_editor_values_[id] = value;
+            values[key] = @(value);
+        });
+        NSData* state = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+        if (!state.length) return false;
+        initial_state.assign(static_cast<const char*>(state.bytes), state.length);
+#endif
         auto token = std::make_shared<int>(0);
         std::string error;
         auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, {}, [this, weak = std::weak_ptr(token)](std::string_view json) {
+            path.fileSystemRepresentation, initial_state, [this, weak = std::weak_ptr(token)](std::string_view json) {
                 if (!weak.expired()) accept_strike(json);
             }, error);
         if (!next) {
@@ -74,32 +125,15 @@ private:
             NSNumber* value = values[key];
             if (![value isKindOfClass:NSNumber.class]) return;
             const float position = value.floatValue;
-            if (std::isfinite(position) && position >= 0 && position <= 1 &&
-                params_.get_normalized(id) != position)
-                params_.set_normalized(id, position);
+            if (!std::isfinite(position) || position < 0 || position > 1) return;
+#ifdef PHYSMOD_MODAL_AU
+            // Full snapshots also contain stale values for parameters automated by the host.
+            if (previous_editor_values_[id] == position) return;
+            previous_editor_values_[id] = position;
+#endif
+            if (params_.get_normalized(id) != position) params_.set_normalized(id, position);
         };
-        apply(examples::kModalHardness, @"hardness");
-        apply(examples::kModalStrikePosition, @"strikePoint");
-        apply(examples::kModalDecay, @"decay");
-        apply(examples::kModalMaterial, @"material");
-        apply(examples::kModalWidth, @"width");
-        apply(examples::kModalRoom, @"room");
-        apply(examples::kModalDistance, @"distance");
-        apply(examples::kModalTail, @"tail");
-        apply(examples::kModalTuningRatio, @"tuningRatio");
-        apply(examples::kModalBarDamping, @"barDamping");
-        apply(examples::kModalOvertoneTilt, @"overtoneTilt");
-        apply(examples::kModalDetune, @"detune");
-        apply(examples::kModalTubeLevel, @"tubeLevel");
-        apply(examples::kModalTubeTuning, @"tubeTuning");
-        apply(examples::kModalTubeDamping, @"tubeDamping");
-        apply(examples::kModalMalletMass, @"malletMass");
-        apply(examples::kModalContactTime, @"contactTime");
-        apply(examples::kModalDeadStroke, @"deadStroke");
-        apply(examples::kModalRollSpeed, @"rollSpeed");
-        apply(examples::kModalPitchBend, @"bend");
-        apply(examples::kModalModulation, @"modulation");
-        apply(examples::kModalLetRing, @"letRing");
+        for_each_parameter(apply);
         const bool stage_held = [model[@"pressedBar"] isKindOfClass:NSNumber.class];
         if (!stage_held) processor_.release_editor_bar();
         else {
@@ -123,6 +157,9 @@ private:
 
     examples::ModalInstrument& processor_;
     format::ParamPort& params_;
+#ifdef PHYSMOD_MODAL_AU
+    std::array<float, examples::kModalLetRing + 1> previous_editor_values_{};
+#endif
     NSView* view_ = nil;
     std::shared_ptr<int> lifetime_;
     std::uint64_t serial_ = 0;
@@ -433,3 +470,9 @@ int run_modal(int argc, char** argv) {
     app.set_config(config);
     return app.run_with_editor(false) ? 0 : 1;
 }
+
+#ifdef PHYSMOD_MODAL_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_modal_au() {
+    return std::make_unique<VellumModal>();
+}
+#endif

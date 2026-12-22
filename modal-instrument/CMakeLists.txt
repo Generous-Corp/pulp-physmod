@@ -45,27 +45,46 @@ if(PHYSMOD_MODAL_VELLUM_BUNDLE)
     endif()
     find_package(Vellum CONFIG REQUIRED)
     get_filename_component(modal_bundle "${PHYSMOD_MODAL_VELLUM_BUNDLE}" ABSOLUTE)
-    foreach(resource IN ITEMS "${modal_bundle}" "${modal_bundle}.images.json")
+    set(modal_resources "${modal_bundle}" "${modal_bundle}.images.json")
+    if(TARGET ModalInstrument_AU)
+        list(APPEND modal_resources "${modal_bundle}.snapshot.json")
+    endif()
+    foreach(resource IN LISTS modal_resources)
         if(NOT EXISTS "${resource}")
             message(FATAL_ERROR "Missing Modal Bars editor resource: ${resource}")
         endif()
     endforeach()
-    target_sources(ModalInstrument_Standalone PRIVATE vellum_editor.mm)
-    target_compile_definitions(ModalInstrument_Standalone PRIVATE PHYSMOD_MODAL_USE_VELLUM)
     set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    set_target_properties(ModalInstrument_Standalone PROPERTIES OBJCXX_STANDARD 20
-        BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
-    target_link_libraries(ModalInstrument_Standalone PRIVATE Vellum::ApplicationHost)
-    set(contents "$<TARGET_BUNDLE_DIR:ModalInstrument_Standalone>/Contents")
-    add_custom_command(TARGET ModalInstrument_Standalone POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}" "${contents}/Resources/modal-studio.js"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}.images.json" "${contents}/Resources/modal-studio.js.images.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
-            "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
-        VERBATIM)
-    set_property(TARGET ModalInstrument_Standalone APPEND PROPERTY LINK_DEPENDS
-        "${modal_bundle};${modal_bundle}.images.json")
+    set(modal_editor_targets ModalInstrument_Standalone)
+    if(TARGET ModalInstrument_AU)
+        list(APPEND modal_editor_targets ModalInstrument_AU)
+        target_compile_definitions(ModalInstrument_AU PRIVATE PHYSMOD_MODAL_AU=1)
+    endif()
+    foreach(target IN LISTS modal_editor_targets)
+        target_sources(${target} PRIVATE vellum_editor.mm)
+        target_compile_definitions(${target} PRIVATE PHYSMOD_MODAL_USE_VELLUM)
+        set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 20
+            BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path/../Frameworks")
+        target_link_libraries(${target} PRIVATE Vellum::ApplicationHost)
+        set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
+        set(snapshot_copy)
+        set(editor_resources "${modal_bundle};${modal_bundle}.images.json")
+        if(target STREQUAL ModalInstrument_AU)
+            set(snapshot_copy COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${modal_bundle}.snapshot.json" "${contents}/Resources/modal-studio.snapshot.json")
+            list(APPEND editor_resources "${modal_bundle}.snapshot.json")
+        endif()
+        add_custom_command(TARGET ${target} PRE_LINK
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}" "${contents}/Resources/modal-studio.js"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}.images.json" "${contents}/Resources/modal-studio.js.images.json"
+            ${snapshot_copy}
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
+                "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
+            VERBATIM)
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+            "${editor_resources}")
+    endforeach()
 endif()

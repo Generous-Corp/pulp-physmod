@@ -59,10 +59,24 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path, *,
     return result
 
 
+PERCUSSION_AU_EDITOR_MODES = {
+    "PreparedPiano": "--prepared-piano",
+    "ModalInstrument": "--modal",
+    "PulpKit": "--kit",
+}
+
+
 def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
-    name = "bowed-string-au-editor"
+    mode = "--catalog" if (component / "Contents/Resources/physical-studio-violin.js").is_file() else None
+    return au_editor_gate("bowed-string-au-editor", component, mode)
+
+
+def au_editor_gate(name: str, component: pathlib.Path, mode: str | None) -> dict[str, Any]:
     source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au_editor.m")
     component = component.resolve()
+    if not component.is_dir():
+        return {"name": name, "status": "fail", "stdout": "",
+                "stderr": f"Missing AU bundle: {component}"}
     with tempfile.TemporaryDirectory(prefix="physmod-au-editor.") as directory:
         probe = pathlib.Path(directory) / "probe"
         compiled = run_gate(name, ["xcrun", "clang", "-fobjc-arc", str(source),
@@ -73,10 +87,16 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
             return compiled
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_"))}
+        env["PULP_AUDIO_DEVICE"] = "null"
         command = [str(probe), str(component)]
-        if (component / "Contents/Resources/physical-studio-violin.js").is_file():
-            command.append("--catalog")
-        return run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
+        if mode:
+            command.append(mode)
+        before = payload_manifest(component, omit_finder_metadata=True)
+        result = run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
+        if before != payload_manifest(component, omit_finder_metadata=True):
+            result.update(status="fail", reason="AU bundle changed during verification")
+        result["bundle_manifest"] = before
+        return result
 
 
 def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
@@ -527,6 +547,8 @@ def main() -> int:
         gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
     if args.verify_standalone and not args.standalone_only:
         gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
+        for name, mode in PERCUSSION_AU_EDITOR_MODES.items():
+            gates.append(au_editor_gate(f"au-editor-{name}", build / "AU" / f"{name}.component", mode))
         gates.extend(wind_clap_editor_gates(build, imported_editors(build)))
     if args.design_file:
         gates.append(run_design_import(args, root, build))

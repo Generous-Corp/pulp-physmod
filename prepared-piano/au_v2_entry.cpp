@@ -5,4 +5,9 @@
 #include "prepared_piano.hpp"
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
+#ifdef PHYSMOD_PREPARED_PIANO_AU
+std::unique_ptr<pulp::format::Processor> create_vellum_prepared_piano_au();
+PULP_AU_INSTRUMENT(PreparedPianoAU, create_vellum_prepared_piano_au)
+#else
 PULP_AU_INSTRUMENT(PreparedPianoAU, pulp::examples::create_prepared_piano)
+#endif
