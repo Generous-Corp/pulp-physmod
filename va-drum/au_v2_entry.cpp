@@ -5,4 +5,9 @@
 #include "va_drum.hpp"
 #include <pulp/format/au_v2_instrument_entry.hpp>
 
+#ifdef PHYSMOD_VA_DRUM_VELLUM
+std::unique_ptr<pulp::format::Processor> create_vellum_va_drum();
+PULP_AU_INSTRUMENT(VaDrumAU, create_vellum_va_drum)
+#else
 PULP_AU_INSTRUMENT(VaDrumAU, pulp::examples::create_va_drum)
+#endif

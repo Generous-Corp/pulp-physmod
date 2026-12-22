@@ -129,6 +129,8 @@ def main():
     wind_aus = wind_au_names(build)
     if signing and ('Woodwind' not in editors or set(wind_aus) != {'Trumpet', 'Woodwind'}):
         raise ValueError('The signed Physical Studio release requires native Trumpet and Woodwind AU coverage')
+    if signing and 'VaDrum' not in editors:
+        raise ValueError('The signed Physical Studio release requires the native VaDrum editor')
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
     expected.update(('AU', name) for name in wind_aus)

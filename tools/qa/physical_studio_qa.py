@@ -64,6 +64,7 @@ PERCUSSION_AU_EDITOR_MODES = {
     "ModalInstrument": "--modal",
     "PulpKit": "--kit",
     "Gong": "--gong",
+    "VaDrum": "--va-drum",
 }
 
 
@@ -340,7 +341,16 @@ def woodwind_configured(build):
 
 
 def imported_editors(build):
-    return {**IMPORTED_EDITORS, **({"Woodwind": ("woodwind", "flute.js")} if woodwind_configured(build) else {})}
+    editors = dict(IMPORTED_EDITORS)
+    if woodwind_configured(build):
+        editors["Woodwind"] = ("woodwind", "flute.js")
+    cache = build / "CMakeCache.txt"
+    if cache.is_file() and any(
+        line.startswith("PHYSMOD_VA_DRUM_VELLUM_BUNDLE:") and bool(line.partition("=")[2])
+        for line in cache.read_text().splitlines()
+    ):
+        editors["VaDrum"] = ("va-drum", "va-drum-studio.js")
+    return editors
 
 
 def payload_manifest(root, *, omit_finder_metadata=False):

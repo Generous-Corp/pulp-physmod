@@ -1,7 +1,7 @@
 // Verify the Cocoa editor of an exact AU bundle without installing it.
 // clang -fobjc-arc tools/qa/verify_bowed_au_editor.m -framework Cocoa \
 //   -framework AudioUnit -framework AudioToolbox -o build/verify-bowed-au-editor
-// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--wind-catalog|--modal|--prepared-piano|--kit|--gong]
+// build/verify-bowed-au-editor /absolute/path/to/BowedString.component [--catalog|--wind-catalog|--modal|--prepared-piano|--kit|--gong|--va-drum]
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 #import <AudioUnit/AUCocoaUIView.h>
@@ -63,12 +63,13 @@ int main(int argc, char **argv) {
         const BOOL piano = argc == 3 && strcmp(argv[2], "--prepared-piano") == 0;
         const BOOL kit = argc == 3 && strcmp(argv[2], "--kit") == 0;
         const BOOL gong = argc == 3 && strcmp(argv[2], "--gong") == 0;
-        const BOOL percussion = modal || piano || kit || gong;
+        const BOOL vaDrum = argc == 3 && strcmp(argv[2], "--va-drum") == 0;
+        const BOOL percussion = modal || piano || kit || gong || vaDrum;
         const BOOL normalized = modal || gong;
         const BOOL wind = argc == 3 && strcmp(argv[2], "--wind-catalog") == 0;
         REQUIRE(argc == 2 || verify_catalog || percussion || wind);
-        NSString *expectedSubtype = modal ? @"PMod" : piano ? @"PPrP" : kit ? @"PKit" : gong ? @"PGng" : @"PBoS";
-        AudioUnitParameterID parameter = modal ? 3 : piano ? 19 : kit ? 2 : gong ? 5 : wind ? 1 : 4;
+        NSString *expectedSubtype = modal ? @"PMod" : piano ? @"PPrP" : kit ? @"PKit" : gong ? @"PGng" : vaDrum ? @"PVaD" : @"PBoS";
+        AudioUnitParameterID parameter = modal ? 3 : piano ? 19 : kit ? 2 : gong ? 5 : vaDrum ? 0 : wind ? 1 : 4;
         const CGFloat x = piano ? 489 : gong ? 289 : 89;
         const CGFloat y = piano || wind ? 570 : percussion ? 577 : 567;
         [NSApplication sharedApplication];
@@ -164,7 +165,8 @@ int main(int argc, char **argv) {
                 Float64 sample_time = 0;
                 REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
                 const NSPoint strike_point = modal ? NSMakePoint(289, 106) :
-                    piano ? NSMakePoint(430, 162.4) : gong ? NSMakePoint(537, 310) : NSMakePoint(677, 368);
+                    piano ? NSMakePoint(430, 162.4) : gong ? NSMakePoint(537, 310) :
+                    vaDrum ? NSMakePoint(640, 278) : NSMakePoint(677, 368);
                 const NSPoint strike = [studio convertPoint:strike_point toView:nil];
                 REQUIRE([view hitTest:strike] == studio);
                 [studio mouseDown:mouse(NSEventTypeLeftMouseDown, strike)];
