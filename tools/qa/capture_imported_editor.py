@@ -217,6 +217,67 @@ PERCUSSION_OVERLAYS.update({name.lower(): "Pro " + name for name in ("Gong", "Dr
 PERCUSSION_OVERLAYS["pinned"] = "Easy with pinned Shimmer"
 
 
+VA_DRUM_PLANS = {
+    "easy": [text("VaDrum")],
+    "drum-centre": percussion_hit(386, 188, "Analog drum · centre hit"),
+    "drum-rim": percussion_hit(482, 188, "Analog drum · edge hit"),
+    "circuit": [PRO, text("Pulse Width"), text("Attack Gate"), text("Pitch Sigh")],
+    "pinned": [PRO, click('[data-studio-pin="Pulse Width"]'), EASY, text("Pulse Width")],
+}
+
+
+def stage_va_drum(html):
+    """Derive a single-instrument browser source from the authored percussion stage."""
+    def replace_once(old, new):
+        nonlocal html
+        if html.count(old) != 1:
+            raise ValueError(f"Expected one VaDrum source target: {old[:80]}")
+        html = html.replace(old, new, 1)
+
+    static = re.search(
+        r'(?s)(<!-- GONG FRAME \+ DRUM \(static art\) -->.*?hint-placeholder-val="\{\{false\}\}">)'
+        r'\s*<g>.*?(<g filter="url\(#drop\)">\s*<line x1="560".*?)'
+        r'\s*<g transform="rotate\(-24 210 352\)".*?</sc-if>', html)
+    if not static:
+        raise ValueError("Could not isolate the original percussion drum artwork")
+    replace_once(static[0], f'{static[1]}<g transform="translate(-254 -56)">{static[2]}</g></sc-if>')
+    swing = re.search(r'(?s)<!-- the gong swings as its own layer.*?</sc-if>', html)
+    if not swing:
+        raise ValueError("Could not identify the original gong artwork")
+    replace_once(swing[0], "")
+    motion = re.search(r'(?s)<g clip-path="url\(#gongclip\)">.*?</g>\s*'
+                       r'<g clip-path="url\(#headclip\)">(.*?)</g>', html)
+    if not motion:
+        raise ValueError("Could not isolate the original drum motion")
+    replace_once(motion[0], '<g transform="translate(-254 -56)" clip-path="url(#drumclip)">'
+                 + motion[1] + '</g>')
+    replace_once('<clipPath id="gongclip"><circle cx="300" cy="215" r="150"></circle></clipPath>',
+                 '<clipPath id="drumclip"><ellipse cx="640" cy="244" rx="112" ry="34"></ellipse></clipPath>')
+    replace_once('opacity="{{v.headGlow}}"', 'id="drum-glow" opacity="{{v.headGlow}}"')
+    replace_once('data-vellum-id="cello-stage"', 'data-vellum-id="percussion-stage"')
+    down = re.search(r"(?m)^    if \(K === 'perc'\) \{ const dg = .*?$", html)
+    if not down:
+        raise ValueError("Could not find the percussion pointer handler")
+    replace_once(down[0], """    if (K === 'perc') { const x = p.x + 254, y = p.y + 56;
+      if (Math.hypot((x - 640) / 114, (y - 244) / 36) < 1) this.strikeDrum(x, y); }""")
+    note = re.search(r"(?m)^    if \(K === 'perc'\) \{ if \(m < 50\).*?$", html)
+    if not note:
+        raise ValueError("Could not find the percussion keyboard handler")
+    replace_once(note[0], "    if (K === 'perc') this.strikeDrum(640, 244, hz(m));")
+    profile = re.search(r"(?ms)^  perc: \{ viz: 'perc'.*?(?=^\};)", html)
+    if not profile:
+        raise ValueError("Could not find the percussion profile")
+    replace_once(profile[0], """  perc: { viz: 'perc', name: 'VaDrum', family: 'Percussion', tint: '#F08A6E',
+    preset: 'Analog Bass Drum', hint: 'Tap the drum head to strike.', idle: 'Play the keyboard for pitched strikes.',
+    range: [24, 84], controls: [{ l: 'Tune', t: '50%', v: 0.5 }, { l: 'Decay', t: '50%', v: 0.5 },
+      { l: 'Tone', t: '50%', v: 0.5 }, { l: 'Level', t: '80%', v: 0.8 }],
+    articLabel: 'Accent', artic: ['Soft', 'Medium', 'Hard'], ai: 1,
+    pro: [{ n: 'Circuit', p: [['Pulse Width', 0.090909, '1.00 ms'],
+      ['Attack Gate', 0.27, '5.4 ms'], ['Pitch Sigh', 1, 'On']] }] }
+""")
+    return html
+
+
 def stage_kit(html, artwork):
     html = html.replace('data-vellum-id="cello-', 'data-vellum-id="kit-')
     changes = (
@@ -911,13 +972,13 @@ def select_source_profile(args):
         "reed": ("trumpet", "trumpet_plate", "woodwind_plate"),
         "piano": ("prepared_piano",),
         "modal": ("modal",),
-        "perc": ("percussion",),
+        "perc": ("percussion", "va_drum"),
         "kit": ("kit",),
     }
     requested = next((flag for flags in wrapper_profiles.values() for flag in flags
                       if getattr(args, flag)), None)
     if not source.profiles:
-        if requested in {"prepared_piano", "modal", "percussion", "kit"}:
+        if requested in {"prepared_piano", "modal", "percussion", "va_drum", "kit"}:
             raise ValueError(f"Expected an Instrument wrapper for --{requested.replace('_', '-')}")
         return None
 
@@ -945,6 +1006,7 @@ def main():
                          help="capture the authored PreparedPiano.dc.html wrapper")
     variant.add_argument("--modal", action="store_true", help="capture the authored Modal.dc.html wrapper")
     variant.add_argument("--percussion", action="store_true")
+    variant.add_argument("--va-drum", action="store_true", help="capture the drum-only variant of Percussion.dc.html")
     variant.add_argument("--kit", action="store_true", help="capture the authored KitPMS.dc.html wrapper")
     parser.add_argument("--pulp", type=Path, help="Pulp executable for strict Vellum project imports")
     parser.add_argument("--binding-overlays", type=Path, help="verified overlays from the editor bundle builder")
@@ -960,6 +1022,8 @@ def main():
             parser.error("--bundle requires --pulp and discovers its own binding overlays")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*\.js", args.bundle):
             parser.error("--bundle must be a JavaScript filename such as physical-studio.js")
+        if args.va_drum:
+            parser.error("VaDrum capture does not yet have a native binding overlay builder")
         build_verified_bundle(args)
     else:
         if bool(args.pulp) != bool(args.binding_overlays):
@@ -1041,6 +1105,8 @@ def capture(args, output, overlays):
             if html.count(old) != 1:
                 raise ValueError(f"Expected one Modal Bars annotation target: {old}")
             html = html.replace(old, new, 1)
+    elif args.va_drum:
+        html = stage_va_drum(html)
     elif args.percussion:
         html = html.replace('data-vellum-id="cello-', 'data-vellum-id="percussion-')
         # The original drum overlay references a clip defined on another SVG.
@@ -1082,6 +1148,10 @@ def capture(args, output, overlays):
         plans, overlay_states = PIANO_PLANS, PIANO_OVERLAY_STATES
     elif args.modal:
         plans, overlay_states = MODAL_PLANS, MODAL_OVERLAY_STATES
+    elif args.va_drum:
+        plans = VA_DRUM_PLANS
+        overlay_states = {name: "Easy" for name in plans}
+        overlay_states.update(circuit="Pro Circuit", pinned="Easy with pinned Pulse Width")
     elif args.percussion:
         plans, overlay_states = PERCUSSION_PLANS, PERCUSSION_OVERLAYS
     elif args.kit:
