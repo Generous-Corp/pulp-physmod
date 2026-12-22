@@ -14,16 +14,17 @@ const piano = arguments_.at(0) === '--prepared-piano';
 const modal = arguments_.at(0) === '--modal';
 const kit = arguments_.at(0) === '--kit';
 const percussion = arguments_.at(0) === '--percussion';
-if (trumpet || piano || modal || kit || percussion) arguments_.shift();
+const vaDrum = arguments_.at(0) === '--va-drum';
+if (trumpet || piano || modal || kit || percussion || vaDrum) arguments_.shift();
 const [vellum, easyProject, proProject, outputPath, ...extraProProjects] = arguments_;
-const validCounts = percussion || kit ? [8] : trumpet ? [8] : modal ? [8] : [4, 7, 8];
+const validCounts = vaDrum ? [5] : percussion || kit ? [8] : trumpet ? [8] : modal ? [8] : [4, 7, 8];
 if (!validCounts.includes(arguments_.length)) {
-    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion] VELLUM_CHECKOUT_OR_INSTALLED_SDK_ROOT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
+    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion|--va-drum] VELLUM_CHECKOUT_OR_INSTALLED_SDK_ROOT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
     process.exit(2);
 }
 
 const output = resolve(outputPath);
-const entry = fileURLToPath(new URL(percussion ? '../../gong/ui/physical_studio.jsx' : kit ? '../../pulp-kit/ui/physical_studio.jsx' : trumpet ? '../../trumpet/ui/physical_studio.jsx'
+const entry = fileURLToPath(new URL(percussion || vaDrum ? '../../gong/ui/physical_studio.jsx' : kit ? '../../pulp-kit/ui/physical_studio.jsx' : trumpet ? '../../trumpet/ui/physical_studio.jsx'
     : piano ? '../../prepared-piano/ui/physical_studio.jsx'
         : modal ? '../../modal-instrument/ui/physical_studio.jsx'
             : '../../bowed-string/ui/physical_studio.jsx', import.meta.url));
@@ -59,15 +60,16 @@ if (trumpet && !woodwind && easy.trumpetGeometry) {
     }[instrument] ?? 3;
     assert.equal(valves.length, expected, `${instrument} needs ${expected} valve or rotor targets`);
 }
-const groups = percussion ? ['Gong', 'Drum', 'Beater', 'Space'] : kit ? ['Kick', 'Snare', 'Toms', 'Cymbals'] : trumpet
+const groups = vaDrum ? ['Circuit'] : percussion ? ['Gong', 'Drum', 'Beater', 'Space'] : kit ? ['Kick', 'Snare', 'Toms', 'Cymbals'] : trumpet
     ? woodwind ? ['Breath', 'Resonance', 'Performance', 'Space'] : ['Breath', 'Tube', 'Mute', 'Space']
     : piano ? ['Hammer', 'Preparations', 'Strings', 'Space']
         : modal ? ['Mallet', 'Bars', 'Resonators', 'Space'] : ['Bow', 'Strings', 'Body', 'Space'];
 const proDocs = Object.fromEntries(await Promise.all(
-    [proProject, ...extraProProjects.slice(0, 3)].map(async (project, index) =>
+    [proProject, ...extraProProjects.slice(0, groups.length - 1)].map(async (project, index) =>
         [groups[index], await document(project)]),
 ));
-const pinned = extraProProjects[3] ? await document(extraProProjects[3]) : null;
+const pinnedProject = extraProProjects[groups.length - 1];
+const pinned = pinnedProject ? await document(pinnedProject) : null;
 if (woodwind) {
     // The keyboard and knobs reference paint servers owned by the stage SVG.
     // Gesture coverage by itself also passes when those fills disappear.
@@ -213,9 +215,9 @@ function verifyEditor(runtime, overlays) {
     assert.equal(back.length, 1);
     const [field, first, second] = trumpet ? ['Room', 0.65, 0.08]
         : piano ? ['hammer', 0.82, 0.21] : modal ? ['malletMass', 0.76, 0.24]
-        : kit ? ['kick', 0.75, 0.38] : percussion ? ['bloom', 0.82, 0.22] : ['wood', 0.72, 0.22];
+        : vaDrum ? ['decay', 0.26, 0.76] : kit ? ['kick', 0.75, 0.38] : percussion ? ['bloom', 0.82, 0.22] : ['wood', 0.72, 0.22];
     const readPreset = () => (trumpet ? model().proValues
-        : modal || kit || percussion ? model().parameters : model())[field];
+        : modal || kit || percussion || vaDrum ? model().parameters : model())[field];
     const original = model();
     const originalLabel = JSON.stringify(targets[0]);
     act(targets[1].id, 'press', null);
@@ -226,6 +228,61 @@ function verifyEditor(runtime, overlays) {
     for (let i = 0; i < 2; i++) act(back[0].id, 'press', null);
     assert.deepEqual(model(), { ...original, sound: 0, originalSound: null });
     assert.equal(JSON.stringify(preset('nextSound')[0]), originalLabel);
+    if (vaDrum) {
+        const target = 'main/browser-svg-anchor-percussion-stage:hit-region';
+        const findStage = (node, x = 0, y = 0) => {
+            const { x: localX = 0, y: localY = 0, width, height } = node.properties.layout ?? {};
+            x += localX;
+            y += localY;
+            if (node.id === 'main/percussion-stage') return { x, y, width, height };
+            for (const child of node.children) {
+                const stage = findStage(child, x, y);
+                if (stage) return stage;
+            }
+        };
+        const stage = findStage(easy.root);
+        assert.ok(stage, 'Missing VaDrum stage');
+        const scale = Math.min(stage.width / 772, stage.height / 400);
+        const x = stage.x + stage.width / 2;
+        const y = stage.y + stage.height / 2 - 12 * scale;
+        const initial = model().strike;
+        act(target, 'press', { x: x - 250 * scale, y });
+        assert.deepEqual(model().strike, initial);
+        act(target, 'press', { x, y });
+        assert.equal(model().strike.pad, 'drum');
+        assert.equal(model().strike.zone, 'centre');
+        act(target, 'release', {});
+        act(target, 'press', { x: x + 96 * scale, y });
+        assert.equal(model().strike.zone, 'edge');
+        act(target, 'release', {});
+        const root = rendered.tree.id;
+        act(root, 'keyDown', { key: 'a' });
+        assert.equal(model().strike.note, 48);
+        act(root, 'keyUp', { key: 'a' });
+        assert.deepEqual(model().held, {});
+        for (const field of ['tune', 'decay', 'tone', 'level']) {
+            const dial = nodes(rendered.tree).find(node => node.events?.press === 'named:dialPress:' + field);
+            assert.ok(dial, 'Missing VaDrum dial for ' + field);
+            const before = model().parameters[field];
+            act(dial.id, 'press', {});
+            act(dial.id, 'drag', { deltaY: -20 });
+            act(dial.id, 'release', {});
+            assert.equal(model().parameters[field], before + 0.1);
+        }
+        act('main/studio-pro', 'press', {});
+        audit('Pro Circuit', proDocs.Circuit);
+        const pin = nodes(rendered.tree).find(node => node.events?.press === 'named:togglePin:Pulse Width');
+        assert.ok(pin, 'Missing Pulse Width pin');
+        act(pin.id, 'press', {});
+        act('main/studio-easy', 'press', {});
+        audit('Easy with pinned Pulse Width', pinned);
+        const pinnedDial = 'main/parameter-Circuit-Pulse-Width';
+        act(pinnedDial, 'press', {});
+        act(pinnedDial, 'drag', { deltaY: -60 });
+        act(pinnedDial, 'release', {});
+        assert.ok(model().proValues['Pulse Width'] > 0.3);
+        return coverage;
+    }
     if (percussion) {
         const target = 'main/browser-svg-anchor-percussion-stage:hit-region';
         const control = action => {
@@ -1024,7 +1081,7 @@ try {
         await writeFile(output + '.binding-overlays.json', JSON.stringify(overlays, null, 2) + '\n');
     }
     let seed = snapshot;
-    if (piano || (!percussion && !kit && !trumpet && !modal)) {
+    if (piano || (!percussion && !kit && !trumpet && !modal && !vaDrum)) {
         const { protocol, state } = JSON.parse(snapshot);
         seed = JSON.stringify({
             protocol,

@@ -275,6 +275,10 @@ def stage_va_drum(html):
     pro: [{ n: 'Circuit', p: [['Pulse Width', 0.090909, '1.00 ms'],
       ['Attack Gate', 0.27, '5.4 ms'], ['Pitch Sigh', 1, 'On']] }] }
 """)
+    controls_override = re.search(r"(?m)^Object.assign\(PROFILES.perc, \{ controls: .*?\n", html)
+    if not controls_override:
+        raise ValueError("Could not find the percussion control override")
+    replace_once(controls_override[0], "Object.assign(PROFILES.perc, {\n")
     return html
 
 
@@ -1022,8 +1026,6 @@ def main():
             parser.error("--bundle requires --pulp and discovers its own binding overlays")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*\.js", args.bundle):
             parser.error("--bundle must be a JavaScript filename such as physical-studio.js")
-        if args.va_drum:
-            parser.error("VaDrum capture does not yet have a native binding overlay builder")
         build_verified_bundle(args)
     else:
         if bool(args.pulp) != bool(args.binding_overlays):
@@ -1047,6 +1049,8 @@ def build_verified_bundle(args):
             variant, groups = "--modal", ("mallet", "bars", "resonators", "space")
         elif args.kit:
             variant, groups = "--kit", ("pro", "pro-snare", "pro-toms", "pro-cymbals")
+        elif args.va_drum:
+            variant, groups = "--va-drum", ("circuit",)
         elif args.percussion:
             variant, groups = "--percussion", ("gong", "drum", "beater", "space")
         else:

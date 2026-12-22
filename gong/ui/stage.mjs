@@ -4,7 +4,7 @@ export function strikePercussion(model, pad, radius, note = null) {
         pad, radius, note, zone: radius > 0.6 ? 'edge' : 'centre' } };
 }
 
-export function bindPercussionStage({ stage, viewBox, bind, action }) {
+export function bindPercussionStage({ stage, viewBox, bind, action, drumOnly = false }) {
     const [left, top, width, height] = viewBox;
     const scale = Math.min(stage.width / width, stage.height / height);
     const ox = stage.x + (stage.width - width * scale) / 2;
@@ -14,6 +14,11 @@ export function bindPercussionStage({ stage, viewBox, bind, action }) {
         const x = left + (event.x - ox) / scale;
         const y = top + (event.y - oy) / scale;
         const contact = { x: event.x, y: event.y };
+        if (drumOnly) {
+            if (Math.hypot((x - 386) / 114, (y - 188) / 36) >= 1) return model;
+            return strikePercussion({ ...model, contact }, 'drum',
+                Math.min(1, Math.hypot((x - 386) / 112, (y - 188) / 34)), 36);
+        }
         const radius = Math.hypot(x - 300, y - 215) / 150;
         if (radius < 1) return strikePercussion({ ...model, contact }, 'gong', radius);
         if (Math.hypot((x - 640) / 114, (y - 244) / 36) < 1 ||

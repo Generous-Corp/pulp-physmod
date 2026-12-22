@@ -7,8 +7,12 @@ import { bindPercussionStage, strikePercussion } from '../gong/ui/stage.mjs';
 
 const actions = {};
 const groups = importedDesign.studioProGroups;
-const percussion = Object.hasOwn(groups, "Gong");
-const presets = presetStrip(actions, percussion ? [
+const drumOnly = Object.hasOwn(groups, 'Circuit');
+const percussion = drumOnly || Object.hasOwn(groups, 'Gong');
+const presets = presetStrip(actions, drumOnly ? [
+    { name: 'Short Kick', values: { tune: 0.56, decay: 0.26, tone: 0.62 } },
+    { name: 'Deep Kick', values: { tune: 0.38, decay: 0.76, tone: 0.35 } },
+] : percussion ? [
     { name: 'Deep · Bloom', values: { beater: 0.25, bloom: 0.82, size: 0.78 } },
     { name: 'Bright · Tight', values: { beater: 0.82, bloom: 0.22, size: 0.32 } },
 ] : [
@@ -25,13 +29,18 @@ const bindingsByDocument = new Map();
 const wheelFields = { 'Pitch bend wheel': 'bend', 'Modulation wheel': 'modulation', 'Hi-hat pedal': 'pedal', 'Damping pedal': 'pedal' };
 const wheelsByDocument = new Map();
 const keys = 'awsedftgyhujkolp;';
-const keyboardBase = percussion ? 48 : 24;
+const keyboardBase = drumOnly ? 36 : percussion ? 48 : 24;
 const keyboardNote = node => {
     const match = /^main\/browser-svg-anchor-performance-keyboard:\d+_note-(\d+)(?::shape)?$/.exec(node.id);
     return match ? Number(match[1]) : null;
 };
 
-const dials = percussion ? [
+const dials = drumOnly ? [
+    { field: 'tune', initial: 0.5, sourceText: '50%', label: 'Tune' },
+    { field: 'decay', initial: 0.5, sourceText: '50%', label: 'Decay' },
+    { field: 'tone', initial: 0.5, sourceText: '50%', label: 'Tone' },
+    { field: 'level', initial: 0.8, sourceText: '80%', label: 'Level' },
+] : percussion ? [
     { field: 'beater', initial: 0.5, sourceText: 'Medium', label: 'Beater' },
     { field: 'strikePoint', initial: 0.5, sourceText: 'Middle', label: 'Strike Point' },
     { field: 'bloom', initial: 0.58, sourceText: '58%', label: 'Bloom' },
@@ -45,7 +54,7 @@ const dials = percussion ? [
     { field: 'room', initial: 0.45, sourceText: 'Live Room', label: 'Room' },
 ];
 const initialStick = percussion ? 'Medium' : 'Sticks';
-const sticks = percussion ? ['Soft', 'Medium', 'Hard', 'Choke'] : ['Sticks', 'Brushes', 'Rods', 'Mallets'];
+const sticks = drumOnly ? ['Soft', 'Medium', 'Hard'] : percussion ? ['Soft', 'Medium', 'Hard', 'Choke'] : ['Sticks', 'Brushes', 'Rods', 'Mallets'];
 function stickButton(node) {
     if (node.properties.attributes?.class !== 'seg') return;
     return [...walk(node)].find(child => sticks.includes(child.text))?.text;
@@ -55,7 +64,7 @@ const dialPoint = (angle, radius) => {
     return `${28 + radius * Math.cos(radians)} ${28 + radius * Math.sin(radians)}`;
 };
 const rangeLabel = 'Keyboard range map: click to move the keyboard';
-const lowestNote = percussion ? 36 : 35, highestNote = percussion ? 96 : 59;
+const lowestNote = drumOnly ? 24 : percussion ? 36 : 35, highestNote = drumOnly ? 84 : percussion ? 96 : 59;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const goTo = (model, base) => {
     base = clamp(base, 24, 60);
@@ -75,7 +84,7 @@ const gm = { 35:'kick', 36:'kick', 37:'snare', 38:'snare', 40:'snare', 41:'floor
 function playKey(model, source, note) {
     if (model.held[source] !== undefined) return model;
     if (percussion) return strikePercussion({ ...model, held: { ...model.held, [source]: note } },
-        note < 50 ? 'drum' : 'gong', note < 50 ? 0 : 0.4, note);
+        drumOnly || note < 50 ? 'drum' : 'gong', drumOnly || note < 50 ? 0 : 0.4, note);
     const pads = importedDesign.kitGeometry.pads;
     const pad = gm[note] ?? pads[note % pads.length].id;
     const radius = note === 53 ? 0.1 : note === 46 ? 0.9 : 0.3;
@@ -141,7 +150,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
         const active = (model.contact || notes.size) && model.strike?.pad === pad[1];
         return { ...node, compositing: { ...node.compositing, opacity: active ? 0.28 : 0 } };
     }
-    if (node.text?.startsWith('Low keys play') && model.strike) {
+    if ((node.text?.startsWith('Low keys play') || (drumOnly && node.text?.startsWith('Play the keyboard'))) && model.strike) {
         const { pad, zone, radius } = model.strike;
         const text = pad === 'drum' ? 'Analog drum · ' + zone + ' hit' :
             'Gong · struck at r ' + radius.toFixed(2) + (zone === 'edge' ? ' (bright, shimmering)' : ' (deep)');
@@ -264,7 +273,7 @@ function configure(document, state) {
         if (node.id === (percussion ? 'main/percussion-stage' : 'main/kit-stage')) {
             const viewBox = props.attributes.viewBox.split(/\s+/).map(Number);
             const stage = { x: parentX + x, y: parentY + y, width, height };
-            if (percussion) bindPercussionStage({ stage, viewBox, bind, action: 'strikePercussion:' + state });
+            if (percussion) bindPercussionStage({ stage, viewBox, bind, drumOnly, action: 'strikePercussion:' + state });
             else bindKitStage({ stage, viewBox, geometry: importedDesign.kitGeometry, bind, action: 'strikeKit:' + state });
         }
         for (const child of node.children) visit(child, parentX + x, parentY + y);
@@ -276,7 +285,11 @@ function configure(document, state) {
 
 for (const [state, document] of Object.entries(documents)) configure(document, state);
 
-const pro = buildProStudio(groups, importedDesign, pinned, actions, percussion ? {
+const pro = buildProStudio(groups, importedDesign, pinned, actions, drumOnly ? {
+    pinTemplateName: 'Pulse Width',
+    pinTemplateId: 'main/parameter-Circuit-Pulse-Width',
+    pinTemplateValue: '1.00 ms',
+} : percussion ? {
     pinTemplateName: 'Shimmer',
     pinTemplateId: 'main/parameter-Gong-Shimmer',
     pinTemplateValue: '55%',
@@ -288,7 +301,7 @@ const pro = buildProStudio(groups, importedDesign, pinned, actions, percussion ?
 });
 
 mount(createApp({
-    initialState: { mode: 'easy', proGroup: percussion ? 'Gong' : 'Kick', pins: [], proValues: {}, dragging: null, base: keyboardBase, held: {}, stick: initialStick, dial: null,
+    initialState: { mode: 'easy', proGroup: drumOnly ? 'Circuit' : percussion ? 'Gong' : 'Kick', pins: [], proValues: {}, dragging: null, base: keyboardBase, held: {}, stick: initialStick, dial: null,
         parameters: { ...Object.fromEntries(dials.map(d => [d.field, d.initial])), pedal: percussion ? 0 : 0.9, bend: 0.5, modulation: 0 },
         strike: null, contact: null },
     actions,
