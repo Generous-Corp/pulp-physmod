@@ -20,6 +20,32 @@ static NSPopUpButton *instrument_picker(NSView *view) {
     return nil;
 }
 
+static float render_peak(AudioUnit unit, Float64 *sample_time, unsigned blocks) {
+    enum { frames = 512 };
+    float left[frames], right[frames];
+    struct {
+        UInt32 count;
+        AudioBuffer buffers[2];
+    } output = {2, {{1, sizeof(left), left}, {1, sizeof(right), right}}};
+    float peak = 0;
+    for (unsigned block = 0; block < blocks; ++block) {
+        AudioTimeStamp time = {.mSampleTime = *sample_time, .mFlags = kAudioTimeStampSampleTimeValid};
+        AudioUnitRenderActionFlags flags = 0;
+        output.buffers[0].mDataByteSize = sizeof(left);
+        output.buffers[1].mDataByteSize = sizeof(right);
+        REQUIRE(AudioUnitRender(unit, &flags, &time, 0, frames, (AudioBufferList *)&output) == noErr);
+        const float *channels[] = {output.buffers[0].mData, output.buffers[1].mData};
+        for (unsigned channel = 0; channel < 2; ++channel) {
+            for (unsigned i = 0; i < frames; ++i) {
+                REQUIRE(isfinite(channels[channel][i]));
+                peak = fmaxf(peak, fabsf(channels[channel][i]));
+            }
+        }
+        *sample_time += frames;
+    }
+    return peak;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         REQUIRE(argc == 2 || argc == 3);
@@ -66,6 +92,14 @@ int main(int argc, char **argv) {
         REQUIRE(strstr(factoryClass, "ContractViewFactory") != NULL);
         @autoreleasepool {
             if (modal || piano) {
+                AudioStreamBasicDescription format = {
+                    .mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+                    .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                    .mBytesPerPacket = sizeof(float), .mFramesPerPacket = 1,
+                    .mBytesPerFrame = sizeof(float), .mChannelsPerFrame = 2, .mBitsPerChannel = 32,
+                };
+                REQUIRE(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output,
+                    0, &format, sizeof(format)) == noErr);
                 REQUIRE(AudioUnitInitialize(unit) == noErr);
                 REQUIRE(AudioUnitSetParameter(unit, parameter, kAudioUnitScope_Global, 0,
                     modal ? 0.3f : 30.0f, 0) == noErr);
@@ -102,6 +136,17 @@ int main(int argc, char **argv) {
                 const float scale = modal ? 1.0f : 100.0f;
                 REQUIRE(fabsf(before - seed) < 0.001f * scale);
                 REQUIRE((after - before) / scale > 0.15f && (after - before) / scale < 0.3f);
+                Float64 sample_time = 0;
+                REQUIRE(render_peak(unit, &sample_time, 1) < 0.001f);
+                const NSPoint strike = [studio convertPoint:modal ? NSMakePoint(289, 106) :
+                    NSMakePoint(430, 162.4) toView:nil];
+                REQUIRE([view hitTest:strike] == studio);
+                [studio mouseDown:mouse(NSEventTypeLeftMouseDown, strike)];
+                [studio mouseUp:mouse(NSEventTypeLeftMouseUp, strike)];
+                const float peak = render_peak(unit, &sample_time, 8);
+                REQUIRE(peak > 0.01f && peak < 1.0f);
+                printf("Imported %s strike produced peak %.5f in an offline AU render\n",
+                    subtype.UTF8String, peak);
             } else {
                 REQUIRE(fabsf((after - before) - 20) < 0.1f);
             }
