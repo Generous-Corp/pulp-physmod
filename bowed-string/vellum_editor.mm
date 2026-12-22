@@ -44,7 +44,6 @@
         items_ = [NSMutableArray array];
         selectedTag_ = -1;
         self.bordered = YES;
-        self.bezeled = YES;
         self.bezelStyle = NSBezelStyleRounded;
         self.showsBorderOnlyWhileMouseInside = YES;
         self.alignment = NSTextAlignmentLeft;
