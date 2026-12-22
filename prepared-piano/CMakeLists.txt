@@ -62,7 +62,7 @@ if(PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE)
             BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path/../Frameworks")
         target_link_libraries(${target} PRIVATE Vellum::ApplicationHost)
         set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
-        add_custom_command(TARGET ${target} POST_BUILD
+        add_custom_command(TARGET ${target} PRE_LINK
             COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${piano_bundle}" "${contents}/Resources/prepared-studio.js"

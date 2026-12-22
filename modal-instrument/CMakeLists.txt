@@ -74,7 +74,7 @@ if(PHYSMOD_MODAL_VELLUM_BUNDLE)
                 "${modal_bundle}.snapshot.json" "${contents}/Resources/modal-studio.snapshot.json")
             list(APPEND editor_resources "${modal_bundle}.snapshot.json")
         endif()
-        add_custom_command(TARGET ${target} POST_BUILD
+        add_custom_command(TARGET ${target} PRE_LINK
             COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${modal_bundle}" "${contents}/Resources/modal-studio.js"
