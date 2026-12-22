@@ -25,6 +25,9 @@ if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
         message(FATAL_ERROR "The embedded Trumpet Vellum editor requires macOS")
     endif()
     list(APPEND TRUMPET_FORMATS Standalone)
+    if(PULP_HAS_AUSDK)
+        list(APPEND TRUMPET_FORMATS AU)
+    endif()
 endif()
 
 pulp_add_plugin(Trumpet
@@ -34,6 +37,7 @@ pulp_add_plugin(Trumpet
     MANUFACTURER "Pulp"
     VERSION "${PROJECT_VERSION}"
     CATEGORY Instrument
+    ACCEPTS_MIDI
     PLUGIN_CODE "PTrp"
     MANUFACTURER_CODE "Pulp")
 target_link_libraries(Trumpet_Core INTERFACE TrumpetEngine)
@@ -45,6 +49,10 @@ if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
     if(PHYSMOD_TRUMPET_VARIANT_BUNDLES)
         list(APPEND trumpet_targets Trumpet_CLAP)
         target_compile_definitions(Trumpet_CLAP PRIVATE PHYSMOD_TRUMPET_VELLUM_EDITOR=1)
+    endif()
+    if(TARGET Trumpet_AU)
+        list(APPEND trumpet_targets Trumpet_AU)
+        target_compile_definitions(Trumpet_AU PRIVATE PHYSMOD_TRUMPET_VELLUM_EDITOR=1 PHYSMOD_TRUMPET_AU=1)
     endif()
     target_compile_definitions(Trumpet_Standalone PRIVATE PHYSMOD_TRUMPET_STANDALONE=1)
     set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -79,7 +87,7 @@ if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
         # Drop the Darwin debug map so Cargo member paths do not enter the bundle.
         target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:LINKER:-S>")
         set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
-        add_custom_command(TARGET ${target} POST_BUILD
+        add_custom_command(TARGET ${target} PRE_LINK
             COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${trumpet_bundle}" "${contents}/Resources/trumpet-studio.js"

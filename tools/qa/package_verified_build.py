@@ -9,9 +9,9 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import (artifact_gate, au_audio_gates, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
+from physical_studio_qa import (artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
-                                string_evidence, wind_clap_editor_gates)
+                                string_evidence, wind_au_names, wind_clap_editor_gates)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -128,8 +128,10 @@ def main():
     editors = imported_editors(build)
     if signing and 'Woodwind' not in editors:
         raise ValueError('The signed Physical Studio release requires Woodwind coverage')
+    wind_aus = wind_au_names(build)
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
+    expected.update(('AU', name) for name in wind_aus)
     if {(item['format'], item['instrument']) for item in plugins} != expected:
         raise ValueError('Build is missing one or more expected plug-in bundles')
 
@@ -137,11 +139,12 @@ def main():
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
         for item in plugins:
             name = item['instrument']
-            if item['format'] != 'CLAP' or name not in ('Trumpet', 'Woodwind'):
+            kind = item['format']
+            if not ((kind == 'CLAP' and name in ('Trumpet', 'Woodwind')) or (kind == 'AU' and name in wind_aus)):
                 continue
-            gate = gates.get(f'wind-clap-editor-{name}', {})
+            gate = gates.get(f'wind-{kind.lower()}-editor-{name}', {})
             if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
-                raise ValueError(f'Missing native CLAP editor verification for {name}')
+                raise ValueError(f'Missing native {kind} editor verification for {name}')
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -218,10 +221,12 @@ def main():
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
         extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                          if kind == 'Components'}
-        au_check = bowed_au_editor_gate(extracted_aus['BowedString'])
-        if au_check['status'] != 'pass':
-            raise ValueError('Extracted BowedString AU editor verification failed\n'
-                             + au_check['stdout'] + au_check['stderr'])
+        au_editor_checks = [au_editor_gate(extracted_aus['BowedString'])]
+        au_editor_checks.extend(au_editor_gate(extracted_aus[name], wind=True) for name in wind_aus)
+        for check in au_editor_checks:
+            if check['status'] != 'pass':
+                raise ValueError(f"Extracted {check['name']} verification failed\n"
+                                 + check['stdout'] + check['stderr'])
         audio_checks = au_audio_gates(extracted_aus)
         failed_audio = [gate for gate in audio_checks if gate['status'] != 'pass']
         if failed_audio:
@@ -240,7 +245,7 @@ def main():
                               'LaunchServices.framework/Support/lsregister')
                 for app in extracted_apps.values():
                     subprocess.run([lsregister, '-u', str(app)], check=True)
-            checks.extend([au_check, *audio_checks])
+            checks.extend([*au_editor_checks, *audio_checks])
             extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                                if kind == 'CLAP'}
             checks.extend(wind_clap_editor_gates(build, editors, extracted_claps=extracted_claps))

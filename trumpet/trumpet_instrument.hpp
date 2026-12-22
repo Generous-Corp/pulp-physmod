@@ -76,6 +76,22 @@ public:
 
     void release() override { for (auto& engine : engines_) engine.reset(); }
 
+    TrumpetProfile editor_profile() const {
+        return static_cast<TrumpetProfile>(requested_profile_.load(std::memory_order_acquire));
+    }
+
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        if (!variants_) return {};
+        return {static_cast<std::uint8_t>(editor_profile())};
+    }
+
+    bool deserialize_plugin_state(std::span<const std::uint8_t> state) override {
+        if (state.empty()) return true;
+        if (!variants_ || state.size() != 1 || state.front() >= trumpet_descriptors.size()) return false;
+        select_editor_profile(static_cast<TrumpetProfile>(state.front()));
+        return true;
+    }
+
     TrumpetProfile declared_profile() const { return profile_; }
     bool supports_profile_selection() const { return variants_; }
 
@@ -186,7 +202,8 @@ format::EditorFactory* trumpet_editor_factory();
 
 class TrumpetWithEditor final : public TrumpetInstrument {
 public:
-    explicit TrumpetWithEditor(TrumpetProfile profile) : TrumpetInstrument(profile) {}
+    explicit TrumpetWithEditor(TrumpetProfile profile, bool selectable = false)
+        : TrumpetInstrument(profile, selectable) {}
     format::EditorFactory* editor_factory() override { return trumpet_editor_factory(); }
 };
 #endif

@@ -91,6 +91,22 @@ public:
 
     void release() override { for (auto& engine : engines_) engine.reset(); }
 
+    WoodwindProfile editor_profile() const {
+        return static_cast<WoodwindProfile>(requested_.load(std::memory_order_acquire));
+    }
+
+    std::vector<std::uint8_t> serialize_plugin_state() const override {
+        if (!selectable_) return {};
+        return {static_cast<std::uint8_t>(editor_profile())};
+    }
+
+    bool deserialize_plugin_state(std::span<const std::uint8_t> state) override {
+        if (state.empty()) return true;
+        if (!selectable_ || state.size() != 1 || state.front() >= woodwind_descriptors.size()) return false;
+        select_profile(static_cast<WoodwindProfile>(state.front()));
+        return true;
+    }
+
     WoodwindProfile declared_profile() const { return static_cast<WoodwindProfile>(profile_); }
     bool supports_profile_selection() const { return selectable_; }
 
@@ -199,7 +215,8 @@ format::EditorFactory* woodwind_editor_factory();
 
 class WoodwindWithEditor final : public WoodwindInstrument {
 public:
-    explicit WoodwindWithEditor(WoodwindProfile profile) : WoodwindInstrument(profile) {}
+    explicit WoodwindWithEditor(WoodwindProfile profile, bool selectable = false)
+        : WoodwindInstrument(profile, selectable) {}
     format::EditorFactory* editor_factory() override { return woodwind_editor_factory(); }
 };
 #endif

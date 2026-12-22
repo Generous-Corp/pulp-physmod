@@ -59,10 +59,11 @@ def run_gate(name: str, command: list[str], cwd: pathlib.Path, *,
     return result
 
 
-def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
-    name = "bowed-string-au-editor"
+def au_editor_gate(component: pathlib.Path, *, wind: bool = False) -> dict[str, Any]:
+    name = f"wind-au-editor-{component.stem}" if wind else "bowed-string-au-editor"
     source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au_editor.m")
     component = component.resolve()
+    before = payload_manifest(component, omit_finder_metadata=True)
     with tempfile.TemporaryDirectory(prefix="physmod-au-editor.") as directory:
         probe = pathlib.Path(directory) / "probe"
         compiled = run_gate(name, ["xcrun", "clang", "-fobjc-arc", str(source),
@@ -74,9 +75,29 @@ def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_"))}
         command = [str(probe), str(component)]
-        if (component / "Contents/Resources/physical-studio-violin.js").is_file():
+        if wind:
+            command.append("--wind-catalog")
+        elif (component / "Contents/Resources/physical-studio-violin.js").is_file():
             command.append("--catalog")
-        return run_gate(name, command, pathlib.Path("/"), timeout=60, env=env)
+        env["PULP_AUDIO_DEVICE"] = "null"
+        result = run_gate(name, command, pathlib.Path("/"), timeout=180 if wind else 60, env=env)
+        if before != payload_manifest(component, omit_finder_metadata=True):
+            result.update(status="fail", reason="AU bundle changed during verification")
+        result["bundle_manifest"] = before
+        return result
+
+
+def wind_au_names(build: pathlib.Path) -> tuple[str, ...]:
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return ()
+    values = {line.partition(":")[0]: line.partition("=")[2] for line in cache.read_text().splitlines()
+              if ":" in line and "=" in line and not line.startswith(("#", "//"))}
+    if not values.get("PHYSMOD_PMS_SOURCE"):
+        return ()
+    return tuple(name for name, option in (("Trumpet", "PHYSMOD_TRUMPET_VELLUM_BUNDLE"),
+                                          ("Woodwind", "PHYSMOD_WOODWIND_VELLUM_BUNDLES"))
+                 if values.get(option))
 
 
 def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
@@ -153,7 +174,8 @@ def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
     wind = {**({"Trumpet": "trumpet"} if has_trumpet else {}),
             **({"Woodwind": "woodwind"} if woodwind_configured(build) else {})}
     for fmt, suffix in FORMATS:
-        instruments = (*INSTRUMENTS, *wind) if fmt == "CLAP" else INSTRUMENTS
+        instruments = (*INSTRUMENTS, *wind) if fmt == "CLAP" else (
+            (*INSTRUMENTS, *wind_au_names(build)) if fmt == "AU" else INSTRUMENTS)
         for instrument in instruments:
             bundle = build / fmt / f"{instrument}.{suffix}"
             executable = bundle / "Contents" / "MacOS" / instrument
@@ -526,7 +548,9 @@ def main() -> int:
     if args.verify_standalone or args.standalone_only:
         gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
     if args.verify_standalone and not args.standalone_only:
-        gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
+        gates.append(au_editor_gate(build / "AU/BowedString.component"))
+        gates.extend(au_editor_gate(build / "AU" / f"{name}.component", wind=True)
+                     for name in wind_au_names(build))
         gates.extend(wind_clap_editor_gates(build, imported_editors(build)))
     if args.design_file:
         gates.append(run_design_import(args, root, build))

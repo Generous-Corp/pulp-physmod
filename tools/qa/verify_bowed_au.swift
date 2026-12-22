@@ -157,6 +157,7 @@ AVAudioUnit.instantiate(with: descriptor, options: [.loadInProcess]) { unit, err
         fail(error?.localizedDescription ?? "Missing \(expectedName) AU")
     }
     do { try render(synth) } catch { fail(error.localizedDescription) }
+    print("PASS: offline AU render completed")
     exit(0)
 }
 DispatchQueue.global().asyncAfter(deadline: .now() + 30) { fail("AU render timed out") }
