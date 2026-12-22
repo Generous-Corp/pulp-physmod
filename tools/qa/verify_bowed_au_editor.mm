@@ -274,6 +274,13 @@ int main(int argc, char **argv) {
                     REQUIRE([picker sendAction:picker.action to:picker.target]);
                     studio = studio_view(view);
                     REQUIRE(studio != nil);
+                    // Exercise the actual AU view's host-driven size path before
+                    // hitting the stage through the resulting AppKit transform.
+                    [window setContentSize:NSMakeSize(960, 600)];
+                    REQUIRE(fabs(NSWidth(view.bounds) - 960) < 0.5 &&
+                            fabs(NSHeight(view.bounds) - 600) < 0.5);
+                    NSRect fitted = [studio convertRect:studio.bounds toView:view];
+                    REQUIRE(fabs(NSWidth(fitted) - 960) < 0.5 && fabs(NSHeight(fitted) - 600) < 0.5);
                     NSString *snapshotPath = [bundle pathForResource:@"physical-studio.snapshot" ofType:@"json"];
                     NSData *snapshotBytes = snapshotPath ? [NSData dataWithContentsOfFile:snapshotPath] : nil;
                     REQUIRE(snapshotBytes != nil);
@@ -303,7 +310,7 @@ int main(int argc, char **argv) {
                     REQUIRE(capture_cello_span(studio, @"cello-released.png") == resting);
                     (void)render_peak(unit, &sample_time, 750);
                     REQUIRE(render_peak(unit, &sample_time, 16) < 0.001f);
-                    puts("Imported Cello bow sounded across three drags; strings moved and returned exactly on release");
+                    puts("Imported Cello bow at 960x600 sounded across three drags; strings moved and returned exactly on release");
                 }
             }
             window.contentView = nil;
