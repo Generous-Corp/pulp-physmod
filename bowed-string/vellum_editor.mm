@@ -26,9 +26,20 @@
 @interface PhysicalStudioInstrumentPicker : NSPopUpButton
 @property(nonatomic, copy) void (^onSelection)(NSInteger);
 - (void)selectInstrument:(id)sender;
+- (void)configureHeaderLabel;
 @end
 
 @implementation PhysicalStudioInstrumentPicker
+- (void)configureHeaderLabel {
+    self.bordered = NO;
+    self.bezeled = NO;
+    self.drawsBackground = NO;
+    self.showsBorderOnlyWhileMouseInside = YES;
+    self.alignment = NSTextAlignmentLeft;
+    self.font = [NSFont systemFontOfSize:28 weight:NSFontWeightBold];
+    self.contentTintColor = NSColor.controlTextColor;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+}
 - (void)selectInstrument:(id)sender {
     (void)sender;
     if (self.onSelection) self.onSelection(self.selectedTag);
@@ -76,7 +87,8 @@ public:
         }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
             picker_ = [[PhysicalStudioInstrumentPicker alloc]
-                initWithFrame:NSMakeRect(210, studio_height - 36, 164, 26) pullsDown:NO];
+                initWithFrame:NSMakeRect(42, studio_height - 72, 214, 42) pullsDown:NO];
+            [picker_ configureHeaderLabel];
             picker_.target = picker_;
             picker_.action = @selector(selectInstrument:);
             for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
@@ -93,6 +105,16 @@ public:
                 if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
             };
             [canvas addSubview:picker_];
+            if (!family_label_) {
+                family_label_ = [[NSTextField alloc] initWithFrame:NSMakeRect(266, studio_height - 66, 190, 32)];
+                family_label_.stringValue = @"Bowed strings";
+                family_label_.editable = NO;
+                family_label_.bezeled = NO;
+                family_label_.drawsBackground = NO;
+                family_label_.textColor = [NSColor colorWithWhite:0.66 alpha:1.0];
+                family_label_.font = [NSFont systemFontOfSize:20 weight:NSFontWeightRegular];
+                [canvas addSubview:family_label_];
+            }
         }
         return true;
     }
@@ -546,6 +568,7 @@ private:
     std::string_view mode_ = "easy";
     std::shared_ptr<bool> observer_lifetime_;
     PhysicalStudioInstrumentPicker* picker_ = nil;
+    NSTextField* family_label_ = nil;
     __unsafe_unretained NSView* canvas_ = nil;
     BowedStringProfile active_profile_ = BowedStringProfile::cello;
     std::array<std::optional<Values>, 8> saved_values_{};
