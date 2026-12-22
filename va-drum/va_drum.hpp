@@ -22,6 +22,7 @@
 #include <pulp/audio/buffer.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/midi/buffer.hpp>
+#include <pulp/runtime/spsc_queue.hpp>
 #include <pulp/state/store.hpp>
 
 #include <algorithm>
@@ -100,6 +101,11 @@ public:
                              .range = {0.0f, 1.0f, 1.0f, 1.0f}});
     }
 
+    bool strike_editor_drum(uint8_t note, uint8_t velocity) {
+        return note <= 127 && velocity > 0 && velocity <= 127 &&
+               editor_strikes_.try_push(EditorStrike{note, velocity});
+    }
+
     void prepare(const format::PrepareContext& ctx) override {
         voice_.prepare(ctx.sample_rate);
     }
@@ -135,6 +141,11 @@ public:
         // milliseconds, so block-quantized triggering is audible as timing jitter.
         int32_t next_event = 0;
         const auto event_count = static_cast<int32_t>(midi_in.size());
+        if (n_samples > 0) {
+            EditorStrike strike{};
+            while (editor_strikes_.try_pop(strike))
+                trigger(strike.note, strike.velocity);
+        }
 
         for (int32_t i = 0; i < n_samples; ++i) {
             while (next_event < event_count) {
@@ -142,17 +153,8 @@ public:
                 if (event.sample_offset > i) break;
                 // Note-off is meaningless here: the drum rings until it stops,
                 // and there is nothing to release.
-                if (event.is_note_on() && event.velocity() > 0) {
-                    // Chromatic: the note sets the pitch (root note plays the
-                    // reference tuning), the Tune knob rides the reference's own
-                    // one-octave trim on top, and kReferenceTuneTrim lands the
-                    // stock centre on the reference pitch.
-                    const double semis =
-                        static_cast<double>(event.note()) - kVaDrumRootNote;
-                    voice_.set_tune(reference_tune_offset(state().get_value(kVaDrumTune) / 100.0) *
-                                    std::pow(2.0, semis / 12.0) * kReferenceTuneTrim);
-                    voice_.trigger(accent_volts(event.velocity()));
-                }
+                if (event.is_note_on() && event.velocity() > 0)
+                    trigger(event.note(), event.velocity());
                 ++next_event;
             }
 
@@ -168,6 +170,18 @@ public:
     BassDrumVoice& voice() noexcept { return voice_; }
 
 private:
+    void trigger(uint8_t note, uint8_t velocity) {
+        // The note sets the chromatic pitch, and the Tune knob applies the
+        // original circuit's one-octave trim.
+        const double semitones = static_cast<double>(note) - kVaDrumRootNote;
+        voice_.set_tune(reference_tune_offset(state().get_value(kVaDrumTune) / 100.0) *
+                        std::pow(2.0, semitones / 12.0) * kReferenceTuneTrim);
+        voice_.trigger(accent_volts(velocity));
+    }
+
+    struct EditorStrike { uint8_t note, velocity; };
+    runtime::SpscQueue<EditorStrike, 64> editor_strikes_;
+
     /// Velocity arrives as accent, and accent is the trigger pulse's amplitude:
     /// the CPU's accent line swings between roughly 4 V and 14 V depending on
     /// the global accent pot. This is the strike force, not a level -- the
