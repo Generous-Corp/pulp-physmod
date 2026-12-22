@@ -194,12 +194,19 @@ int verify_vellum_va_drum(const char* destination) {
                     throw std::runtime_error(error);
             };
             const auto idle = capture();
-            pointer(Phase::down, 89, 577);
-            pointer(Phase::move, 89, 537);
-            pointer(Phase::up, 89, 537);
-            if (std::abs(state.get_normalized(pulp::examples::kVaDrumTune) - 0.7f) > 0.001f ||
-                capture() == idle)
-                throw std::runtime_error("Tune drag did not update the dial and processor");
+            const std::array ids{pulp::examples::kVaDrumTune, pulp::examples::kVaDrumDecay,
+                                 pulp::examples::kVaDrumTone, pulp::examples::kVaDrumLevel};
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                const auto before_dial = capture();
+                const auto value = state.get_normalized(ids[i]);
+                const float x = 89 + 100 * i;
+                pointer(Phase::down, x, 577);
+                pointer(Phase::move, x, 557);
+                pointer(Phase::up, x, 557);
+                if (std::abs(state.get_normalized(ids[i]) - value - 0.1f) > 0.001f ||
+                    capture() == before_dial)
+                    throw std::runtime_error("VaDrum drag did not update the dial and processor");
+            }
 
             const auto before = capture();
             pointer(Phase::down, 640, 278);
@@ -213,17 +220,33 @@ int verify_vellum_va_drum(const char* destination) {
             pulp::format::ProcessContext context;
             context.sample_rate = 48000;
             context.num_samples = 512;
-            float peak = 0;
-            for (int block = 0; block < 8; ++block) {
-                pulp::midi::MidiBuffer in, out;
-                processor.process(audio, {}, in, out, context);
-                for (float sample : left) {
-                    if (!std::isfinite(sample)) throw std::runtime_error("Non-finite VaDrum audio");
-                    peak = std::max(peak, std::abs(sample));
+            const auto render_peak = [&] {
+                float peak = 0;
+                for (int block = 0; block < 8; ++block) {
+                    pulp::midi::MidiBuffer in, out;
+                    processor.process(audio, {}, in, out, context);
+                    for (float sample : left) {
+                        if (!std::isfinite(sample)) throw std::runtime_error("Non-finite VaDrum audio");
+                        peak = std::max(peak, std::abs(sample));
+                    }
                 }
-            }
+                return peak;
+            };
+            const float peak = render_peak();
             if (peak < 0.01f || peak >= 1.f)
                 throw std::runtime_error("Silent or clipped VaDrum stage strike");
+
+            processor.prepare(prepare);
+            const auto key = [&](NSEventType type) {
+                return [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0 timestamp:0
+                    windowNumber:window.windowNumber context:nil characters:@"a"
+                    charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+            };
+            [view keyDown:key(NSEventTypeKeyDown)];
+            if (capture() == before || render_peak() < 0.01f)
+                throw std::runtime_error("VaDrum QWERTY key did not highlight and sound");
+            [view keyUp:key(NSEventTypeKeyUp)];
+            if (capture() != before) throw std::runtime_error("VaDrum QWERTY key stayed highlighted");
 
             if (destination) {
                 const std::filesystem::path directory(destination);
@@ -236,7 +259,7 @@ int verify_vellum_va_drum(const char* destination) {
                 save("easy.png", idle);
                 save("strike.png", held);
             }
-            std::cout << "VaDrum native Tune and stage strike passed, peak " << peak << '\n';
+            std::cout << "VaDrum native Easy dials, stage strike, and QWERTY passed; stage peak " << peak << '\n';
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';

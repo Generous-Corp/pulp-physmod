@@ -279,6 +279,13 @@ def stage_va_drum(html):
     if not controls_override:
         raise ValueError("Could not find the percussion control override")
     replace_once(controls_override[0], "Object.assign(PROFILES.perc, {\n")
+    performance = re.search(
+        r'(?s)(<div style="flex:1;display:flex;gap:12px;padding:0 20px 12px;min-height:0">)'
+        r'\s*<div style="display:flex;gap:8px">.*?(?=\s*<svg data-vellum-id="performance-keyboard")', html)
+    if not performance or 'Pitch bend wheel' not in performance[0] or '{{pd.label}} pedal' not in performance[0]:
+        raise ValueError("Could not identify the original performance wheels and pedal")
+    replace_once(performance[0], performance[1])
+
     return html
 
 

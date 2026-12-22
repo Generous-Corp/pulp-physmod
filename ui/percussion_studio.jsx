@@ -289,6 +289,14 @@ const pro = buildProStudio(groups, importedDesign, pinned, actions, drumOnly ? {
     pinTemplateName: 'Pulse Width',
     pinTemplateId: 'main/parameter-Circuit-Pulse-Width',
     pinTemplateValue: '1.00 ms',
+    displayValue: (name, value) => {
+        if (name === 'Pulse Width') return (0.1 + 9.9 * value).toFixed(2) + ' ms';
+        if (name === 'Attack Gate') return (20 * value).toFixed(1) + ' ms';
+        return value >= 0.5 ? 'On' : 'Off';
+    },
+    updateValue: (model, name, value) => ({ ...model, proValues: {
+        ...model.proValues, [name]: name === 'Pitch Sigh' ? Number(value >= 0.5) : value,
+    } }),
 } : percussion ? {
     pinTemplateName: 'Shimmer',
     pinTemplateId: 'main/parameter-Gong-Shimmer',

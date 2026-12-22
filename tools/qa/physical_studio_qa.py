@@ -220,8 +220,7 @@ def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
     }
 
 
-# These are the standalone apps that ship an imported editor. The legacy drum
-# app uses the same drum engine as the imported Gong & Drum editor.
+# Editors required in every Physical Studio design build.
 IMPORTED_EDITORS = {
     "BowedString": ("bowed-string", "physical-studio.js"),
     "Gong": ("gong", "gong-studio.js"),
