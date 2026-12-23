@@ -25,6 +25,7 @@
 
 #include <pulp/signal/classic_reverb.hpp>
 #include <pulp/audio/buffer.hpp>
+#include <pulp/audio/performance_gesture_adapter.hpp>
 #include <pulp/format/processor.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/midi/message_collector.hpp>
@@ -114,6 +115,7 @@ constexpr BowedStringVoicing bowed_string_voicing(BowedStringProfile profile) {
 }
 
 class BowedStringInstrument : public format::Processor {
+    static constexpr state::ParamRange kBowSpeedRange{0.07f, 0.57f, 0.31f, 0.001f};
 public:
     explicit BowedStringInstrument(BowedStringProfile profile = BowedStringProfile::cello)
         : voicing_(bowed_string_voicing(profile)),
@@ -220,7 +222,7 @@ public:
         store.add_parameter({.id = kBowExpression, .name = "Expression", .unit = "%",
                              .range = {0.0f, 100.0f, 60.0f, 0.1f}});
         store.add_parameter({.id = kBowSpeed, .name = "Bow Speed", .unit = "m/s",
-                             .range = {0.07f, 0.57f, 0.31f, 0.001f}});
+                             .range = kBowSpeedRange});
         store.add_parameter({.id = kBowGrip, .name = "Rosin Grip", .unit = "",
                              .range = {0.0f, 1.0f, 0.8f, 0.001f}});
         store.add_parameter({.id = kBowAttack, .name = "Bow Attack", .unit = "ms",
@@ -369,7 +371,11 @@ public:
         const double decay = state().get_value(kBowDecay) / 100.0;
         current_decay_ = decay;
         const double tone = state().get_value(kBowTone) / 100.0;
-        const double speed_scale = state().get_value(kBowSpeed) / 0.31f;
+        constexpr audio::PerformanceGestureAdapter gesture_adapter;
+        auto gesture = gesture_adapter.apply("bow-pressure", state().get_normalized(kBowForce));
+        gesture = gesture_adapter.apply("bow-position", state().get_normalized(kBowPosition), gesture);
+        gesture = gesture_adapter.apply("bow-speed", state().get_normalized(kBowSpeed), gesture);
+        const double speed_scale = kBowSpeedRange.denormalize(gesture.speed) / kBowSpeedRange.default_value;
         const double grip = state().get_value(kBowGrip);
         const double width = state().get_value(kBowWidth);
         const double change = state().get_value(kBowChangeNoise);
@@ -378,8 +384,8 @@ public:
         playing_style_ = static_cast<BowPlayingStyle>(
             std::clamp(static_cast<int>(std::lround(state().get_value(kBowPlayingStyle))), 0, 3));
         const double attack = state().get_value(kBowAttack);
-        const double force = state().get_value(kBowForce) / 100.0;
-        position_ = state().get_value(kBowPosition) / 100.0;
+        const double force = gesture.pressure;
+        position_ = gesture.position;
         // At positions with weaker coupling to the fundamental, fade out the
         // body cancellation to keep the played pitch present through the sweep.
         const auto offset = static_cast<float>((position_ - 0.19) / 0.085);
