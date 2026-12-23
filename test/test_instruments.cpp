@@ -128,6 +128,45 @@ TEST_CASE("all processor descriptors carry the release version", "[release][vers
         CHECK(processor->descriptor().version == PULP_PHYSMOD_VERSION);
 }
 
+TEST_CASE("BowedString editor note and release render identically to hosted MIDI",
+          "[instrument][bowed-string][midi]") {
+    constexpr int note = 57;
+    const auto render_note = [=](bool editor_events) {
+        pulp::examples::BowedStringInstrument instrument;
+        pulp::state::StateStore store;
+        instrument.set_state_store(&store);
+        instrument.define_parameters(store);
+        pulp::format::PrepareContext prepare;
+        prepare.sample_rate = kFs;
+        prepare.max_buffer_size = kBlock;
+        instrument.prepare(prepare);
+        pulp::format::ProcessContext context;
+        context.sample_rate = kFs;
+        context.num_samples = kBlock;
+        std::array<float, kBlock> left{}, right{};
+        float* channels[]{left.data(), right.data()};
+        pulp::audio::BufferView<float> output(channels, 2, kBlock);
+        std::vector<float> samples;
+        for (int block = 0; block < 128; ++block) {
+            pulp::midi::MidiBuffer events, replies;
+            if (block == 0) {
+                if (editor_events) instrument.play_editor_note(note, 1.0f);
+                else events.add(pulp::midi::MidiEvent::note_on(0, note, 127));
+            }
+            if (block == 64) {
+                if (editor_events) instrument.release_editor_note(note);
+                else events.add(pulp::midi::MidiEvent::note_off(0, note, 0));
+            }
+            instrument.process(output, {}, events, replies, context);
+            samples.insert(samples.end(), left.begin(), left.end());
+        }
+        return samples;
+    };
+    const auto editor = render_note(true);
+    REQUIRE(peak(editor) > 0.01);
+    REQUIRE(editor == render_note(false));
+}
+
 #ifndef PHYSMOD_VELLUM_SDK
 TEST_CASE("BowedString imported surface has native parameter hit targets",
           "[instrument][bowed-string][editor]") {
