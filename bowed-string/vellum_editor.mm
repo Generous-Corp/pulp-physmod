@@ -1133,9 +1133,17 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             const auto idle = capture("easy.png");
             const float initial_wood = store.get_normalized(kBowWood);
             const auto check_sound = [&](float x, float wood, const char* frame) {
+                const auto before = store.get_normalized(kBowWood);
                 click(x, 26);
-                if (capture(frame) == idle || !(std::abs(store.get_normalized(kBowWood) - wood) < 1e-5f))
-                    throw std::runtime_error(std::string("Preset did not repaint and change wood: ") + frame);
+                const auto actual = store.get_normalized(kBowWood);
+                const bool repainted = capture(frame) != idle;
+                if (!repainted || !(std::abs(actual - wood) < 1e-5f)) {
+                    throw std::runtime_error(std::string("Preset verification failed for ") + frame +
+                        ": repainted=" + (repainted ? "yes" : "no") +
+                        ", wood before=" + std::to_string(before) +
+                        ", actual=" + std::to_string(actual) +
+                        ", expected=" + std::to_string(wood));
+                }
             };
             check_sound(776, 0.72f, "preset-next.png");
             check_sound(640, 0.22f, "preset-label.png");
