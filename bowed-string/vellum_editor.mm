@@ -824,11 +824,14 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             long long duration_us;
         };
         std::vector<TraceSlice> slices;
-        const auto trace = [&](const char* name, Clock::time_point start) {
+        const auto trace_between = [&](const char* name, Clock::time_point start, Clock::time_point end) {
             const auto micros = [](auto duration) {
                 return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
             };
-            slices.push_back({name, micros(start - trace_epoch), micros(Clock::now() - start)});
+            slices.push_back({name, micros(start - trace_epoch), micros(end - start)});
+        };
+        const auto trace = [&](const char* name, Clock::time_point start) {
+            trace_between(name, start, Clock::now());
         };
         const auto write_interaction_trace = [&] {
             std::ofstream timing(output / "perfetto-interaction.json");
@@ -954,7 +957,10 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                         trace("sustainedBowCapture", start);
                         return bytes;
                     };
+                    const auto idle_frame = burst ? frame_bytes("before-bow.png") : std::vector<std::uint8_t>{};
                     float peak = 0.0f;
+                    Clock::time_point first_audible_block{};
+                    Clock::time_point first_changed_frame{};
                     std::jthread audio([&](std::stop_token stop) {
                         constexpr int block = 128;
                         std::array<float, block> left{}, right{};
@@ -970,10 +976,13 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                             midi::MidiBuffer events, replies;
                             processor->process(out, {}, events, replies, context);
                             for (float sample : left) peak = std::max(std::abs(sample), peak);
+                            if (peak >= 0.001f && first_audible_block == Clock::time_point{})
+                                first_audible_block = Clock::now();
                             deadline += interval;
                             std::this_thread::sleep_until(deadline);
                         }
                     });
+                    const auto bow_input = Clock::now();
                     pointer(PointerPhase::down, cello_bow_x, cello_bow_y);
                     pointer(PointerPhase::move, cello_bow_x + 36, cello_bow_y + 38);
                     if (!editor.note_held(57)) throw std::runtime_error("Bow did not engage A3");
@@ -982,6 +991,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                         for (int i = 0; i < 12; ++i) {
                             pump(epoch + (i + 1) * 0.1);
                             auto image = frame_bytes("hold-" + std::to_string(i) + ".png");
+                            if (first_changed_frame == Clock::time_point{} && image != idle_frame)
+                                first_changed_frame = Clock::now();
                             if (std::find(frames_seen.begin(), frames_seen.end(), image) == frames_seen.end())
                                 frames_seen.push_back(std::move(image));
                         }
@@ -1001,6 +1012,14 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     }
                     audio.request_stop();
                     audio.join();
+                    if (first_audible_block <= bow_input)
+                        throw std::runtime_error("No post-input audible audio block in bow trace");
+                    trace_between("bowInputToAudibleBlock", bow_input, first_audible_block);
+                    if (burst) {
+                        if (first_changed_frame <= bow_input)
+                            throw std::runtime_error("No post-input changed frame in bow trace");
+                        trace_between("bowInputToChangedPng", bow_input, first_changed_frame);
+                    }
                     if (editor.note_held(57) || peak < 0.001f)
                         throw std::runtime_error("Bow trace did not sound and release A3");
                     std::cout << "Sustained A3 peak " << peak << '\n';
