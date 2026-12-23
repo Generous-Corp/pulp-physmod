@@ -64,7 +64,9 @@ executable path, process ID, and SHA-256 so the preview can be traced to the
 tested bundle.
 
 ```sh
-python3 tools/qa/physical_studio_qa.py   --preview-verified-bowedstring /path/to/BowedString.app   --verified-receipt /path/to/physical-studio-qa.json
+python3 tools/qa/physical_studio_qa.py \
+  --preview-verified-bowedstring /path/to/BowedString.app \
+  --verified-receipt /path/to/physical-studio-qa.json
 ```
 
 For silent, off-screen QA, use `--replay-verified-bowedstring` in place of
