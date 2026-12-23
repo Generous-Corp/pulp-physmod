@@ -867,17 +867,20 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         using vellum::app_host::PointerPhase;
         using Clock = std::chrono::steady_clock;
         const auto trace_epoch = Clock::now();
+        enum class TraceTrack { input = 1, audio_completion = 4, frame_capture = 5 };
         struct TraceSlice {
             const char* name;
             long long start_us;
             long long duration_us;
+            TraceTrack track;
         };
         std::vector<TraceSlice> slices;
-        const auto trace_between = [&](const char* name, Clock::time_point start, Clock::time_point end) {
+        const auto trace_between = [&](const char* name, Clock::time_point start, Clock::time_point end,
+                                       TraceTrack track = TraceTrack::input) {
             const auto micros = [](auto duration) {
                 return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
             };
-            slices.push_back({name, micros(start - trace_epoch), micros(end - start)});
+            slices.push_back({name, micros(start - trace_epoch), micros(end - start), track});
         };
         const auto trace = [&](const char* name, Clock::time_point start) {
             trace_between(name, start, Clock::now());
@@ -888,7 +891,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             const char* separator = "";
             for (const auto& slice : slices) {
                 timing << separator << "{\"name\":\"" << slice.name
-                       << "\",\"cat\":\"BowedString verifier\",\"ph\":\"X\",\"pid\":1,\"tid\":1,\"ts\":"
+                       << "\",\"cat\":\"BowedString verifier\",\"ph\":\"X\",\"pid\":1,\"tid\":"
+                       << static_cast<int>(slice.track) << ",\"ts\":"
                        << slice.start_us << ",\"dur\":" << slice.duration_us << '}';
                 separator = ",";
             }
@@ -1063,11 +1067,13 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     audio.join();
                     if (first_audible_block <= bow_input)
                         throw std::runtime_error("No post-input audible audio block in bow trace");
-                    trace_between("bowInputToAudibleBlock", bow_input, first_audible_block);
+                    trace_between("bowInputToAudibleBlock", bow_input, first_audible_block,
+                                  TraceTrack::audio_completion);
                     if (burst) {
                         if (first_changed_frame <= bow_input)
                             throw std::runtime_error("No post-input changed frame in bow trace");
-                        trace_between("bowInputToChangedPng", bow_input, first_changed_frame);
+                        trace_between("bowInputToChangedPng", bow_input, first_changed_frame,
+                                      TraceTrack::frame_capture);
                     }
                     if (editor.note_held(57) || peak < 0.001f)
                         throw std::runtime_error("Bow trace did not sound and release A3");
@@ -1114,7 +1120,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             std::ofstream log(output / "drag.json");
             log << "[";
             for (const auto& slice : slices)
-                log << R"({"ph":"X","pid":1,"tid":1,"name":")" << slice.name
+                log << R"({"ph":"X","pid":1,"tid":)" << static_cast<int>(slice.track)
+                    << R"(,"name":")" << slice.name
                     << R"(","ts":)" << slice.start_us - offset << R"(,"dur":)" << slice.duration_us << "},";
             double last = 0;
             int presented = 0;
