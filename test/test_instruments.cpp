@@ -6,9 +6,7 @@
 #include "support/instrument_probe.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#if defined(PHYSMOD_PULP_SHARED_GESTURES)
 #include <pulp/audio/performance_gesture_adapter.hpp>
-#endif
 #include <catch2/catch_approx.hpp>
 
 #ifndef PHYSMOD_VELLUM_SDK
@@ -44,7 +42,6 @@ TEST_CASE("Imported Physical Studio artwork keeps DesignIR top-left orientation"
                 uses_top_left_design_coordinates());
 }
 
-#if defined(PHYSMOD_PULP_SHARED_GESTURES)
 TEST_CASE("Physical Studio consumes the shared Pulp gesture adapter") {
     const pulp::audio::PerformanceGestureAdapter adapter;
     auto gesture = adapter.apply("bow-pressure", 0.7f);
@@ -52,7 +49,6 @@ TEST_CASE("Physical Studio consumes the shared Pulp gesture adapter") {
     REQUIRE(gesture.pressure == 0.7f);
     REQUIRE(gesture.position == 0.35f);
 }
-#endif
 
 namespace {
 double cents(double f, double ref) { return 1200.0 * std::log2(f / ref); }
@@ -131,11 +127,12 @@ TEST_CASE("all processor descriptors carry the release version", "[release][vers
 TEST_CASE("BowedString editor note and release render identically to hosted MIDI",
           "[instrument][bowed-string][midi]") {
     constexpr int note = 57;
-    const auto render_note = [=](bool editor_events) {
+    const auto render_note = [=](bool editor_events, float finger_noise) {
         pulp::examples::BowedStringInstrument instrument;
         pulp::state::StateStore store;
         instrument.set_state_store(&store);
         instrument.define_parameters(store);
+        store.set_value(pulp::examples::kBowFingerNoise, finger_noise);
         pulp::format::PrepareContext prepare;
         prepare.sample_rate = kFs;
         prepare.max_buffer_size = kBlock;
@@ -162,9 +159,10 @@ TEST_CASE("BowedString editor note and release render identically to hosted MIDI
         }
         return samples;
     };
-    const auto editor = render_note(true);
+    const auto editor = render_note(true, 80.0f);
     REQUIRE(peak(editor) > 0.01);
-    REQUIRE(editor == render_note(false));
+    REQUIRE(editor == render_note(false, 80.0f));
+    CHECK(editor != render_note(false, 0.0f));
 }
 
 #ifndef PHYSMOD_VELLUM_SDK

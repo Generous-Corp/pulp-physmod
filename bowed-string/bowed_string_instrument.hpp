@@ -905,8 +905,13 @@ private:
         ages_[idx] = next_age_++;
         const float strength = static_cast<float>(velocity) / 127.0f;
         const int contact_samples = std::max(1, static_cast<int>(sample_rate_ * (0.024 + 0.018 * strength)));
+        constexpr audio::VoiceVariation finger_variation;
+        // Give each contact a repeatable nonzero seed without changing the
+        // per-sample noise filter or tying the result to callback boundaries.
+        const auto finger_seed = static_cast<std::uint32_t>(
+            finger_variation.value(idx, ages_[idx]) * 16777215.0f) | 1u;
         finger_transients_[idx] = {
-            (static_cast<std::uint32_t>(ages_[idx]) * 0x9e3779b9u) | 1u,
+            finger_seed,
             finger_noise_ > 0 ? contact_samples : 0,
             contact_samples, 0, finger_noise_ * (0.025f + 0.07f * strength),
         };
