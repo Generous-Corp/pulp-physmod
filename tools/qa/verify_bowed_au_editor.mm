@@ -224,12 +224,21 @@ int main(int argc, char **argv) {
             if (verify_catalog || wind) {
                 NSPopUpButton *picker = instrument_picker(view, pickerClass);
                 REQUIRE(picker.numberOfItems == expectedProfiles);
+                const auto selectProfile = [picker, wind](NSInteger tag) {
+                    if (wind) {
+                        REQUIRE([picker selectItemWithTag:tag]);
+                        REQUIRE([picker sendAction:picker.action to:picker.target]);
+                    } else {
+                        NSMenuItem *item = [picker.menu itemWithTag:tag];
+                        REQUIRE(item != nil);
+                        REQUIRE([NSApp sendAction:item.action to:item.target from:item]);
+                    }
+                };
                 const NSInteger initial = picker.selectedTag;
                 for (NSMenuItem *item in picker.itemArray) {
                     if (item.tag == initial) continue;
                     NSView *previous = studio;
-                    REQUIRE([picker selectItemWithTag:item.tag]);
-                    REQUIRE([picker sendAction:picker.action to:picker.target]);
+                    selectProfile(item.tag);
                     studio = studio_view(view);
                     REQUIRE(picker.selectedTag == item.tag);
                     REQUIRE(studio != previous &&
@@ -262,16 +271,14 @@ int main(int argc, char **argv) {
                     REQUIRE(AudioComponentInstanceDispose(restoredUnit) == noErr);
                     printf("Restored wind profile %ld and host Breath %.2f\n", (long)selected, breath);
                 }
-                REQUIRE([picker selectItemWithTag:initial]);
-                REQUIRE([picker sendAction:picker.action to:picker.target]);
+                selectProfile(initial);
                 REQUIRE(picker.selectedTag == initial);
                 AudioUnitParameterValue restored = 0;
                 REQUIRE(AudioUnitGetParameter(unit, parameter, kAudioUnitScope_Global, 0, &restored) == noErr);
                 REQUIRE(fabsf(restored - after) < 0.1f);
 
                 if (verify_catalog) {
-                    REQUIRE([picker selectItemWithTag:0]); // solo cello
-                    REQUIRE([picker sendAction:picker.action to:picker.target]);
+                    selectProfile(0); // solo cello
                     studio = studio_view(view);
                     REQUIRE(studio != nil);
                     // Exercise the actual AU view's host-driven size path before

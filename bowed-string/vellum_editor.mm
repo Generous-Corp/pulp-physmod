@@ -94,6 +94,23 @@
 }
 @end
 
+// Substitute only the blocking AppKit menu presentation in the off-screen replay.
+@interface PhysicalStudioPickerReplayMenu : NSMenu
+@property(nonatomic) BOOL opened;
+@end
+
+@implementation PhysicalStudioPickerReplayMenu
+- (BOOL)popUpMenuPositioningItem:(NSMenuItem*)item
+                      atLocation:(NSPoint)location
+                          inView:(NSView*)view {
+    (void)item;
+    (void)location;
+    (void)view;
+    self.opened = YES;
+    return YES;
+}
+@end
+
 namespace pulp::examples {
 namespace {
 
@@ -186,9 +203,17 @@ public:
     bool has_instrument_picker() const { return picker_ != nil; }
 
     bool verify_picker_selection(BowedStringProfile profile) {
-        [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
-        [picker_ sendAction:picker_.action to:picker_.target];
-        return active_profile_ == profile;
+        if (!picker_) return false;
+        NSMenu* menu = picker_.menu;
+        NSMenuItem* item = [menu itemWithTag:static_cast<NSInteger>(profile)];
+        if (!item) return false;
+        auto* replay = [[PhysicalStudioPickerReplayMenu alloc] initWithTitle:menu.title];
+        picker_.menu = replay;
+        [picker_ performClick:nil];
+        picker_.menu = menu;
+        if (!replay.opened) return false;
+        [NSApp sendAction:item.action to:item.target from:item];
+        return active_profile_ == profile && item.state == NSControlStateValueOn;
     }
 
     void detach() override {
