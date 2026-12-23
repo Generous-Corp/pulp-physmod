@@ -1,5 +1,5 @@
 import { presetStrip } from '../../ui/preset_strip.mjs';
-import { createApp, Design, mount, useEffect, useState } from '@vellum/ui';
+import { createApp, Design, mount, useEffect, useMemo, useState } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
 import { freezeCapture } from '../../ui/freeze_capture.mjs';
 
@@ -747,20 +747,23 @@ function Studio({ model }) {
             };
         }
     }
-    const painted = updatePaint(document.root, model, vibration);
-    const header = document.instrumentHeader;
-    function updateHeader(node) {
-        if (node.id === header.id)
-            return withLayout({ ...node, text: model.profileTitle }, { width: model.profileTitleWidth });
-        if (node.id === header.familyId)
-            return withLayout(node, { x: model.profileTitleWidth - header.width });
-        if (node.children.length === 0) return node;
-        const children = node.children.map(updateHeader);
-        return children.some((child, index) => child !== node.children[index])
-            ? { ...node, children } : node;
-    }
-    const scene = header && model.profileTitle ? updateHeader(painted) : painted;
-    const root = withLayout(pinned ? layoutPinnedDials(scene, model) : scene,
+    const scene = useMemo(() => {
+        const header = document.instrumentHeader;
+        if (!header || !model.profileTitle) return document.root;
+        function updateHeader(node) {
+            if (node.id === header.id)
+                return withLayout({ ...node, text: model.profileTitle }, { width: model.profileTitleWidth });
+            if (node.id === header.familyId)
+                return withLayout(node, { x: model.profileTitleWidth - header.width });
+            if (node.children.length === 0) return node;
+            const children = node.children.map(updateHeader);
+            return children.some((child, index) => child !== node.children[index])
+                ? { ...node, children } : node;
+        }
+        return updateHeader(document.root);
+    }, [document, model.profileTitle, model.profileTitleWidth]);
+    const painted = updatePaint(scene, model, vibration);
+    const root = withLayout(pinned ? layoutPinnedDials(painted, model) : painted,
         { width: 1280, height: 800 });
     const bindings = pro ? proBindings[model.proGroup] : pinned ? {
         ...pinnedBindings,
