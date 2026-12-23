@@ -1194,6 +1194,49 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             };
             if (row_brightness(763) - row_brightness(36) < 0.30)
                 throw std::runtime_error("Packaged editor orientation mismatch: expected piano keys below the header");
+            NSString* image_manifest = [studio_bundle()
+                pathForResource:@"physical-studio.js.images" ofType:@"json"];
+            NSDictionary* assets = dictionary(image_manifest ? [NSData dataWithContentsOfFile:image_manifest] : nil);
+            bool cello_plate_verified = false;
+            for (id encoded in assets.allValues) {
+                if (![encoded isKindOfClass:NSString.class]) continue;
+                NSData* bytes = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+                if (!bytes) continue;
+                NSBitmapImageRep* plate = [NSBitmapImageRep imageRepWithData:bytes];
+                // The authored Cello plate is centered below the 52 px header.
+                // This also catches a flipped image inside an upright frame.
+                if (plate.pixelsWide != 926 || plate.pixelsHigh != 480) continue;
+                const auto error = [&](bool flipped) {
+                    double total = 0.0;
+                    int count = 0;
+                    for (NSInteger y = 0; y < 480; y += 4) {
+                        if (y >= 148 && y <= 292) continue; // live string overlay
+                        for (NSInteger x = 0; x < 926; x += 4) {
+                            NSColor* source = [[plate colorAtX:x y:flipped ? 479 - y : y]
+                                colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                            if (!source || source.alphaComponent < 0.98) continue;
+                            NSColor* pixel = [[idle_image colorAtX:177 + x y:52 + y]
+                                colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                            total += std::abs(source.redComponent - pixel.redComponent)
+                                + std::abs(source.greenComponent - pixel.greenComponent)
+                                + std::abs(source.blueComponent - pixel.blueComponent);
+                            ++count;
+                        }
+                    }
+                    return count > 0 ? total / (3 * count) : 1.0;
+                };
+                const auto upright_error = error(false);
+                const auto flipped_error = error(true);
+                if (upright_error > 0.08 || flipped_error - upright_error < 0.12)
+                    throw std::runtime_error("Packaged Cello plate orientation or placement mismatch");
+                std::cout << "Cello plate RGB error: upright " << upright_error
+                          << ", flipped reference " << flipped_error << '\n';
+                cello_plate_verified = true;
+                break;
+            }
+            if (static_cast<BowedStringInstrument&>(*processor).editor_profile() == BowedStringProfile::cello &&
+                !cello_plate_verified)
+                throw std::runtime_error("Packaged Cello orientation reference is missing");
             const float initial_wood = store.get_normalized(kBowWood);
             const auto check_sound = [&](float x, float wood, const char* frame) {
                 const auto before = store.get_normalized(kBowWood);
