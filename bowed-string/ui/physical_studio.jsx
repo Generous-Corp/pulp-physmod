@@ -363,6 +363,7 @@ const shiftOctave = (model, direction) => ({
 });
 
 const actions = {
+    soundingNotes: (model, notes) => ({ ...model, soundingNotes: notes }),
     octaveDown: model => shiftOctave(model, -1),
     octaveUp: model => shiftOctave(model, 1),
     endControlDrag: model => model.dragging ? { ...model, dragging: null } : model,
@@ -714,7 +715,9 @@ function Studio({ model }) {
     const [time, setTime] = useState(0);
     const [hiddenPluck, setHiddenPluck] = useState(0);
     const pluckVisible = model.pluck && model.pluckId !== hiddenPluck;
-    const playing = model.notes.length > 0 || Boolean(pluckVisible);
+    const visualNotes = model.soundingNotes?.length
+        ? [...new Set([...model.notes, ...model.soundingNotes])] : model.notes;
+    const playing = visualNotes.length > 0 || Boolean(pluckVisible);
     useEffect(() => {
         if (!model.pluck) return undefined;
         const timer = setTimeout(() => setHiddenPluck(model.pluckId), 120);
@@ -737,7 +740,7 @@ function Studio({ model }) {
     const vibration = [];
     if (playing) {
         const active = model.bow
-            ? [model.bow.index] : model.notes.map(note => nearestString(note, 'note'));
+            ? [model.bow.index] : visualNotes.map(note => nearestString(note, 'note'));
         if (!model.bow && pluck) active.push(pluck.index);
         const amplitude = model.bow?.amplitude ?? 3;
         for (const index of new Set(active)) {
@@ -762,7 +765,7 @@ function Studio({ model }) {
         }
         return updateHeader(document.root);
     }, [document, model.profileTitle, model.profileTitleWidth]);
-    const painted = updatePaint(scene, model, vibration);
+    const painted = updatePaint(scene, visualNotes === model.notes ? model : { ...model, notes: visualNotes }, vibration);
     const root = withLayout(pinned ? layoutPinnedDials(painted, model) : painted,
         { width: 1280, height: 800 });
     const bindings = pro ? proBindings[model.proGroup] : pinned ? {

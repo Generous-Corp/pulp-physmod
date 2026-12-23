@@ -15,6 +15,7 @@
 #include "vellum_editor.hpp"
 
 #include <array>
+#include <bit>
 #include <chrono>
 #include <thread>
 #include <fstream>
@@ -247,7 +248,10 @@ public:
         return active_profile_ == profile && item.state == NSControlStateValueOn;
     }
 
+    ~StudioEditor() override { [midi_visual_timer_ invalidate]; }
+
     void detach() override {
+        stop_midi_visual_timer();
         remove_picker();
         observer_lifetime_.reset();
         [view_ removeFromSuperview];
@@ -258,6 +262,7 @@ public:
     }
 
     void invalidate() override {
+        stop_midi_visual_timer();
         remove_picker();
         observer_lifetime_.reset();
         instrument_ = nullptr;
@@ -300,6 +305,32 @@ private:
         for (std::size_t i = 0; i < values.size(); ++i)
             values[i] = params_.get_normalized(static_cast<state::ParamID>(i));
         return values;
+    }
+
+    void stop_midi_visual_timer() {
+        [midi_visual_timer_ invalidate];
+        midi_visual_timer_ = nil;
+        rendered_notes_ = {};
+    }
+
+    void publish_midi_visuals() {
+        const auto masks = instrument_->editor_sounding_notes();
+        if (masks == rendered_notes_) return;
+        auto* notes = [NSMutableArray<NSNumber*> array];
+        for (std::size_t i = 0; i < masks.size(); ++i) {
+            for (auto remaining = masks[i]; remaining; remaining &= remaining - 1)
+                [notes addObject:@(64 * i + std::countr_zero(remaining))];
+        }
+        NSData* payload = [NSJSONSerialization dataWithJSONObject:notes options:0 error:nullptr];
+        if (!payload) return;
+        std::string error;
+        if (vellum::app_host::dispatch_application_action(view_, "soundingNotes",
+                {static_cast<const char*>(payload.bytes), payload.length}, error)) {
+            rendered_notes_ = masks;
+        } else {
+            stop_midi_visual_timer();
+            NSLog(@"Physical Studio MIDI feedback: %s", error.c_str());
+        }
     }
 
     void remove_picker() {
@@ -439,6 +470,11 @@ private:
         [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
         if (picker_) picker_.frame = picker_frame_;
         [container.window makeFirstResponder:view_];
+        stop_midi_visual_timer();
+        midi_visual_timer_ = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer*) {
+            publish_midi_visuals();
+        }];
+        [NSRunLoop.mainRunLoop addTimer:midi_visual_timer_ forMode:NSRunLoopCommonModes];
         return true;
     }
 
@@ -657,6 +693,8 @@ private:
     format::ParamPort& params_;
     NSView* view_ = nil;
     std::array<bool, 128> notes_{};
+    NSTimer* midi_visual_timer_ = nil;
+    std::array<std::uint64_t, 2> rendered_notes_{};
     unsigned long long pluck_id_ = 0;
     NSUInteger playing_style_ = 0;
     float output_level_ = 0;

@@ -133,6 +133,11 @@ public:
         return requested_profile_.load(std::memory_order_relaxed);
     }
 
+    std::array<std::uint64_t, 2> editor_sounding_notes() const noexcept {
+        return {editor_sounding_notes_[0].load(std::memory_order_relaxed),
+                editor_sounding_notes_[1].load(std::memory_order_relaxed)};
+    }
+
     void play_editor_note(int note, float velocity) {
         ui_midi_.push_now(midi::MidiEvent::note_on(0, static_cast<uint8_t>(note),
                                                   static_cast<uint8_t>(velocity * 127.0f)));
@@ -270,6 +275,7 @@ public:
         prepared_block_ = std::max(ctx.max_buffer_size, 1);
         voices_.resize(kNumVoices);
         notes_.assign(kNumVoices, kNoNote);
+        publish_editor_notes();
         ages_.assign(kNumVoices, 0);
         next_age_ = 1;
         process_time_seconds_ = 0.0;
@@ -461,6 +467,8 @@ public:
             handle_event(ev);
         }
         render_segment(cursor, block - cursor);
+        if (event_count > 0 || ctx.should_reset_dsp_state() || instrument_switched)
+            publish_editor_notes();
 
         auto left = output.channel(0);
         const bool stereo = output.num_channels() > 1;
@@ -562,6 +570,17 @@ public:
     }
 
 private:
+    void publish_editor_notes() noexcept {
+        std::array<std::uint64_t, 2> masks{};
+        for (const auto note : notes_) {
+            if (note < 128) masks[note / 64] |= std::uint64_t{1} << (note % 64);
+        }
+        // The editor can tolerate independent snapshots of each half. No
+        // other audio-thread state is read by the editor.
+        for (std::size_t i = 0; i < masks.size(); ++i)
+            editor_sounding_notes_[i].store(masks[i], std::memory_order_relaxed);
+    }
+
     struct SympatheticString {
         double cosine = 0, sine = 0, drive = 0;
         double x = 0, y = 0;
@@ -1203,6 +1222,7 @@ private:
     int glide_samples_ = 0;
     std::vector<signal::physical::BowedString> voices_;
     std::array<std::vector<signal::physical::BowedString>, 2> side_voices_;
+    std::array<std::atomic<std::uint64_t>, 2> editor_sounding_notes_{};
     std::vector<uint8_t> notes_;      ///< current note per voice, or kNoNote
     std::vector<uint64_t> ages_;
     uint8_t last_note_[kNumVoices] = {};  ///< last note a voice held (for retune of a releasing tail)

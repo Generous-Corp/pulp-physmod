@@ -157,6 +157,11 @@ TEST_CASE("BowedString editor note and release render identically to hosted MIDI
                 else events.add(pulp::midi::MidiEvent::note_off(0, note, 0));
             }
             instrument.process(output, {}, events, replies, context);
+            if (block == 0 || block == 63 || block == 64) {
+                const std::array<std::uint64_t, 2> expected{
+                    block < 64 ? std::uint64_t{1} << note : 0, 0};
+                CHECK(instrument.editor_sounding_notes() == expected);
+            }
             samples.insert(samples.end(), left.begin(), left.end());
         }
         return samples;
