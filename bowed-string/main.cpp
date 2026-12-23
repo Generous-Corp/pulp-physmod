@@ -57,6 +57,15 @@ int main(int argc, char** argv) {
         return 2;
     }
 #endif
+#ifndef PHYSMOD_VELLUM_EDITOR
+    // A processor-only build is not an interactive Physical Studio standalone.
+    // Refuse to open a misleading window when the imported Vellum editor was
+    // omitted from the build.  QA and users must receive the real editor or a
+    // clear configuration error, never a static/non-interactive fallback.
+    std::cerr << "BowedString was built without the Vellum editor bundle; "
+                 "reconfigure with PHYSMOD_VELLUM_BUNDLE before launching.\n";
+    return 2;
+#endif
 #ifdef PHYSMOD_VELLUM_EDITOR
     if (argc >= 2 && std::string_view(argv[1]) == "--render-cello-controls") {
         if (argc != 3 && argc != 4) {
