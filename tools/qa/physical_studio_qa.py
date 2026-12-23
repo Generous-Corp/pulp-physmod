@@ -394,6 +394,19 @@ def invalid_editor_frame(directory: pathlib.Path) -> str | None:
     return None
 
 
+def verify_bowed_test_dispatch(binary: pathlib.Path, log_path: pathlib.Path, *,
+                               cwd: str | None, env: dict[str, str]) -> None:
+    cases = ("--verify-imported-ui", "--verify-unknown", "--trace-drag-offscreen",
+             "--render-section-ab")
+    with log_path.open("w") as log:
+        for flag in cases:
+            proc = subprocess.run([str(binary), flag], cwd=cwd, env=env,
+                                  capture_output=True, text=True, timeout=5)
+            log.write(f"{flag}: exit {proc.returncode}\n{proc.stdout}{proc.stderr}")
+            if proc.returncode != 2 or "Invalid BowedString test command" not in proc.stderr:
+                raise ValueError(f"BowedString did not reject malformed test command {flag}")
+
+
 def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                           extracted_apps: dict[str, pathlib.Path] | None = None,
                           require_library_trace: bool = False) -> list[dict[str, Any]]:
@@ -422,13 +435,15 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
         command = [str(binary), "--verify-imported-ui", str(run_path)]
         result.update(command=command, evidence=str(run_path))
         cwd = "/" if extracted_apps is not None else None
-        env = None
+        env = dict(os.environ, PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1")
         if cwd:
             result["working_directory"] = cwd
-            env = {key: value for key, value in os.environ.items() if not key.startswith("DYLD_")}
+            env = {key: value for key, value in env.items() if not key.startswith("DYLD_")}
             env["DYLD_PRINT_LIBRARIES"] = "1"
         try:
             result["bundle_manifest"] = payload_manifest(app, omit_finder_metadata=True)
+            if name == "BowedString":
+                verify_bowed_test_dispatch(binary, run_path / "test-dispatch.log", cwd=cwd, env=env)
             with (run_path / "verify.log").open("w") as log:
                 proc = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env,
                                       timeout=180 if variants else 120)
