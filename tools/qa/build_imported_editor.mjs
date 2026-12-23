@@ -1047,6 +1047,21 @@ function verifyEditor(runtime, overlays) {
     act(root, 'keyUp', { key: 'a' });
     assert.deepEqual(model().notes, []);
     assert.deepEqual(stagePaths(), restingPaths, 'Strings failed to return to their resting paths');
+    const feedbackNote = model().keyboardBase + 12;
+    const dispatchFeedback = notes => {
+        rendered = JSON.parse(runtime.dispatchJSON(JSON.stringify({
+            protocol: runtime.protocol, action: 'named:soundingNotes', payload: notes,
+        })));
+    };
+    const keyPaint = () => JSON.stringify(nodes(rendered.tree).filter(node =>
+        node.id.endsWith(`_note-${feedbackNote}`) || node.id.endsWith(`_note-${feedbackNote}:shape`)));
+    const idlePaint = keyPaint();
+    dispatchFeedback([feedbackNote]);
+    assert.deepEqual(model().notes, [], 'Host feedback must not enqueue an editor note');
+    assert.match(keyPaint(), /#e0915a/i, 'Host MIDI note did not highlight the key');
+    dispatchFeedback([]);
+    assert.deepEqual(model().notes, [], 'Host note-off must not enqueue an editor note-off');
+    assert.equal(keyPaint(), idlePaint, 'Host MIDI release did not restore the key');
     const base = model().keyboardBase;
     const shift = nextOctave === base ? -12 : 12;
     const [low, high] = easy.stringGeometry?.range ?? [36, 76];

@@ -324,7 +324,7 @@ private:
         NSData* payload = [NSJSONSerialization dataWithJSONObject:notes options:0 error:nullptr];
         if (!payload) return;
         std::string error;
-        if (vellum::app_host::dispatch_application_action(view_, "soundingNotes",
+        if (vellum::app_host::dispatch_application_action(view_, "named:soundingNotes",
                 {static_cast<const char*>(payload.bytes), payload.length}, error)) {
             rendered_notes_ = masks;
         } else {
