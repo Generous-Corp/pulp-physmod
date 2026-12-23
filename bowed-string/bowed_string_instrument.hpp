@@ -275,6 +275,7 @@ public:
         prepared_block_ = std::max(ctx.max_buffer_size, 1);
         voices_.resize(kNumVoices);
         notes_.assign(kNumVoices, kNoNote);
+        host_held_notes_ = {};
         publish_editor_notes();
         ages_.assign(kNumVoices, 0);
         next_age_ = 1;
@@ -340,10 +341,6 @@ public:
         const int n_samples = static_cast<int>(output.num_samples());
         if (n_samples <= 0) return;
 
-        ui_midi_.drain_into(midi_in, process_time_seconds_, n_samples,
-                            ctx.sample_rate);
-        process_time_seconds_ += n_samples / std::max(ctx.sample_rate, 1.0);
-
         const bool instrument_switched = switch_requested_.exchange(false, std::memory_order_acq_rel);
         if (ctx.should_reset_dsp_state() || instrument_switched) {
             active_profile_ = requested_profile_.load(std::memory_order_relaxed);
@@ -365,7 +362,26 @@ public:
             finger_transients_.fill({});
             next_age_ = 1;
             std::fill(ages_.begin(), ages_.end(), 0);
+            host_held_notes_ = {};
         }
+
+        // The editor already paints its own held notes. Publish only the
+        // incoming host notes before merging the editor's MIDI queue.
+        for (std::size_t i = 0; i < midi_in.size(); ++i) {
+            const auto& event = midi_in[i];
+            if (!event.is_note_on() && !event.is_note_off()) continue;
+            const auto note = event.note();
+            const auto bit = std::uint64_t{1} << (note % 64);
+            auto& mask = host_held_notes_[note / 64];
+            if (event.is_note_on() && event.velocity() > 0) mask |= bit;
+            else mask &= ~bit;
+        }
+        if (midi_in.size() || ctx.should_reset_dsp_state() || instrument_switched)
+            publish_editor_notes();
+
+        ui_midi_.drain_into(midi_in, process_time_seconds_, n_samples,
+                            ctx.sample_rate);
+        process_time_seconds_ += n_samples / std::max(ctx.sample_rate, 1.0);
 
         // Control-rate parameter snapshot, applied to every voice this block.
         const float level = state().get_value(kBowLevel) / 100.0f;
@@ -467,8 +483,6 @@ public:
             handle_event(ev);
         }
         render_segment(cursor, block - cursor);
-        if (event_count > 0 || ctx.should_reset_dsp_state() || instrument_switched)
-            publish_editor_notes();
 
         auto left = output.channel(0);
         const bool stereo = output.num_channels() > 1;
@@ -571,14 +585,10 @@ public:
 
 private:
     void publish_editor_notes() noexcept {
-        std::array<std::uint64_t, 2> masks{};
-        for (const auto note : notes_) {
-            if (note < 128) masks[note / 64] |= std::uint64_t{1} << (note % 64);
-        }
         // The editor can tolerate independent snapshots of each half. No
         // other audio-thread state is read by the editor.
-        for (std::size_t i = 0; i < masks.size(); ++i)
-            editor_sounding_notes_[i].store(masks[i], std::memory_order_relaxed);
+        for (std::size_t i = 0; i < host_held_notes_.size(); ++i)
+            editor_sounding_notes_[i].store(host_held_notes_[i], std::memory_order_relaxed);
     }
 
     struct SympatheticString {
@@ -1222,6 +1232,7 @@ private:
     int glide_samples_ = 0;
     std::vector<signal::physical::BowedString> voices_;
     std::array<std::vector<signal::physical::BowedString>, 2> side_voices_;
+    std::array<std::uint64_t, 2> host_held_notes_{};
     std::array<std::atomic<std::uint64_t>, 2> editor_sounding_notes_{};
     std::vector<uint8_t> notes_;      ///< current note per voice, or kNoNote
     std::vector<uint64_t> ages_;
