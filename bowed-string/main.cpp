@@ -47,17 +47,6 @@ int main(int argc, char** argv) {
         return 0;
     }
 #ifndef PHYSMOD_VELLUM_EDITOR
-    if (argc >= 2 && (std::string_view(argv[1]) == "--verify-bow-controls" ||
-                      std::string_view(argv[1]) == "--verify-imported-ui" ||
-                      std::string_view(argv[1]) == "--trace-drag-offscreen" ||
-                      std::string_view(argv[1]) == "--trace-drag" ||
-                      std::string_view(argv[1]) == "--trace-bow")) {
-        std::cerr << "This standalone was built without a Vellum editor bundle. "
-                     "Refusing to launch the normal window for an off-screen verifier.\n";
-        return 2;
-    }
-#endif
-#ifndef PHYSMOD_VELLUM_EDITOR
     // A processor-only build is not an interactive Physical Studio standalone.
     // Refuse to open a misleading window when the imported Vellum editor was
     // omitted from the build.  QA and users must receive the real editor or a
@@ -131,6 +120,14 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
 #endif
+    if (argc >= 2) {
+        const std::string_view command(argv[1]);
+        if (command.starts_with("--verify-") || command.starts_with("--trace-") ||
+            command.starts_with("--render-")) {
+            std::cerr << "Invalid BowedString test command or arguments: " << command << '\n';
+            return 2;
+        }
+    }
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
 #ifdef PHYSMOD_VELLUM_EDITOR
