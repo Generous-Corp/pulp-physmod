@@ -20,6 +20,8 @@ set(PHYSMOD_GONG_VELLUM_BUNDLE "" CACHE FILEPATH
     "Generated Vellum JS for Gong and Drum")
 set(PHYSMOD_VA_DRUM_VELLUM_BUNDLE "" CACHE FILEPATH
     "Generated Vellum JS for VaDrum")
+set(PHYSMOD_PULP_SOURCE "" CACHE PATH
+    "Optional Pulp source checkout for shared performance gesture headers")
 if(APPLE AND (PHYSMOD_VA_DRUM_VELLUM_BUNDLE OR PHYSMOD_GONG_VELLUM_BUNDLE OR PHYSMOD_KIT_VELLUM_BUNDLE OR PHYSMOD_MODAL_VELLUM_BUNDLE OR PHYSMOD_VELLUM_BUNDLE OR PHYSMOD_TRUMPET_VELLUM_BUNDLE OR PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE))
     enable_language(OBJCXX)
 endif()
@@ -84,6 +86,11 @@ if(PHYSMOD_BUILD_TESTS)
     add_executable(physmod-instrument-tests test/test_instruments.cpp)
     target_include_directories(physmod-instrument-tests PRIVATE
         ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/va-drum ${CMAKE_SOURCE_DIR}/test)
+    if(PHYSMOD_PULP_SOURCE)
+        target_include_directories(physmod-instrument-tests PRIVATE
+            "${PHYSMOD_PULP_SOURCE}/core/audio/include")
+        target_compile_definitions(physmod-instrument-tests PRIVATE PHYSMOD_PULP_SHARED_GESTURES=1)
+    endif()
     target_link_libraries(physmod-instrument-tests PRIVATE
         ${PHYSMOD_FORMAT_TARGET} ${PHYSMOD_SIGNAL_TARGET} ${PHYSMOD_VIEW_TARGET}
         Catch2::Catch2WithMain BowedStringAssets)

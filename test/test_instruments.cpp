@@ -6,6 +6,9 @@
 #include "support/instrument_probe.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#if defined(PHYSMOD_PULP_SHARED_GESTURES)
+#include <pulp/audio/performance_gesture_adapter.hpp>
+#endif
 #include <catch2/catch_approx.hpp>
 
 #ifndef PHYSMOD_VELLUM_SDK
@@ -34,6 +37,16 @@ using pulp::examples::create_modal_instrument;
 using pulp::examples::create_prepared_piano;
 using pulp::examples::create_bowed_string;
 using pulp::examples::create_gong;
+
+#if defined(PHYSMOD_PULP_SHARED_GESTURES)
+TEST_CASE("Physical Studio consumes the shared Pulp gesture adapter") {
+    const pulp::audio::PerformanceGestureAdapter adapter;
+    auto gesture = adapter.apply("bow-pressure", 0.7f);
+    gesture = adapter.apply("bow-position", 0.35f, gesture);
+    REQUIRE(gesture.pressure == 0.7f);
+    REQUIRE(gesture.position == 0.35f);
+}
+#endif
 
 namespace {
 double cents(double f, double ref) { return 1200.0 * std::log2(f / ref); }
@@ -64,6 +77,7 @@ bool strictly_increasing(const std::array<double, N>& values) {
 
 float classic_position_value(pulp::state::ParamID id, int position) {
     using namespace pulp::examples;
+
     if (id == kPulpKitKickTune)
         return 0.5f + 1.5f * static_cast<float>(position) / 100.0f;
     return static_cast<float>(position);
