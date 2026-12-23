@@ -411,7 +411,8 @@ def verify_bowed_test_dispatch(binary: pathlib.Path, log_path: pathlib.Path, *,
 def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                           extracted_apps: dict[str, pathlib.Path] | None = None,
                           require_library_trace: bool = False,
-                          instruments: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+                          instruments: tuple[str, ...] | None = None,
+                          expected_manifests: dict[str, dict] | None = None) -> list[dict[str, Any]]:
     gates = []
     evidence.mkdir(parents=True, exist_ok=True)
     editors = imported_editors(build)
@@ -447,6 +448,9 @@ def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
             env["DYLD_PRINT_LIBRARIES"] = "1"
         try:
             result["bundle_manifest"] = payload_manifest(app, omit_finder_metadata=True)
+            if expected_manifests is not None and result["bundle_manifest"] != expected_manifests[name]:
+                result["reason"] = "Standalone bundle differs from the passing QA receipt"
+                continue
             if name == "BowedString":
                 verify_bowed_test_dispatch(binary, run_path / "test-dispatch.log", cwd=cwd, env=env)
             with (run_path / "verify.log").open("w") as log:
@@ -574,6 +578,32 @@ def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib
     return result
 
 
+def replay_verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path,
+                                 evidence: pathlib.Path) -> dict[str, Any]:
+    """Replay an explicit BowedString bundle only after its QA receipt matches."""
+    receipt = json.loads(receipt_path.read_text())
+    if receipt.get("schema_version") != 1 or receipt.get("status") != "pass":
+        raise ValueError("A passing Physical Studio QA receipt is required")
+    name = "native-imported-editor-BowedString"
+    gates = [gate for gate in receipt.get("gates", []) if gate.get("name") == name]
+    if len(gates) != 1 or gates[0].get("status") != "pass":
+        raise ValueError("The receipt must contain one passing BowedString editor gate")
+    expected = gates[0].get("bundle_manifest")
+    binary = "Contents/MacOS/BowedString"
+    if not expected or expected.get(binary, [None])[0] != "file":
+        raise ValueError("The receipt is missing the BowedString bundle manifest")
+    if app.suffix != ".app" or not app.is_dir():
+        raise ValueError("An explicit BowedString .app directory is required")
+    app = app.resolve(strict=True)
+    if payload_manifest(app, omit_finder_metadata=True) != expected:
+        raise ValueError(f"BowedString bundle differs from the passing QA receipt: {app}")
+
+    result, = imported_editor_gates(
+        app.parent, evidence, extracted_apps={"BowedString": app}, instruments=("BowedString",),
+        expected_manifests={"BowedString": expected})
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
@@ -584,6 +614,10 @@ def main() -> int:
     parser.add_argument("--importer", default="pulp-import-design",
                         help="DesignIR importer executable (default: pulp-import-design)")
     parser.add_argument("--report", type=pathlib.Path, default=None)
+    parser.add_argument("--replay-verified-bowedstring", type=pathlib.Path, metavar="APP",
+                        help="replay an exact receipt-verified BowedString bundle silently off-screen")
+    parser.add_argument("--verified-receipt", type=pathlib.Path,
+                        help="passing QA receipt for --replay-verified-bowedstring")
     parser.add_argument("--verify-standalone", action="store_true",
                         help="run native interaction and audio verifiers on imported standalone apps")
     parser.add_argument("--standalone-only", action="store_true",
@@ -597,6 +631,22 @@ def main() -> int:
     parser.add_argument("--perfetto-binary", default="perfetto")
     parser.add_argument("--require-perfetto", action="store_true")
     args = parser.parse_args()
+    if bool(args.replay_verified_bowedstring) != bool(args.verified_receipt):
+        parser.error("--replay-verified-bowedstring and --verified-receipt must be supplied together")
+    if args.replay_verified_bowedstring:
+        if not args.report or args.report.resolve() == args.verified_receipt.resolve():
+            parser.error("Verified replay requires a separate --report destination")
+        report_path = args.report.resolve()
+        try:
+            gate = replay_verified_bowedstring(
+                args.replay_verified_bowedstring, args.verified_receipt,
+                report_path.parent / "standalone-evidence")
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(gate, indent=2, sort_keys=True) + "\n")
+        print(json.dumps({"status": gate["status"], "report": str(report_path)}))
+        return 0 if gate["status"] == "pass" else 1
     if bool(args.cello_design_directory) != bool(args.chrome):
         parser.error("--cello-design-directory and --chrome must be supplied together")
     root = args.root.resolve()
