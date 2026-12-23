@@ -684,6 +684,11 @@ static int render_section_ab(StudioEditor& editor, format::Processor& processor,
     prepare.max_buffer_size = block_size;
     format::ProcessContext context;
     context.sample_rate = sample_rate;
+    NSString* build_info_path = [studio_bundle() pathForResource:@"pulp-build-info" ofType:@"json"];
+    NSDictionary* build_info = dictionary(build_info_path ? [NSData dataWithContentsOfFile:build_info_path] : nil);
+    NSString* source_sha = build_info[@"product"][@"source_git_sha"];
+    if (![source_sha isKindOfClass:NSString.class] || !source_sha.length)
+        throw std::runtime_error("Offline render requires packaged source provenance");
     for (const auto profile : {BowedStringProfile::cello_section, BowedStringProfile::violin_section,
                                BowedStringProfile::viola_section, BowedStringProfile::double_bass_section}) {
         if (sweep && profile != BowedStringProfile::cello_section) continue;
@@ -746,6 +751,27 @@ static int render_section_ab(StudioEditor& editor, format::Processor& processor,
                 throw std::runtime_error("Expected a sounding stereo section");
             if (!audio::write_wav_file(path.string(), samples, audio::WavBitDepth::Float32))
                 throw std::runtime_error("Could not write section WAV");
+            const auto configuration = std::string(voicing.id) + ":" + std::to_string(note) +
+                ":" + path.stem().string();
+            const audio::PerformanceRenderProvenance provenance{
+                source_sha.UTF8String, configuration, kBowedFingerVariationSeed, true};
+            if (!provenance.valid())
+                throw std::runtime_error("Missing section render provenance");
+            auto receipt_path = path;
+            receipt_path.replace_extension(".json");
+            const auto file = receipt_path.string();
+            NSDictionary* receipt = @{
+                @"source": source_sha, @"configuration": @(configuration.c_str()),
+                @"seed": @(provenance.seed), @"offline": @(provenance.offline),
+                @"build": build_info, @"midi_note": @(note), @"velocity": @100,
+                @"sample_rate": @(sample_rate), @"block_size": @(block_size),
+                @"note_off_sample": @(hold), @"frames": @(frames),
+                @"expression_cc": @(dynamics ? cc : 100), @"peak": @(peak),
+            };
+            NSData* encoded = [NSJSONSerialization dataWithJSONObject:receipt
+                options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nullptr];
+            if (![encoded writeToFile:@(file.c_str()) atomically:YES])
+                throw std::runtime_error("Could not write section render provenance");
             std::cout << voicing.name << " MIDI " << int(note) << " peak " << peak << '\n';
         }
     }

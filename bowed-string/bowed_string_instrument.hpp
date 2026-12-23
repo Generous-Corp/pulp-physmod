@@ -43,6 +43,8 @@
 
 namespace pulp::examples {
 
+inline constexpr std::uint64_t kBowedFingerVariationSeed = 0;
+
 enum BowedStringParams {
     kBowLevel = 0,
     kBowTune = 1,
@@ -905,7 +907,7 @@ private:
         ages_[idx] = next_age_++;
         const float strength = static_cast<float>(velocity) / 127.0f;
         const int contact_samples = std::max(1, static_cast<int>(sample_rate_ * (0.024 + 0.018 * strength)));
-        constexpr audio::VoiceVariation finger_variation;
+        constexpr audio::VoiceVariation finger_variation{kBowedFingerVariationSeed};
         // Give each contact a repeatable nonzero seed without changing the
         // per-sample noise filter or tying the result to callback boundaries.
         const auto finger_seed = static_cast<std::uint32_t>(
