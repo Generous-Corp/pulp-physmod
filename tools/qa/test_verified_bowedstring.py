@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from physical_studio_qa import payload_manifest, replay_verified_bowedstring
+from physical_studio_qa import payload_manifest, preview_verified_bowedstring, replay_verified_bowedstring
 
 
 class VerifiedBowedStringTests(unittest.TestCase):
@@ -53,6 +53,25 @@ class VerifiedBowedStringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bundle differs"):
             replay_verified_bowedstring(self.app, self.receipt, self.evidence)
         verify.assert_not_called()
+
+
+    @patch("physical_studio_qa.subprocess.Popen")
+    def test_preview_launches_resolved_binary_and_records_identity(self, launch):
+        launch.return_value.pid = 42
+        with patch.dict("os.environ", {"PULP_HEADLESS": "1", "PULP_TEST_OFFSCREEN": "1"}):
+            result = preview_verified_bowedstring(self.app, self.receipt)
+        self.assertEqual(launch.call_args.args, ([str(self.binary.resolve())],))
+        self.assertNotIn("PULP_HEADLESS", launch.call_args.kwargs["env"])
+        self.assertNotIn("PULP_TEST_OFFSCREEN", launch.call_args.kwargs["env"])
+        self.assertEqual(result["pid"], 42)
+        self.assertEqual(result["sha256"], self.expected["Contents/MacOS/BowedString"][1])
+
+    @patch("physical_studio_qa.subprocess.Popen")
+    def test_preview_refuses_changed_bundle_before_launch(self, launch):
+        self.binary.write_bytes(b"older executable")
+        with self.assertRaisesRegex(ValueError, "bundle differs"):
+            preview_verified_bowedstring(self.app, self.receipt)
+        launch.assert_not_called()
 
 
 if __name__ == "__main__":

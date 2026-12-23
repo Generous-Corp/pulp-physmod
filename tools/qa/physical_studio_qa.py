@@ -578,9 +578,8 @@ def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib
     return result
 
 
-def replay_verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path,
-                                 evidence: pathlib.Path) -> dict[str, Any]:
-    """Replay an explicit BowedString bundle only after its QA receipt matches."""
+def verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path):
+    """Resolve an explicit BowedString bundle only after its QA receipt matches."""
     receipt = json.loads(receipt_path.read_text())
     if receipt.get("schema_version") != 1 or receipt.get("status") != "pass":
         raise ValueError("A passing Physical Studio QA receipt is required")
@@ -598,10 +597,30 @@ def replay_verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path,
     if payload_manifest(app, omit_finder_metadata=True) != expected:
         raise ValueError(f"BowedString bundle differs from the passing QA receipt: {app}")
 
+    return app, expected
+
+
+def replay_verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path,
+                                 evidence: pathlib.Path) -> dict[str, Any]:
+    app, expected = verified_bowedstring(app, receipt_path)
     result, = imported_editor_gates(
         app.parent, evidence, extracted_apps={"BowedString": app}, instruments=("BowedString",),
         expected_manifests={"BowedString": expected})
     return result
+
+
+def preview_verified_bowedstring(app: pathlib.Path, receipt_path: pathlib.Path) -> dict[str, Any]:
+    app, expected = verified_bowedstring(app, receipt_path)
+    binary = "Contents/MacOS/BowedString"
+    executable = app / binary
+    environment = os.environ.copy()
+    environment.pop("PULP_HEADLESS", None)
+    environment.pop("PULP_TEST_OFFSCREEN", None)
+    process = subprocess.Popen([str(executable)], cwd=app.parent, env=environment,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"status": "launched", "pid": process.pid, "bundle": str(app),
+            "executable": str(executable), "sha256": expected[binary][1]}
 
 
 def main() -> int:
@@ -614,10 +633,13 @@ def main() -> int:
     parser.add_argument("--importer", default="pulp-import-design",
                         help="DesignIR importer executable (default: pulp-import-design)")
     parser.add_argument("--report", type=pathlib.Path, default=None)
-    parser.add_argument("--replay-verified-bowedstring", type=pathlib.Path, metavar="APP",
+    verified = parser.add_mutually_exclusive_group()
+    verified.add_argument("--replay-verified-bowedstring", type=pathlib.Path, metavar="APP",
                         help="replay an exact receipt-verified BowedString bundle silently off-screen")
+    verified.add_argument("--preview-verified-bowedstring", type=pathlib.Path, metavar="APP",
+                          help="open the exact receipt-verified BowedString bundle visibly")
     parser.add_argument("--verified-receipt", type=pathlib.Path,
-                        help="passing QA receipt for --replay-verified-bowedstring")
+                        help="passing QA receipt for the verified replay or preview")
     parser.add_argument("--verify-standalone", action="store_true",
                         help="run native interaction and audio verifiers on imported standalone apps")
     parser.add_argument("--standalone-only", action="store_true",
@@ -631,8 +653,15 @@ def main() -> int:
     parser.add_argument("--perfetto-binary", default="perfetto")
     parser.add_argument("--require-perfetto", action="store_true")
     args = parser.parse_args()
-    if bool(args.replay_verified_bowedstring) != bool(args.verified_receipt):
-        parser.error("--replay-verified-bowedstring and --verified-receipt must be supplied together")
+    if bool(args.replay_verified_bowedstring or args.preview_verified_bowedstring) != bool(args.verified_receipt):
+        parser.error("Verified replay or preview requires --verified-receipt")
+    if args.preview_verified_bowedstring:
+        try:
+            result = preview_verified_bowedstring(args.preview_verified_bowedstring, args.verified_receipt)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(json.dumps(result))
+        return 0
     if args.replay_verified_bowedstring:
         if not args.report or args.report.resolve() == args.verified_receipt.resolve():
             parser.error("Verified replay requires a separate --report destination")
