@@ -150,16 +150,13 @@ public:
     void paint(canvas::Canvas& canvas) override {
         const auto bounds = local_bounds();
         if (data_) {
-            // Captured design images use a top-left origin. The native macOS
-            // canvas uses a bottom-left image origin, so keep this transform
-            // local to the imported surface.
-            canvas.save();
-            canvas.translate(0.0f, bounds.height);
-            canvas.scale(1.0f, -1.0f);
+            // Vellum's retained Skia canvas already uses the imported
+            // top-left design coordinate system. Do not apply a second
+            // AppKit-style Y flip here, or the entire captured editor is
+            // rendered upside down.
             const bool drawn = canvas.draw_image_from_data(
                 data_, size_, 0.0f, 0.0f,
                 bounds.width, bounds.height);
-            canvas.restore();
             if (drawn) return;
         }
         canvas.set_fill_color(canvas::Color::rgba8(40, 40, 50));
