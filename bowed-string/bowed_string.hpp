@@ -190,6 +190,7 @@ public:
         bridge_pickup_mix_ = 0.0;
         bow_motion_range_ = 0.085;
         motion_ = 0.0;
+        hair_seed_ = 0x6d2b79f5u;
     }
 
     // ── Controls ────────────────────────────────────────────────────────────
