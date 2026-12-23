@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+// Replay the original Cello design with local-only assets and muted audio.
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {mkdir, readFile, realpath, writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const [sourceArgument, outputArgument, chromePath] = process.argv.slice(2);
+if (!sourceArgument || !outputArgument || !chromePath) {
+  throw new Error('Usage: node verify_cello_browser.mjs DESIGN_DIRECTORY NEW_OUTPUT_DIRECTORY CHROME_EXECUTABLE');
+}
+const source = await realpath(sourceArgument);
+const out = path.resolve(outputArgument);
+await mkdir(out);
+const watchdog = setTimeout(() => {
+  console.error('Timed out in the Cello browser replay');
+  ws?.close();
+  chrome.kill();
+  server.close();
+  process.exitCode = 1;
+}, 30_000);
+watchdog.unref();
+const server = createServer(async (req, res) => {
+  try {
+    const relativePath = decodeURIComponent(new URL(req.url, 'http://local').pathname);
+    const file = await realpath(path.resolve(source, '.' + relativePath));
+    if (!file.startsWith(source + path.sep)) throw Error('outside fixture');
+    res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : 'text/html');
+    res.end(await readFile(file));
+  } catch { res.writeHead(404).end(); }
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const chrome = spawn(chromePath, [
+  '--headless','--mute-audio','--no-first-run','--no-default-browser-check',
+  '--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+  '--autoplay-policy=no-user-gesture-required','--remote-debugging-port=0',
+  '--user-data-dir='+path.join(out,'chrome'),'about:blank',
+], {stdio: 'ignore'});
+let launchError;
+chrome.once('error', error => { launchError = error; });
+let ws;
+try {
+  const deadline=Date.now()+12000;
+  let port;
+  while (Date.now() < deadline && !port) {
+    if (launchError) throw launchError;
+    try { port=(await readFile(path.join(out,'chrome/DevToolsActivePort'),'utf8')).split('\n')[0]; }
+    catch { await delay(100); }
+  }
+  assert(port, 'Chrome debugging port unavailable');
+  const targets=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+  let id=0;
+  const pending=new Map();
+  ws.addEventListener('close', () => {
+    for (const request of pending.values()) request.reject(new Error('Chrome debugging connection closed'));
+    pending.clear();
+  });
+  ws.addEventListener('message', ({data}) => {
+    const json=JSON.parse(data);
+    if(json.method==='Runtime.exceptionThrown') console.error(JSON.stringify(json.params.exceptionDetails).slice(0,1800));
+    const p=pending.get(json.id);
+    if (!p) return;
+    pending.delete(json.id);
+    if (json.error) p.reject(Error(JSON.stringify(json.error))); else p.resolve(json.result);
+  });
+  const call=(method,params={})=> new Promise((resolve,reject)=>{
+    pending.set(++id, {resolve, reject});
+    ws.send(JSON.stringify({id, method, params}));
+  });
+  const evaluate=async expression=>{
+    const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    assert(!response.exceptionDetails, JSON.stringify(response.exceptionDetails));
+    return response.result.value;
+  };
+  const wait=async expression=>{
+    for (let i=0;i<100;i++) {
+      const result=await evaluate(expression);
+      if (result) return result;
+      await delay(35);
+    }
+    console.error(await evaluate('({url:location.href, body:document.body.innerText.slice(0,2000), scripts:[...document.scripts].map(s=>s.src)})'));
+    throw Error('missing browser state: '+expression);
+  };
+  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  await call('Page.enable');
+
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:
+    `const port = {name:'QA virtual MIDI'};
+     window.qaMidi = (...data) => port.onmidimessage?.({data:Uint8Array.from(data)});
+     navigator.requestMIDIAccess = async () => ({inputs:new Map([[1,port]])});`});
+  await call('Runtime.enable');
+  await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/CelloPMS.dc.html`});
+  const keyboard='document.querySelector(\'svg[aria-label="Keyboard, click to play"]\')';
+  await wait(keyboard+'?.querySelectorAll("g").length');
+  const readKeyboard=()=>evaluate(`Array.from(${keyboard}.querySelectorAll('g > rect:first-child'),e=>e.getAttribute('fill'))`);
+  const idle=await readKeyboard();
+  const mouse=(type,x,y,buttons)=>call('Input.dispatchMouseEvent',{
+    type,x,y,button:type==='mouseMoved'?'none':'left',buttons,clickCount:1,
+  });
+  const coord=(expression,fx=.5,fy=.5)=>evaluate(`(() => {
+    const r=(${expression}).getBoundingClientRect();
+    return [r.left+r.width*${fx},r.top+r.height*${fy}];
+  })()`);
+  const drag=async([x,y],[tx,ty])=>{
+    await mouse('mousePressed',x,y,1);
+    await mouse('mouseMoved',tx,ty,1);
+    await mouse('mouseReleased',tx,ty,0);
+  };
+  const keyboardTest=async (label, down,up)=>{
+    await down();
+    await delay(60);
+    assert.notDeepEqual(await readKeyboard(),idle,label+' did not light a key');
+    await up();
+    await delay(500);
+    assert.deepEqual(await readKeyboard(),idle,label+' did not release');
+    console.log(label + ' press and release passed');
+  };
+  const qwerty=(type)=>call('Input.dispatchKeyEvent',{type,key:'a',code:'KeyA',windowsVirtualKeyCode:65});
+  await keyboardTest('QWERTY',()=>qwerty('keyDown'),()=>qwerty('keyUp'));
+  const white=await coord(`${keyboard}.querySelector('g > rect:first-child')`,.5,.78);
+  await keyboardTest('Pointer keyboard',()=>mouse('mousePressed',...white,1),()=>mouse('mouseReleased',...white,0));
+  await keyboardTest('MIDI note-on/off',()=>evaluate('qaMidi(0x90,57,110)'),()=>evaluate('qaMidi(0x80,57,0)'));
+  const knob=`Array.from(document.querySelectorAll('div')).find(e=>e.style.width==='96px'&&e.style.touchAction==='none'&&e.querySelector('svg line'))`;
+  const knobValue=()=>evaluate(`${knob}.innerText`);
+  const initialKnob=await knobValue();
+  const start=await coord(knob);
+  await drag(start,[start[0],start[1]-35]);
+  const changedKnob=await knobValue();
+  assert.notEqual(initialKnob,changedKnob);
+  const mode=await coord(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Pro Studio')`);
+  await drag(mode,mode);
+  const pin=`document.querySelector('button[aria-label="Pin to Easy"]')`;
+  await wait(pin+'!==null');
+  const row=`${pin}.parentElement`;
+  const slider=`${row}.children[1]`;
+  const before=await evaluate(`${row}.children[2].textContent`);
+  await drag(await coord(slider,.35),await coord(slider,.75));
+  const after=await evaluate(`${row}.children[2].textContent`);
+  assert.notEqual(before,after);
+  const pinBefore=await evaluate(`${pin}.getAttribute('style')`);
+  const pinPoint=await coord(pin);
+  await drag(pinPoint,pinPoint);
+  assert.notEqual(await evaluate(`${pin}.getAttribute('style')`),pinBefore);
+  const version=await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  await writeFile(path.join(out,'browser-scenarios.json'),JSON.stringify({
+    chrome:version.Browser,viewport:[1280,800],knob:[initialKnob,changedKnob],
+    slider:[before,after],button:'Easy to Pro Studio',pin:'changed',
+    notes:['QWERTY','pointer','injected MIDI'], muted:true
+  },null,2)+'\n');
+} finally {
+  clearTimeout(watchdog);
+  ws?.close();
+  chrome.kill();
+  server.close();
+}
