@@ -36,6 +36,27 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
 #endif
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << "BowedString standalone\n"
+                     "  --help                         show this help\n"
+                     "  --verify-bow-controls DIR      run the off-screen verifier\n"
+                     "  --verify-imported-ui DIR       verify the imported editor\n";
+#ifndef PHYSMOD_VELLUM_EDITOR
+        std::cout << "  (verification requires a Vellum editor bundle in this build)\n";
+#endif
+        return 0;
+    }
+#ifndef PHYSMOD_VELLUM_EDITOR
+    if (argc >= 2 && (std::string_view(argv[1]) == "--verify-bow-controls" ||
+                      std::string_view(argv[1]) == "--verify-imported-ui" ||
+                      std::string_view(argv[1]) == "--trace-drag-offscreen" ||
+                      std::string_view(argv[1]) == "--trace-drag" ||
+                      std::string_view(argv[1]) == "--trace-bow")) {
+        std::cerr << "This standalone was built without a Vellum editor bundle. "
+                     "Refusing to launch the normal window for an off-screen verifier.\n";
+        return 2;
+    }
+#endif
 #ifdef PHYSMOD_VELLUM_EDITOR
     if (argc >= 2 && std::string_view(argv[1]) == "--render-cello-controls") {
         if (argc != 3 && argc != 4) {
