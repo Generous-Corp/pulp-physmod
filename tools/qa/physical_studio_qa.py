@@ -410,10 +410,14 @@ def verify_bowed_test_dispatch(binary: pathlib.Path, log_path: pathlib.Path, *,
 
 def imported_editor_gates(build: pathlib.Path, evidence: pathlib.Path, *,
                           extracted_apps: dict[str, pathlib.Path] | None = None,
-                          require_library_trace: bool = False) -> list[dict[str, Any]]:
+                          require_library_trace: bool = False,
+                          instruments: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
     gates = []
     evidence.mkdir(parents=True, exist_ok=True)
-    for name, (directory, script) in imported_editors(build).items():
+    editors = imported_editors(build)
+    selected = editors if instruments is None else instruments
+    for name in selected:
+        directory, script = editors[name]
         app = (extracted_apps[name] if extracted_apps is not None
                else build / directory / f"{name}.app")
         contents = app / "Contents"
@@ -545,6 +549,31 @@ def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathl
     return result
 
 
+def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib.Path,
+                       evidence: pathlib.Path) -> dict[str, Any]:
+    evidence.mkdir(parents=True, exist_ok=True)
+    run_path = pathlib.Path(tempfile.mkdtemp(prefix="cello-browser-", dir=evidence))
+    output = run_path / "replay"
+    script = root / "tools" / "qa" / "verify_cello_browser.mjs"
+    result = run_gate("browser-imported-editor-Cello", [
+        "node", str(script), str(design), str(output), str(chrome),
+    ], root, timeout=40)
+    result["evidence"] = str(run_path)
+    if result["status"] != "pass":
+        return result
+    try:
+        receipt = (output / "browser-scenarios.json").read_bytes()
+        result["scenarios"] = json.loads(receipt)
+        result["receipt_sha256"] = hashlib.sha256(receipt).hexdigest()
+        result["source_sha256"] = {
+            name: hashlib.sha256((design / name).read_bytes()).hexdigest()
+            for name in ("CelloPMS.dc.html", "Instrument.dc.html")
+        }
+    except (OSError, ValueError) as error:
+        result.update(status="fail", reason=str(error))
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
@@ -559,12 +588,17 @@ def main() -> int:
                         help="run native interaction and audio verifiers on imported standalone apps")
     parser.add_argument("--standalone-only", action="store_true",
                         help="write a receipt scoped to imported standalone app checks")
+    parser.add_argument("--cello-design-directory", type=pathlib.Path,
+                        help="replay the original Cello under Chrome alongside packaged native checks")
+    parser.add_argument("--chrome", type=pathlib.Path, help="Chrome executable for the Cello replay")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--trace-config", type=str)
     parser.add_argument("--trace-output", type=str, default="build/qa/physical-studio.pftrace")
     parser.add_argument("--perfetto-binary", default="perfetto")
     parser.add_argument("--require-perfetto", action="store_true")
     args = parser.parse_args()
+    if bool(args.cello_design_directory) != bool(args.chrome):
+        parser.error("--cello-design-directory and --chrome must be supplied together")
     root = args.root.resolve()
     build = (args.build_dir or root / "build").resolve()
     profiles = (args.profiles or root / "profiles").resolve()
@@ -583,8 +617,15 @@ def main() -> int:
             ], root))
     if not args.standalone_only:
         gates.append(artifact_gate(build))
-    if args.verify_standalone or args.standalone_only:
-        gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence"))
+    cello_only = args.standalone_only and args.cello_design_directory is not None
+    standalone_requested = args.verify_standalone or args.standalone_only
+    if standalone_requested or args.cello_design_directory:
+        instruments = ("BowedString",) if cello_only or not standalone_requested else None
+        gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence",
+                                          instruments=instruments))
+    if args.cello_design_directory:
+        gates.append(cello_browser_gate(root, args.cello_design_directory.resolve(),
+                                        args.chrome.resolve(), report_path.parent / "browser-evidence"))
     if args.verify_standalone and not args.standalone_only:
         gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
         for name, mode in PERCUSSION_AU_EDITOR_MODES.items():
@@ -599,8 +640,11 @@ def main() -> int:
         gates.append(run_trace(args, root))
 
     failed = [g["name"] for g in gates if g.get("status") == "fail"]
+    scope = "imported-standalone" if args.standalone_only else "full"
+    if cello_only:
+        scope = "cello-browser-native"
     report = {"schema_version": 1, "root": str(root), "build": str(build),
-              "scope": "imported-standalone" if args.standalone_only else "full",
+              "scope": scope,
               "gates": gates, "status": "fail" if failed else "pass", "failed_gates": failed}
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
