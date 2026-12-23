@@ -42,6 +42,36 @@ async function document(project) {
     return JSON.parse(await readFile(join(project, generated, materialized), 'utf8'));
 }
 
+function bowedHeader(design) {
+    function descend(node, x = 0, y = 0) {
+        const layout = node.properties?.layout;
+        const left = x + (layout?.x ?? 0);
+        const top = y + (layout?.y ?? 0);
+        if (node.text === 'Bowed strings') return [{ node, x: left, y: top }];
+        return node.children.flatMap(child => descend(child, left, top));
+    }
+
+    const family = descend(design.root);
+    assert.equal(family.length, 1, 'Expected one imported Bowed strings family heading');
+    // The visual header begins with the indicator and instrument title, then
+    // the family heading. Recover the title by its shared row and its text.
+    function titleNodes(node, x = 0, y = 0) {
+        const layout = node.properties?.layout;
+        const left = x + (layout?.x ?? 0);
+        const top = y + (layout?.y ?? 0);
+        if (/^(Cello|Violin|Viola|Double Bass)$/.test(node.text ?? '') &&
+            left < family[0].x && Math.abs(top - family[0].y) < 4) {
+            return [{ id: node.id, x: left, y: top, width: layout.width, height: layout.height }];
+        }
+        return node.children.flatMap(child => titleNodes(child, left, top));
+    }
+
+    const title = titleNodes(design.root);
+    assert.equal(title.length, 1, 'Expected one imported bowed-string title beside the family heading');
+    assert.ok(title[0].width > 0 && title[0].height > 0, 'Imported title needs a positive hit box');
+    return { ...title[0], familyId: family[0].node.id };
+}
+
 const easy = await document(easyProject);
 try {
     const geometry = kit ? 'kitGeometry' : trumpet ? 'trumpetGeometry' : modal ? 'modalGeometry' : 'stringGeometry';
@@ -70,6 +100,13 @@ const proDocs = Object.fromEntries(await Promise.all(
 ));
 const pinnedProject = extraProProjects[groups.length - 1];
 const pinned = pinnedProject ? await document(pinnedProject) : null;
+const bowed = !trumpet && !piano && !modal && !kit && !percussion && !vaDrum;
+if (bowed) {
+    easy.instrumentHeader = bowedHeader(easy);
+    for (const design of [...Object.values(proDocs), ...(pinned ? [pinned] : [])]) {
+        design.instrumentHeader = bowedHeader(design);
+    }
+}
 if (woodwind) {
     // The keyboard and knobs reference paint servers owned by the stage SVG.
     // Gesture coverage by itself also passes when those fills disappear.
@@ -1089,7 +1126,7 @@ try {
             state: {
                 application_id: state.application_id,
                 application_state_version: state.application_state_version,
-                model: state.model,
+                model: bowed ? { ...state.model, instrumentHeader: easy.instrumentHeader } : state.model,
             },
         });
         runtime.restoreStateJSON(seed);

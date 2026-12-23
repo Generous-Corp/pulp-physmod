@@ -748,7 +748,19 @@ function Studio({ model }) {
         }
     }
     const painted = updatePaint(document.root, model, vibration);
-    const root = withLayout(pinned ? layoutPinnedDials(painted, model) : painted,
+    const header = document.instrumentHeader;
+    function updateHeader(node) {
+        if (node.id === header.id)
+            return withLayout({ ...node, text: model.profileTitle }, { width: model.profileTitleWidth });
+        if (node.id === header.familyId)
+            return withLayout(node, { x: model.profileTitleWidth - header.width });
+        if (node.children.length === 0) return node;
+        const children = node.children.map(updateHeader);
+        return children.some((child, index) => child !== node.children[index])
+            ? { ...node, children } : node;
+    }
+    const scene = header && model.profileTitle ? updateHeader(painted) : painted;
+    const root = withLayout(pinned ? layoutPinnedDials(scene, model) : scene,
         { width: 1280, height: 800 });
     const bindings = pro ? proBindings[model.proGroup] : pinned ? {
         ...pinnedBindings,

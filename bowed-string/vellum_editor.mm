@@ -37,6 +37,8 @@
 @implementation PhysicalStudioInstrumentPicker {
     NSMutableArray<NSMenuItem*>* items_;
     NSInteger selectedTag_;
+    NSTrackingArea* hoverArea_;
+    BOOL hovered_;
 }
 @synthesize onSelection;
 
@@ -45,17 +47,56 @@
     if (self) {
         items_ = [NSMutableArray array];
         selectedTag_ = -1;
-        self.bordered = YES;
-        self.bezelStyle = NSBezelStyleRounded;
-        self.showsBorderOnlyWhileMouseInside = YES;
-        self.alignment = NSTextAlignmentLeft;
-        self.font = [NSFont systemFontOfSize:28 weight:NSFontWeightBold];
-        self.contentTintColor = NSColor.controlTextColor;
+        self.bordered = NO;
+        self.focusRingType = NSFocusRingTypeNone;
         self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         self.target = self;
         self.action = @selector(openInstrumentMenu:);
     }
     return self;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (hoverArea_) [self removeTrackingArea:hoverArea_];
+    hoverArea_ = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+        owner:self userInfo:nil];
+    [self addTrackingArea:hoverArea_];
+}
+- (void)mouseEntered:(NSEvent*)event {
+    (void)event;
+    hovered_ = YES;
+    self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent*)event {
+    (void)event;
+    hovered_ = NO;
+    self.needsDisplay = YES;
+}
+- (BOOL)becomeFirstResponder {
+    const BOOL accepted = [super becomeFirstResponder];
+    self.needsDisplay = YES;
+    return accepted;
+}
+- (BOOL)resignFirstResponder {
+    const BOOL accepted = [super resignFirstResponder];
+    self.needsDisplay = YES;
+    return accepted;
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!hovered_ && self.window.firstResponder != self) return;
+    [[NSColor colorWithWhite:1.0 alpha:0.12] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1)
+        xRadius:5 yRadius:5] fill];
+    const CGFloat x = NSMaxX(self.bounds) - 7;
+    const CGFloat y = NSMidY(self.bounds);
+    auto* chevron = [NSBezierPath bezierPath];
+    [chevron moveToPoint:NSMakePoint(x - 3, y + 1)];
+    [chevron lineToPoint:NSMakePoint(x, y - 2)];
+    [chevron lineToPoint:NSMakePoint(x + 3, y + 1)];
+    [[NSColor colorWithWhite:1.0 alpha:0.75] setStroke];
+    [chevron stroke];
 }
 - (NSInteger)selectedTag { return selectedTag_; }
 - (NSInteger)numberOfItems { return items_.count; }
@@ -151,7 +192,7 @@ public:
             return false;
         }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
-            picker_ = [[PhysicalStudioInstrumentPicker alloc] initWithFrame:NSMakeRect(42, studio_height - 72, 214, 42)];
+            picker_ = [[PhysicalStudioInstrumentPicker alloc] initWithFrame:picker_frame_];
             for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
                                        BowedStringProfile::viola, BowedStringProfile::double_bass,
                                        BowedStringProfile::cello_section, BowedStringProfile::violin_section,
@@ -166,16 +207,6 @@ public:
                 if (!select_profile(profile)) [picker_ selectItemWithTag:static_cast<NSInteger>(active_profile_)];
             };
             [canvas addSubview:picker_];
-            if (!family_label_) {
-                family_label_ = [[NSTextField alloc] initWithFrame:NSMakeRect(266, studio_height - 66, 190, 32)];
-                family_label_.stringValue = @"Bowed strings";
-                family_label_.editable = NO;
-                family_label_.bezeled = NO;
-                family_label_.drawsBackground = NO;
-                family_label_.textColor = [NSColor colorWithWhite:0.66 alpha:1.0];
-                family_label_.font = [NSFont systemFontOfSize:20 weight:NSFontWeightRegular];
-                [canvas addSubview:family_label_];
-            }
         }
         return true;
     }
@@ -295,6 +326,27 @@ private:
             if (preset) [model addEntriesFromDictionary:preset];
             if (saved_pins_[index]) model[@"pins"] = saved_pins_[index];
         }
+        const bool switchable = [studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"] != nil;
+        if (switchable) {
+            NSDictionary* header = model[@"instrumentHeader"];
+            if (![header isKindOfClass:NSDictionary.class] ||
+                [header[@"width"] doubleValue] <= 0 || [header[@"height"] doubleValue] <= 0) {
+                NSLog(@"Physical Studio: missing captured instrument title geometry");
+                return false;
+            }
+            const auto selected = profile.value_or(active_profile_);
+            NSString* title = [NSString stringWithUTF8String:bowed_string_voicing(selected).name];
+            const auto captureWidth = [header[@"width"] doubleValue];
+            const auto width = bowed_string_voicing(selected).section
+                ? std::ceil([title sizeWithAttributes:@{NSFontAttributeName:
+                    [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold]}].width) + 3
+                : captureWidth;
+            model[@"profileTitle"] = title;
+            model[@"profileTitleWidth"] = @(width);
+            picker_frame_ = NSMakeRect([header[@"x"] doubleValue] - 3,
+                studio_height - [header[@"y"] doubleValue] - [header[@"height"] doubleValue] - 3,
+                width + 15, [header[@"height"] doubleValue] + 6);
+        }
         model[@"outputLevel"] = @(values[kBowLevel]);
         model[@"tuning"] = @(values[kBowTune]);
         model[@"tone"] = @(values[kBowTone]);
@@ -385,6 +437,7 @@ private:
         *observer_lifetime_ = true;
         view_ = next;
         [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
+        if (picker_) picker_.frame = picker_frame_;
         [container.window makeFirstResponder:view_];
         return true;
     }
@@ -637,7 +690,7 @@ private:
     std::string_view mode_ = "easy";
     std::shared_ptr<bool> observer_lifetime_;
     PhysicalStudioInstrumentPicker* picker_ = nil;
-    NSTextField* family_label_ = nil;
+    NSRect picker_frame_ = NSZeroRect;
     __unsafe_unretained NSView* canvas_ = nil;
     BowedStringProfile active_profile_ = BowedStringProfile::cello;
     std::array<std::optional<Values>, 8> saved_values_{};
