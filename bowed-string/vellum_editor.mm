@@ -1131,6 +1131,24 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         };
         try {
             const auto idle = capture("easy.png");
+            NSBitmapImageRep* idle_image = [NSBitmapImageRep imageRepWithData:
+                [NSData dataWithBytes:idle.data() length:idle.size()]];
+            if (!idle_image || idle_image.pixelsWide != 1280 || idle_image.pixelsHigh != 800)
+                throw std::runtime_error("Cannot read the packaged editor orientation frame");
+            // The authored header is dark and the white keys occupy the bottom
+            // of the frame. Sample mirrored rows to catch a vertical inversion
+            // at the same capture boundary the packaged verifier exercises.
+            const auto row_brightness = [&](NSInteger y) {
+                double brightness = 0;
+                for (NSInteger x = 450; x < 780; x += 5) {
+                    NSColor* color = [[idle_image colorAtX:x y:y]
+                        colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                    brightness += color.redComponent;
+                }
+                return brightness / 66.0;
+            };
+            if (row_brightness(763) - row_brightness(36) < 0.30)
+                throw std::runtime_error("Packaged editor orientation mismatch: expected piano keys below the header");
             const float initial_wood = store.get_normalized(kBowWood);
             const auto check_sound = [&](float x, float wood, const char* frame) {
                 const auto before = store.get_normalized(kBowWood);
