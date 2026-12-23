@@ -312,7 +312,15 @@ public:
     }
 
     void bow_on(double projection_rise_seconds = 0.0, double contact_gain = 0.0, double stroke_seconds = 0.165, double onset_delay = 0.025, double onset_speed = 0.0) noexcept {
-        onset_speed_ = is_silent() ? onset_speed : 0.0;
+        // A stopped string needs a stronger initial bite than a string already
+        // in motion. Keep this entirely inside the bow onset, so the UX still
+        // exposes the same force and position controls while re-bows remain
+        // smooth. This follows the measured state-dependent onset behavior in
+        // the Cremona reference model.
+        const double stopped_bite = is_silent()
+            ? (0.35 + 0.65 * force_) * (0.8 + 0.2 * grip_scale_)
+            : 0.0;
+        onset_speed_ = std::max(onset_speed, stopped_bite);
         if (projection_rise_seconds > 0.0 && is_silent()) {
             projection_phase_ = 0.0;
             // Close to the bridge the sustained oscillation takes longer to
@@ -464,6 +472,12 @@ public:
         const double high = pickup_velocity - contact_low_;
         const double effective_tilt = std::max(-0.95, tilt + transient_tilt);
         double pickup = pickup_velocity + effective_tilt * high;
+        // Bow-hair noise is localized to changing contact, and scales with bow
+        // speed. It gives attacks and bow reversals a physical texture without
+        // adding a persistent noise source or a new control.
+        const double hair = change * std::abs(v_bow_ - v_string) *
+            (0.0015 + 0.0025 * std::clamp(std::abs(v_bow_) / 0.2, 0.0, 1.0));
+        pickup += hair * hair_noise();
         if (bridge_pickup) {
             // Bow Change Noise follows the bow contact even when the bridge
             // provides part of the sustained pickup.
@@ -523,6 +537,14 @@ private:
         double s = std::abs(slope_ * grip_scale_ * dv) + kFrictionKnee;
         double rho = 1.0 / (s * s * s * s);  // s^(-4), no pow() on the audio path
         return std::min(rho, 1.0);
+    }
+
+    double hair_noise() noexcept {
+        hair_seed_ ^= hair_seed_ << 13;
+        hair_seed_ ^= hair_seed_ >> 17;
+        hair_seed_ ^= hair_seed_ << 5;
+        return static_cast<double>(static_cast<std::int32_t>(hair_seed_)) /
+               static_cast<double>(INT32_MAX);
     }
 
     static double clamp_state(double x) noexcept {
@@ -613,6 +635,7 @@ private:
     double bridge_pickup_mix_ = 0;
     double bow_motion_range_ = 0.085;
     double motion_ = 0, motion_step_ = 0;
+    std::uint32_t hair_seed_ = 0x6d2b79f5u;
     double dispersion_ = 0, dispersion_memory_ = 0;
     double contact_low_ = 0.0;
     double bow_contact_low_ = 0.0;
