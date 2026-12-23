@@ -31,7 +31,7 @@
 - (void)addItemWithTitle:(NSString*)title;
 - (void)setLastItemTag:(NSInteger)tag;
 - (BOOL)selectItemWithTag:(NSInteger)tag;
-- (void)selectInstrument:(id)sender;
+- (void)openInstrumentMenu:(id)sender;
 @end
 
 @implementation PhysicalStudioInstrumentPicker {
@@ -53,7 +53,7 @@
         self.contentTintColor = NSColor.controlTextColor;
         self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         self.target = self;
-        self.action = @selector(selectInstrument:);
+        self.action = @selector(openInstrumentMenu:);
     }
     return self;
 }
@@ -86,11 +86,11 @@
 }
 - (void)selectMenuItem:(NSMenuItem*)sender {
     [self selectItemWithTag:sender.tag];
-    [self selectInstrument:self];
-}
-- (void)selectInstrument:(id)sender {
-    (void)sender;
     if (self.onSelection) self.onSelection(self.selectedTag);
+}
+- (void)openInstrumentMenu:(id)sender {
+    (void)sender;
+    [self.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSMinY(self.bounds)) inView:self];
 }
 @end
 
@@ -135,8 +135,6 @@ public:
         }
         if ([studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"]) {
             picker_ = [[PhysicalStudioInstrumentPicker alloc] initWithFrame:NSMakeRect(42, studio_height - 72, 214, 42)];
-            picker_.target = picker_;
-            picker_.action = @selector(selectInstrument:);
             for (const auto profile : {BowedStringProfile::cello, BowedStringProfile::violin,
                                        BowedStringProfile::viola, BowedStringProfile::double_bass,
                                        BowedStringProfile::cello_section, BowedStringProfile::violin_section,
