@@ -1,7 +1,7 @@
-// Mount a bundled wind or brass CLAP editor in a hidden Cocoa parent.
+// Mount a bundled Physical Studio CLAP editor in a hidden Cocoa parent.
 // clang++ -std=c++20 -fobjc-arc -I <sdk>/external/clap/include -framework Cocoa \
 //   tools/qa/verify_wind_clap_editor.mm -o build/verify-wind-clap-editor
-// build/verify-wind-clap-editor </path/to/bundle.clap> <descriptor-id|--all> <descriptor-count>
+// build/verify-wind-clap-editor </path/to/bundle.clap> <descriptor-id|--all|--bowed> <descriptor-count>
 #import <Cocoa/Cocoa.h>
 #include <clap/clap.h>
 #include <clap/ext/gui.h>
@@ -21,10 +21,11 @@ static NSView* find_studio(NSView* view) {
     return nil;
 }
 
-static void verify_editor(const clap_plugin_factory_t* factory, const char* descriptor_id) {
+static void verify_editor(const clap_plugin_factory_t* factory, const char* descriptor_id,
+                          bool bowed = false) {
     @autoreleasepool {
         const clap_host_t host = {
-            .clap_version = CLAP_VERSION, .name = "Wind editor verifier",
+            .clap_version = CLAP_VERSION, .name = "Physical Studio editor verifier",
             .vendor = "Pulp", .url = "https://github.com/Generous-Corp/pulp", .version = "1",
             .get_extension = [](const clap_host_t*, const char*) -> const void* { return nullptr; },
             .request_restart = [](const clap_host_t*) {},
@@ -36,12 +37,15 @@ static void verify_editor(const clap_plugin_factory_t* factory, const char* desc
         auto* params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
         auto* gui = static_cast<const clap_plugin_gui_t*>(plugin->get_extension(plugin, CLAP_EXT_GUI));
         CHECK(params && gui && gui->is_api_supported(plugin, CLAP_WINDOW_API_COCOA, false));
-        const clap_event_param_value_t breath = {
-            .header = {.size = sizeof(breath), .space_id = CLAP_CORE_EVENT_SPACE_ID, .type = CLAP_EVENT_PARAM_VALUE},
-            .param_id = 11, .note_id = -1, .port_index = -1, .channel = -1, .key = -1, .value = 0.31,
+        const clap_id preserved_id = bowed ? 5 : 11;
+        const clap_id dial_id = bowed ? 4 : 1;
+        const double preserved_value = bowed ? 31.0 : 0.31;
+        const clap_event_param_value_t preserved = {
+            .header = {.size = sizeof(preserved), .space_id = CLAP_CORE_EVENT_SPACE_ID, .type = CLAP_EVENT_PARAM_VALUE},
+            .param_id = preserved_id, .note_id = -1, .port_index = -1, .channel = -1, .key = -1, .value = preserved_value,
         };
         const clap_input_events_t input = {
-            .ctx = const_cast<clap_event_param_value_t*>(&breath),
+            .ctx = const_cast<clap_event_param_value_t*>(&preserved),
             .size = [](const clap_input_events_t*) -> uint32_t { return 1; },
             .get = [](const clap_input_events_t* events, uint32_t i) -> const clap_event_header_t* {
                 return i == 0 ? &static_cast<const clap_event_param_value_t*>(events->ctx)->header : nullptr;
@@ -52,7 +56,7 @@ static void verify_editor(const clap_plugin_factory_t* factory, const char* desc
         };
         params->flush(plugin, &input, &output);
         double before = 0, after = 0;
-        CHECK(params->get_value(plugin, 11, &before) && std::abs(before - 0.31) < 0.001);
+        CHECK(params->get_value(plugin, preserved_id, &before) && std::abs(before - preserved_value) < 0.001);
         CHECK(gui->create(plugin, CLAP_WINDOW_API_COCOA, false));
         const NSRect frame = NSMakeRect(0, 0, 1280, 800);
         NSWindow* host_window = [[NSWindow alloc] initWithContentRect:frame
@@ -64,9 +68,9 @@ static void verify_editor(const clap_plugin_factory_t* factory, const char* desc
         CHECK(gui->show(plugin));
         NSView* studio = find_studio(parent);
         CHECK(studio);
-        CHECK(params->get_value(plugin, 11, &after) && std::abs(before - after) < 0.001);
+        CHECK(params->get_value(plugin, preserved_id, &after) && std::abs(before - after) < 0.001);
         double dial_before = 0, dial_after = 0;
-        CHECK(params->get_value(plugin, 1, &dial_before));
+        CHECK(params->get_value(plugin, dial_id, &dial_before));
         const auto event = [&](NSEventType type, CGFloat y) {
             const NSPoint location = [studio convertPoint:NSMakePoint(89, studio.isFlipped ? y : 800 - y)
                                                    toView:nil];
@@ -77,10 +81,10 @@ static void verify_editor(const clap_plugin_factory_t* factory, const char* desc
         [studio mouseDown:event(NSEventTypeLeftMouseDown, 570)];
         [studio mouseDragged:event(NSEventTypeLeftMouseDragged, 530)];
         [studio mouseUp:event(NSEventTypeLeftMouseUp, 530)];
-        CHECK(params->get_value(plugin, 1, &dial_after));
-        CHECK(std::abs(dial_after - dial_before - 0.2) < 0.005);
-        CHECK(params->get_value(plugin, 11, &after) && std::abs(before - after) < 0.001);
-        printf("%s mounted native editor; breath %.3f -> %.3f; dial %.3f -> %.3f\n",
+        CHECK(params->get_value(plugin, dial_id, &dial_after));
+        CHECK(std::abs(dial_after - dial_before - (bowed ? 20.0 : 0.2)) < 0.005);
+        CHECK(params->get_value(plugin, preserved_id, &after) && std::abs(before - after) < 0.001);
+        printf("%s mounted native editor; preserved parameter %.3f -> %.3f; dial %.3f -> %.3f\n",
                descriptor_id, before, after, dial_before, dial_after);
         gui->destroy(plugin);
         plugin->destroy(plugin);
@@ -102,12 +106,13 @@ int main(int argc, char** argv) {
         CHECK(entry && entry->init(argv[1]));
         auto* factory = static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
         CHECK(factory && factory->get_plugin_count(factory) == expected_count);
-        if (std::string_view(argv[2]) == "--all") {
+        const auto selection = std::string_view(argv[2]);
+        if (selection == "--all" || selection == "--bowed") {
             std::unordered_set<std::string_view> ids;
             for (uint32_t index = 0; index < expected_count; ++index) {
                 const auto* descriptor = factory->get_plugin_descriptor(factory, index);
                 CHECK(descriptor && descriptor->id && ids.insert(descriptor->id).second);
-                verify_editor(factory, descriptor->id);
+                verify_editor(factory, descriptor->id, selection == "--bowed");
             }
         } else {
             verify_editor(factory, argv[2]);

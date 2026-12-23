@@ -114,9 +114,9 @@ def wind_au_names(build: pathlib.Path) -> tuple[str, ...]:
                  if values.get(option))
 
 
-def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
-                           extracted_claps: dict[str, pathlib.Path] | None = None) -> list[dict[str, Any]]:
-    targets = [(name, count) for name, count in (("Trumpet", 15), ("Woodwind", 14))
+def native_clap_editor_gates(build: pathlib.Path, editors: dict, *,
+                             extracted_claps: dict[str, pathlib.Path] | None = None) -> list[dict[str, Any]]:
+    targets = [(name, count) for name, count in (("Trumpet", 15), ("Woodwind", 14), ("BowedString", 8))
                if name in editors]
     if not targets:
         return []
@@ -141,15 +141,16 @@ def wind_clap_editor_gates(build: pathlib.Path, editors: dict, *,
                if not key.startswith(("DYLD_", "PULP_"))}
         env["PULP_AUDIO_DEVICE"] = "null"
         for name, count in targets:
+            gate = f"native-clap-editor-{name}"
             bundle = (build / "CLAP" / f"{name}.clap" if extracted_claps is None
                       else extracted_claps.get(name))
             if bundle is None or not bundle.is_dir():
-                results.append({"name": f"wind-clap-editor-{name}", "status": "fail",
+                results.append({"name": gate, "status": "fail",
                                 "reason": "Missing native CLAP bundle"})
                 continue
             before = payload_manifest(bundle, omit_finder_metadata=True)
-            result = run_gate(f"wind-clap-editor-{name}", [
-                str(probe), str(bundle), "--all", str(count),
+            result = run_gate(gate, [
+                str(probe), str(bundle), "--bowed" if name == "BowedString" else "--all", str(count),
             ], pathlib.Path("/"), timeout=180, env=env)
             if before != payload_manifest(bundle, omit_finder_metadata=True):
                 result.update(status="fail", reason="CLAP bundle changed during verification")
@@ -591,7 +592,7 @@ def main() -> int:
         for name in wind_au_names(build):
             gates.append(au_editor_gate(f"wind-au-editor-{name}", build / "AU" / f"{name}.component",
                                         "--wind-catalog"))
-        gates.extend(wind_clap_editor_gates(build, imported_editors(build)))
+        gates.extend(native_clap_editor_gates(build, imported_editors(build)))
     if args.design_file:
         gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:

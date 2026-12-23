@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from physical_studio_qa import (PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
-                                string_evidence, wind_au_names, wind_clap_editor_gates)
+                                string_evidence, wind_au_names, native_clap_editor_gates)
 
 
 def verify_package_payload(package, staged_root, expanded):
@@ -266,7 +266,7 @@ def main():
             checks.extend([*editor_checks, *audio_checks])
             extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                                if kind == 'CLAP'}
-            checks.extend(wind_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
+            checks.extend(native_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
             }, indent=2) + '\n')
