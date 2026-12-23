@@ -152,6 +152,7 @@ TEST_CASE("BowedString imported surface has native parameter hit targets",
     auto* pro = dynamic_cast<pulp::view::TextButton*>(find_view(*editor, "imported-pro"));
     REQUIRE(pro != nullptr);
     REQUIRE(pro->on_click);
+    CHECK(pro->opacity() > 0.0f);
     pro->on_click();
     CHECK(typed_editor->ui_state().mode == "pro");
     editor->set_bounds({0, 0, 1280, 800});

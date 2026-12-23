@@ -138,8 +138,9 @@ public:
         slider().set_drag_sensitivity(200);
     }
 
-    // The captured knob already carries its pointer and arc.
-    void paint(canvas::Canvas&) override {}
+    // The imported artwork is a static reference frame. The native control
+    // must draw its current arc/value so a drag is visibly acknowledged.
+    void paint(canvas::Canvas& canvas) override { view::Knob::paint(canvas); }
 };
 
 class EmbeddedImageView final : public view::View {
@@ -476,7 +477,10 @@ private:
         auto button = std::make_unique<view::TextButton>("");
         button->set_id(std::move(id));
         button->set_style(view::TextButton::Style::ghost);
-        button->set_opacity(0.0f);
+        // Keep the target understated, but visible enough to acknowledge a
+        // press over the static imported artwork. Fully transparent targets
+        // made successful clicks indistinguishable from missed clicks.
+        button->set_opacity(0.12f);
         button->set_position(view::View::Position::absolute);
         button->set_left(left);
         button->set_top(20.0f);
