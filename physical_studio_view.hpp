@@ -144,6 +144,11 @@ public:
 
 class EmbeddedImageView final : public view::View {
 public:
+    // Imported DesignIR and the retained native canvas share a top-left
+    // origin. Keep this contract explicit so a platform-specific Y flip
+    // cannot silently be reintroduced around the image draw.
+    static constexpr bool uses_top_left_design_coordinates() { return true; }
+
     EmbeddedImageView(const unsigned char* data, std::size_t size)
         : data_(data), size_(size) {}
 

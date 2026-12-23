@@ -38,6 +38,12 @@ using pulp::examples::create_prepared_piano;
 using pulp::examples::create_bowed_string;
 using pulp::examples::create_gong;
 
+TEST_CASE("Imported Physical Studio artwork keeps DesignIR top-left orientation",
+          "[ui][import][orientation]") {
+    REQUIRE(pulp::examples::physical_studio_ui::EmbeddedImageView::
+                uses_top_left_design_coordinates());
+}
+
 #if defined(PHYSMOD_PULP_SHARED_GESTURES)
 TEST_CASE("Physical Studio consumes the shared Pulp gesture adapter") {
     const pulp::audio::PerformanceGestureAdapter adapter;
