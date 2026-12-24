@@ -430,8 +430,13 @@ void verify_gong(const std::filesystem::path& evidence) {
 
     click(537,310,50);
     click(687,310,50);
-    click(945,345,29);
-    click(1060,345,29);
+    const auto stage_serial = editor.strike_serial();
+    for (const float x : {945.0f, 1060.0f}) {
+        pointer(Phase::down, x, 345);
+        pointer(Phase::up, x, 345);
+        if (editor.strike_serial() != stage_serial)
+            throw std::runtime_error("An empty area of the Gong stage triggered a strike");
+    }
     click(157,742,48);
     click(196,742,50);
     const auto key = [&](NSEventType type) {
@@ -480,7 +485,10 @@ void verify_gong(const std::filesystem::path& evidence) {
             tap(x,y);
             processor.prepare(prepare);
             const auto previous = editor.strike_serial();
-            if (probe.tab == 137) tap(945,345); else tap(537,310);
+            if (probe.tab == 137)
+                tap(157, 742);
+            else
+                tap(537, 310);
             if (editor.strike_serial() != previous + 1)
                 throw std::runtime_error("Missing probe hit");
             std::vector<float> samples;

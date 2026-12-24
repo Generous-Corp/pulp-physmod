@@ -340,11 +340,12 @@ function verifyEditor(runtime, overlays) {
         };
         hit(537, 310, 'gong', 'centre');
         hit(687, 310, 'gong', 'edge');
-        hit(945, 345, 'drum', 'centre');
-        hit(1060, 345, 'drum', 'edge');
         const serial = model().strike.serial;
-        act(target, 'press', { x: 770, y: 160 });
-        assert.equal(model().strike.serial, serial);
+        for (const [x, y] of [[945, 345], [1060, 345], [770, 160]]) {
+            act(target, 'press', { x, y });
+            act(target, 'release', {});
+            assert.equal(model().strike.serial, serial);
+        }
         for (const note of [49, 50]) {
             const id = control('play:pointer:' + note);
             act(id, 'press', {});
