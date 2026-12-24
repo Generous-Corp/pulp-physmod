@@ -485,10 +485,14 @@ void verify_gong(const std::filesystem::path& evidence) {
             tap(x,y);
             processor.prepare(prepare);
             const auto previous = editor.strike_serial();
-            if (probe.tab == 137)
+            if (probe.tab == 137) {
+                tap(1140, 26);
                 tap(157, 742);
-            else
+                tap(1215, 26);
+                tap(probe.tab, 578);
+            } else {
                 tap(537, 310);
+            }
             if (editor.strike_serial() != previous + 1)
                 throw std::runtime_error("Missing probe hit");
             std::vector<float> samples;
