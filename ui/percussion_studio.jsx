@@ -159,6 +159,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
     if (node.text?.startsWith('Instrument art:') && model.strike)
         return { ...node, text: names[model.strike.pad] + ' · ' + model.strike.zone };
     if (eventNote !== null) {
+        const black = [1, 3, 6, 8, 10].includes(eventNote % 12);
         if (path && active)
             next = { ...next, properties: { ...next.properties, path: { ...path, fill: '#F08A6E' } } };
         else if (path && offset && !black && !node.id.endsWith(':shape'))
