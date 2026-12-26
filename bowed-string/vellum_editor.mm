@@ -284,6 +284,7 @@ public:
 
     bool note_held(int note) const { return notes_[static_cast<std::size_t>(note)]; }
     std::string_view mode() const { return mode_; }
+    CALayer* editor_layer() const { return view_.layer; }
 
 private:
     using Values = std::array<float, kBowWolf + 1>;
@@ -1027,29 +1028,37 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
         if (presentation) {
             // Diagnostic process only. Observe actual Metal presentation, independently
             // of display-link ticks and synchronous event-handler timings.
+            struct Frame {
+                double acquired;
+                double presented;
+                double callback;
+            };
             struct Frames {
                 std::mutex mutex;
-                std::vector<double> times;
+                std::vector<Frame> samples;
                 int requested = 0;
                 int acquired = 0;
-                int callbacks = 0;
             };
             auto frames = std::make_shared<Frames>();
+            CALayer* editor_layer = editor.editor_layer();
+            if (!burst && ![editor_layer isKindOfClass:CAMetalLayer.class]) return 1;
             auto method = class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable));
             if (!method) return 1;
             auto original = method_getImplementation(method);
             auto hook = imp_implementationWithBlock(^id<CAMetalDrawable>(CAMetalLayer* layer) {
                 auto drawable = reinterpret_cast<id<CAMetalDrawable>(*)(id, SEL)>(original)(
                     layer, @selector(nextDrawable));
+                if (layer != editor_layer) return drawable;
+                const double acquired = CACurrentMediaTime();
                 {
                     std::lock_guard guard(frames->mutex);
                     ++frames->requested;
                     if (drawable) ++frames->acquired;
                 }
                 [drawable addPresentedHandler:^(id<MTLDrawable> item) {
+                    const double callback = CACurrentMediaTime();
                     std::lock_guard guard(frames->mutex);
-                    ++frames->callbacks;
-                    if (item.presentedTime > 0) frames->times.push_back(item.presentedTime);
+                    frames->samples.push_back({acquired, item.presentedTime, callback});
                 }];
                 return drawable;
             });
@@ -1216,7 +1225,26 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             const bool complete_view = uninterrupted && visible && unoccluded;
             [window orderOut:nil];
             std::lock_guard guard(frames->mutex);
-            std::sort(frames->times.begin(), frames->times.end());
+            std::vector<double> presentation_times;
+            if (!burst) {
+                // Some virtual GPUs invoke the handler with no presentation
+                // timestamp. Preserve both clocks and never substitute one for the other.
+                std::ofstream timing(output / "drawables.csv");
+                timing << "acquired_us,presented_us,callback_us,has_presented_time\n";
+                const auto relative = [&](double t) { return std::llround((t - epoch) * 1e6); };
+                for (const auto& sample : frames->samples) {
+                    const bool timed = std::isfinite(sample.presented) && sample.presented > 0;
+                    timing << relative(sample.acquired) << ','
+                           << (timed ? relative(sample.presented) : 0) << ','
+                           << relative(sample.callback) << ',' << timed << '\n';
+                    if (timed && sample.acquired >= epoch && sample.presented >= sample.acquired &&
+                        sample.presented <= sample.callback && sample.presented <= end)
+                        presentation_times.push_back(sample.presented);
+                }
+                timing.close();
+                if (!timing) return 1;
+                std::sort(presentation_times.begin(), presentation_times.end());
+            }
             std::ofstream log(output / "drag.json");
             log << "[";
             for (const auto& slice : slices)
@@ -1225,8 +1253,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     << R"(","ts":)" << slice.start_us - offset << R"(,"dur":)" << slice.duration_us << "},";
             double last = 0;
             int presented = 0;
-            for (double t : frames->times) {
-                if (t < epoch || t > end) continue;
+            for (double t : presentation_times) {
                 if (last) log << R"({"ph":"X","pid":1,"tid":2,"name":"presentationInterval","ts":)"
                     << std::llround((last-epoch)*1e6) << R"(,"dur":)" << (std::llround((t-epoch)*1e6) - std::llround((last-epoch)*1e6)) << "},";
                 last = t;
@@ -1246,7 +1273,7 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 std::cerr << "Window visible=" << visible << " unoccluded=" << unoccluded
                           << " | drawable requests=" << frames->requested
                           << " acquired=" << frames->acquired
-                          << " callbacks=" << frames->callbacks << '\n';
+                          << " callbacks=" << frames->samples.size() << '\n';
             }
             return log && values && (burst || (complete_view && presented >= 2)) && (sustained ? bow_verified : changes == 96) ? 0 : 1;
         }
