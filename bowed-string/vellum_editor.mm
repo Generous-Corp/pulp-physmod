@@ -426,6 +426,7 @@ private:
             NSLog(@"Physical Studio: %s", error.c_str());
             return false;
         }
+        finish_control_drag();
         observer_lifetime_ = std::move(enabled);
         [view_ removeFromSuperview];
         if (profile) {
@@ -489,6 +490,7 @@ private:
         if (!instrument_) return;
         auto* bytes = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* model = dictionary(bytes)[@"state"][@"model"];
+        observe_control_drag(model);
         const auto normalized = [&](NSString* name) {
             id value = model[name];
             if (![value isKindOfClass:NSNumber.class] ||
@@ -554,115 +556,115 @@ private:
                                                         @"originalSound": model[@"originalSound"]} : nil;
         if (style != playing_style_) {
             playing_style_ = style;
-            params_.set_normalized(kBowPlayingStyle, static_cast<float>(style) / 3.0f);
+            set_control(params_, kBowPlayingStyle, static_cast<float>(style) / 3.0f);
         }
         if (output_level != output_level_) {
             output_level_ = output_level;
-            params_.set_normalized(kBowLevel, output_level_);
+            set_control(params_, kBowLevel, output_level_);
         }
         if (tuning != tuning_) {
             tuning_ = tuning;
-            params_.set_normalized(kBowTune, tuning_);
+            set_control(params_, kBowTune, tuning_);
         }
         if (tone != tone_) {
             tone_ = tone;
-            params_.set_normalized(kBowTone, tone_);
+            set_control(params_, kBowTone, tone_);
         }
         if (speed != speed_) {
             speed_ = speed;
-            params_.set_normalized(kBowSpeed, speed_);
+            set_control(params_, kBowSpeed, speed_);
         }
         if (grip != grip_) {
             grip_ = grip;
-            params_.set_normalized(kBowGrip, grip_);
+            set_control(params_, kBowGrip, grip_);
         }
         if (attack != attack_) {
             attack_ = attack;
-            params_.set_normalized(kBowAttack, attack_);
+            set_control(params_, kBowAttack, attack_);
         }
         if (width != width_) {
             width_ = width;
-            params_.set_normalized(kBowWidth, width_);
+            set_control(params_, kBowWidth, width_);
         }
         if (change != change_) {
             change_ = change;
-            params_.set_normalized(kBowChangeNoise, change_);
+            set_control(params_, kBowChangeNoise, change_);
         }
         if (distance != distance_) {
             distance_ = distance;
-            params_.set_normalized(kBowDistance, distance_);
+            set_control(params_, kBowDistance, distance_);
         }
         if (width_mix != width_mix_) {
             width_mix_ = width_mix;
-            params_.set_normalized(kBowStereoWidth, width_mix_);
+            set_control(params_, kBowStereoWidth, width_mix_);
         }
         if (room != room_) {
             room_ = room;
-            params_.set_normalized(kBowRoom, room_);
+            set_control(params_, kBowRoom, room_);
         }
         if (room_early != room_early_) {
             room_early_ = room_early;
-            params_.set_normalized(kBowEarly, room_early_);
+            set_control(params_, kBowEarly, room_early_);
         }
         if (room_tail != room_tail_) {
             room_tail_ = room_tail;
-            params_.set_normalized(kBowTail, room_tail_);
+            set_control(params_, kBowTail, room_tail_);
         }
         if (sympathetic != sympathetic_) {
             sympathetic_ = sympathetic;
-            params_.set_normalized(kBowSympathetic, sympathetic_);
+            set_control(params_, kBowSympathetic, sympathetic_);
         }
         if (stiffness != stiffness_) {
             stiffness_ = stiffness;
-            params_.set_normalized(kBowStiffness, stiffness_);
+            set_control(params_, kBowStiffness, stiffness_);
         }
         if (finger_noise != finger_noise_) {
             finger_noise_ = finger_noise;
-            params_.set_normalized(kBowFingerNoise, finger_noise_);
+            set_control(params_, kBowFingerNoise, finger_noise_);
         }
         if (body_size != body_size_) {
             body_size_ = body_size;
-            params_.set_normalized(kBowBodySize, body_size_);
+            set_control(params_, kBowBodySize, body_size_);
         }
         if (wood != wood_) {
             wood_ = wood;
-            params_.set_normalized(kBowWood, wood_);
+            set_control(params_, kBowWood, wood_);
         }
         if (resonance != resonance_) {
             resonance_ = resonance;
-            params_.set_normalized(kBowResonance, resonance_);
+            set_control(params_, kBowResonance, resonance_);
         }
         if (wolf_tone != wolf_tone_) {
             wolf_tone_ = wolf_tone;
-            params_.set_normalized(kBowWolf, wolf_tone_);
+            set_control(params_, kBowWolf, wolf_tone_);
         }
         if (pressure != pressure_) {
             pressure_ = pressure;
-            params_.set_normalized(kBowForce, pressure_);
+            set_control(params_, kBowForce, pressure_);
         }
         if (position != position_) {
             position_ = position;
-            params_.set_normalized(kBowPosition, position_);
+            set_control(params_, kBowPosition, position_);
         }
         if (damping != damping_) {
             damping_ = damping;
-            params_.set_normalized(kBowDecay, 1.0f - damping_);
+            set_control(params_, kBowDecay, 1.0f - damping_);
         }
         if (vibrato != vibrato_) {
             vibrato_ = vibrato;
-            params_.set_normalized(kBowVibrato, vibrato_);
+            set_control(params_, kBowVibrato, vibrato_);
         }
         if (vibrato_rate != vibrato_rate_) {
             vibrato_rate_ = vibrato_rate;
-            params_.set_normalized(kBowVibratoRate, vibrato_rate_);
+            set_control(params_, kBowVibratoRate, vibrato_rate_);
         }
         if (portamento != portamento_) {
             portamento_ = portamento;
-            params_.set_normalized(kBowPortamento, portamento_);
+            set_control(params_, kBowPortamento, portamento_);
         }
         if (expression != expression_) {
             expression_ = expression;
-            params_.set_normalized(kBowExpression, expression_);
+            set_control(params_, kBowExpression, expression_);
         }
         if (bend != bend_) {
             bend_ = bend;
@@ -1090,15 +1092,19 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 if (sustained) {
                     // Run the instrument at audio cadence concurrently with UI
                     // presentation. This diagnostic does not open an audio device.
+                    Clock::time_point capture_complete{};
                     const auto frame_bytes = [&](const std::string& name) {
                         const auto start = Clock::now();
                         std::vector<std::uint8_t> bytes;
                         if (!editor.capture_png(bytes))
                             throw std::runtime_error("Failed to capture sustained bow frame");
+                        // Stop the render measurement before disk I/O. This measures
+                        // Skia capture and PNG encoding, not monitor presentation.
+                        capture_complete = Clock::now();
+                        trace_between("sustainedBowCapture", start, capture_complete);
                         std::ofstream file(output / name, std::ios::binary);
                         file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
                         if (!file) throw std::runtime_error("Could not write sustained bow frame");
-                        trace("sustainedBowCapture", start);
                         return bytes;
                     };
                     const auto idle_frame = burst ? frame_bytes("before-bow.png") : std::vector<std::uint8_t>{};
@@ -1133,10 +1139,12 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     if (burst) {
                         std::vector<std::vector<std::uint8_t>> frames_seen;
                         for (int i = 0; i < 12; ++i) {
-                            pump(epoch + (i + 1) * 0.1);
+                            // The initial sample has no artificial 100 ms wait. Later
+                            // samples remain spaced to test continued animation.
+                            if (i != 0) pump(CACurrentMediaTime() + 0.075);
                             auto image = frame_bytes("hold-" + std::to_string(i) + ".png");
                             if (first_changed_frame == Clock::time_point{} && image != idle_frame)
-                                first_changed_frame = Clock::now();
+                                first_changed_frame = capture_complete;
                             if (std::find(frames_seen.begin(), frames_seen.end(), image) == frames_seen.end())
                                 frames_seen.push_back(std::move(image));
                         }
@@ -1693,7 +1701,11 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                 throw std::runtime_error("Mouse key audio did not release");
             pointer(PointerPhase::down, 89, 567);
             pointer(PointerPhase::move, 89, 527);
+            if (!store.gesture_open(kBowForce) || store.open_gesture_count() != 1)
+                throw std::runtime_error("Expected one open host gesture for kBowForce");
             pointer(PointerPhase::up, 89, 527);
+            if (store.open_gesture_count() != 0)
+                throw std::runtime_error("Unclosed kBowForce gesture after release");
             if (std::abs(store.get_normalized(kBowForce) - 0.75f) > 1e-5 ||
                 capture("pressure.png") == idle)
                 throw std::runtime_error("Bow Pressure drag did not change both processor and frame");
@@ -1788,7 +1800,11 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
             // hide an input-routing regression behind a passing track click.
             pointer(PointerPhase::down, 867, 626);
             pointer(PointerPhase::move, 1000, 626);
+            if (!store.gesture_open(kBowPosition) || store.open_gesture_count() != 1)
+                throw std::runtime_error("Expected one open host gesture for kBowPosition");
             pointer(PointerPhase::up, 1000, 626);
+            if (store.open_gesture_count() != 0)
+                throw std::runtime_error("Unclosed kBowPosition gesture after release");
             const auto slider_position = store.get_normalized(kBowPosition);
             if (slider_position < 0.60f || slider_position > 0.63f ||
                 capture("pro-position-after.png") == initial_slider)

@@ -76,6 +76,15 @@ endif()
 
 
 if(PHYSMOD_BUILD_TESTS)
+    if(APPLE AND PHYSMOD_VELLUM_BUNDLE)
+        # Test the packaged editors through the SDK's public hosting contract.
+        # This executable is a test driver only. No product links the host.
+        add_executable(physical-studio-host-probe tools/qa/verify_hosted_editor.mm)
+        set_target_properties(physical-studio-host-probe PROPERTIES
+            OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+        target_compile_options(physical-studio-host-probe PRIVATE -fobjc-arc)
+        target_link_libraries(physical-studio-host-probe PRIVATE Pulp::host "-framework Cocoa")
+    endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     include(FetchContent)
     FetchContent_Declare(Catch2

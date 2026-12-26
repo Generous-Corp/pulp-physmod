@@ -104,13 +104,14 @@ private:
         NSData* bytes = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* snapshot = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
         NSDictionary* model = snapshot[@"state"][@"model"];
+        observe_control_drag(model);
         for (const auto& control : controls) {
             NSNumber* position = model[control.circuit ? @"proValues" : @"parameters"][control.field];
             if (![position isKindOfClass:NSNumber.class]) continue;
             const float value = position.floatValue;
             if (!std::isfinite(value) || value < 0 || value > 1 || previous_[control.id] == value) continue;
             previous_[control.id] = value;
-            params_.set_normalized(control.id, value);
+            set_control(params_, control.id, value);
         }
 
         id value = model[@"strike"];

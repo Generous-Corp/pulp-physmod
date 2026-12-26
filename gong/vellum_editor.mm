@@ -247,6 +247,7 @@ private:
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
+        observe_control_drag(model);
 
         NSDictionary* params = model[@"parameters"];
         NSDictionary* pro = model[@"proValues"];
@@ -261,7 +262,7 @@ private:
             }
             previous_editor_values_[id] = value;
 #endif
-            if (params_.get_normalized(id) != value) params_.set_normalized(id, value);
+            if (params_.get_normalized(id) != value) set_control(params_, id, value);
         };
         const auto proValue = [&](NSString* key, float fallback) {
             NSNumber* n = pro[key];

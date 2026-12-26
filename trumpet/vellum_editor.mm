@@ -224,6 +224,7 @@ private:
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
+        observe_control_drag(model);
         NSDictionary* values = model[@"parameters"];
         if (![values isKindOfClass:NSDictionary.class]) throw std::runtime_error("Invalid Trumpet model");
         const auto parameter = [&](state::ParamID id, NSNumber* value) {
@@ -235,7 +236,7 @@ private:
             if (previous != last_model_values_.end() && previous->second == next) return;
             last_model_values_.insert_or_assign(id, next);
             if (update_parameters && params_.get_normalized(id) != next)
-                params_.set_normalized(id, next);
+                set_control(params_, id, next);
         };
         for (const auto id : easy_ids)
             parameter(id, values[[@(id) stringValue]]);

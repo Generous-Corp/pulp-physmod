@@ -193,6 +193,7 @@ private:
         auto* data = [NSData dataWithBytes:snapshot.data() length:snapshot.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
+        observe_control_drag(model);
         NSDictionary* easy = model[@"parameters"];
         NSDictionary* pro = model[@"proValues"];
         const auto set = [&](state::ParamID id, NSNumber* value) {
@@ -204,7 +205,7 @@ private:
             if (previous != last_model_values_.end() && previous->second == next) return;
             last_model_values_.insert_or_assign(id, next);
             if (update_parameters && params_.get_normalized(id) != next)
-                params_.set_normalized(id, next);
+                set_control(params_, id, next);
         };
         for (const auto id : easy_ids) set(id, easy[[@(id) stringValue]]);
         set(11, [model[@"blowing"] boolValue] ? model[@"stagePressure"] : model[@"pressure"]);

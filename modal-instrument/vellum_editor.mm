@@ -120,6 +120,7 @@ private:
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
+        observe_control_drag(model);
         NSDictionary* values = model[@"parameters"];
         const auto apply = [&](state::ParamID id, NSString* key) {
             NSNumber* value = values[key];
@@ -131,7 +132,7 @@ private:
             if (previous_editor_values_[id] == position) return;
             previous_editor_values_[id] = position;
 #endif
-            if (params_.get_normalized(id) != position) params_.set_normalized(id, position);
+            if (params_.get_normalized(id) != position) set_control(params_, id, position);
         };
         for_each_parameter(apply);
         const bool stage_held = [model[@"pressedBar"] isKindOfClass:NSNumber.class];

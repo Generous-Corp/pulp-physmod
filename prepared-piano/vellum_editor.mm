@@ -261,12 +261,13 @@ private:
         NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
+        observe_control_drag(model);
         const auto parameter = [&](NSString* key, state::ParamID id, float& previous) {
             NSNumber* number = model[key];
             if (![number isKindOfClass:NSNumber.class]) return;
             const float value = number.floatValue;
             if (std::isfinite(value) && value >= 0 && value <= 1 && previous != value) {
-                params_.set_normalized(id, value);
+                set_control(params_, id, value);
                 previous = value;
             }
         };
