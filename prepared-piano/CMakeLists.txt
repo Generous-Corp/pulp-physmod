@@ -38,41 +38,5 @@ if(PULP_HAS_CLAP AND APPLE)
     set_tests_properties(clap-dlopen-PreparedPiano PROPERTIES LABELS "validation;clap" TIMEOUT 10)
 endif()
 
-if(PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE)
-    if(NOT APPLE)
-        message(FATAL_ERROR "The Prepared Piano Vellum editor requires macOS")
-    endif()
-    find_package(Vellum CONFIG REQUIRED)
-    get_filename_component(piano_bundle "${PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE}" ABSOLUTE)
-    foreach(resource IN ITEMS "${piano_bundle}" "${piano_bundle}.images.json" "${piano_bundle}.snapshot.json")
-        if(NOT EXISTS "${resource}")
-            message(FATAL_ERROR "Missing Prepared Piano editor resource: ${resource}")
-        endif()
-    endforeach()
-    set_source_files_properties(vellum_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    set(piano_editor_targets PreparedPiano_Standalone)
-    if(TARGET PreparedPiano_AU)
-        list(APPEND piano_editor_targets PreparedPiano_AU)
-        target_compile_definitions(PreparedPiano_AU PRIVATE PHYSMOD_PREPARED_PIANO_AU=1)
-    endif()
-    foreach(target IN LISTS piano_editor_targets)
-        target_sources(${target} PRIVATE vellum_editor.mm)
-        target_compile_definitions(${target} PRIVATE PHYSMOD_PREPARED_PIANO_VELLUM=1)
-        set_target_properties(${target} PROPERTIES OBJCXX_STANDARD 20
-            BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@loader_path/../Frameworks")
-        target_link_libraries(${target} PRIVATE Vellum::ApplicationHost)
-        set(contents "$<TARGET_BUNDLE_DIR:${target}>/Contents")
-        add_custom_command(TARGET ${target} PRE_LINK
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${contents}/Resources" "${contents}/Frameworks"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${Vellum_FONT_DIR}" "${contents}/Resources/vellum/fonts"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${piano_bundle}" "${contents}/Resources/prepared-studio.js"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${piano_bundle}.images.json" "${contents}/Resources/prepared-studio.js.images.json"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${piano_bundle}.snapshot.json" "${contents}/Resources/prepared-studio.snapshot.json"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:Vellum::Authoring>" "$<TARGET_FILE:Vellum::Gpu>"
-                "$<TARGET_FILE:Vellum::SkiaDawnProvider>" "${contents}/Frameworks"
-            VERBATIM)
-        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
-            "${piano_bundle};${piano_bundle}.images.json;${piano_bundle}.snapshot.json")
-    endforeach()
-endif()
+physmod_attach_editor(PreparedPiano "${PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE}" prepared-studio PHYSMOD_PREPARED_PIANO_VELLUM)
+physmod_attach_notices(PreparedPiano)

@@ -67,7 +67,7 @@ public:
         NSString* path = [bundle pathForResource:@"modal-studio" ofType:@"js"];
         if (!path) return false;
         std::string initial_state;
-#ifdef PHYSMOD_MODAL_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         NSString* seed = [bundle pathForResource:@"modal-studio.snapshot" ofType:@"json"];
         NSData* bytes = seed ? [NSData dataWithContentsOfFile:seed] : nil;
         if (!bytes) return false;
@@ -126,7 +126,7 @@ private:
             if (![value isKindOfClass:NSNumber.class]) return;
             const float position = value.floatValue;
             if (!std::isfinite(position) || position < 0 || position > 1) return;
-#ifdef PHYSMOD_MODAL_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
             // Full snapshots also contain stale values for parameters automated by the host.
             if (previous_editor_values_[id] == position) return;
             previous_editor_values_[id] = position;
@@ -157,7 +157,7 @@ private:
 
     examples::ModalInstrument& processor_;
     format::ParamPort& params_;
-#ifdef PHYSMOD_MODAL_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::array<float, examples::kModalLetRing + 1> previous_editor_values_{};
 #endif
     NSView* view_ = nil;
@@ -471,8 +471,8 @@ int run_modal(int argc, char** argv) {
     return app.run_with_editor(false) ? 0 : 1;
 }
 
-#ifdef PHYSMOD_MODAL_AU
-std::unique_ptr<pulp::format::Processor> create_vellum_modal_au() {
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<pulp::format::Processor> pulp::examples::create_modal_instrument() {
     return std::make_unique<VellumModal>();
 }
 #endif

@@ -25,7 +25,7 @@
 namespace {
 using namespace pulp;
 
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
 constexpr state::ParamID kit_room = examples::kPulpKitParamCount;
 #endif
 
@@ -48,7 +48,7 @@ void apply_kit_controls(NSDictionary* params, NSDictionary* pro, Set&& set) {
         set(base + 2, pro_value(@"Sustain", .55f));
         set(base + 3, pro_value(@"Resonant head", .4f));
     }
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     set(kPulpKitCymbalLevel, [params[@"cymbals"] floatValue]);
     set(kit_room, [params[@"room"] floatValue]);
 #else
@@ -62,7 +62,7 @@ void apply_kit_controls(NSDictionary* params, NSDictionary* pro, Set&& set) {
 class StudioKit : public examples::PulpKit {
 public:
     format::ViewSize view_size() const override { return {1280, 800, 1280, 800, 1280, 800}; }
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     void define_parameters(state::StateStore& store) override {
         PulpKit::define_parameters(store);
         store.add_parameter({.id = kit_room, .name = "Room", .unit = "%",
@@ -102,7 +102,7 @@ public:
     std::atomic<float> room_level{.45f};
 private:
     float room_amount() {
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         return state().get_normalized(kit_room);
 #else
         return room_level.load(std::memory_order_relaxed);
@@ -129,7 +129,7 @@ public:
         NSString* path = [bundle pathForResource:@"kit-studio" ofType:@"js"];
         if (!path) return false;
         std::string initial_state;
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         initial_state = host_seed(bundle);
         if (initial_state.empty()) return false;
 #endif
@@ -165,7 +165,7 @@ public:
     int last_note() const { return last_note_; }
 
 private:
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::string host_seed(NSBundle* bundle) {
         using namespace examples;
         NSString* path = [bundle pathForResource:@"kit-studio.snapshot" ofType:@"json"];
@@ -212,13 +212,13 @@ private:
         NSDictionary* params = model[@"parameters"];
         NSDictionary* pro = model[@"proValues"];
         if (![params isKindOfClass:NSDictionary.class]) return;
-#ifndef PHYSMOD_KIT_AU
+#ifndef PHYSMOD_HOSTED_VELLUM
         processor_.room_level.store([params[@"room"] floatValue], std::memory_order_relaxed);
 #endif
         apply_kit_controls(params, pro, [&](state::ParamID id, float value) {
             if (!std::isfinite(value)) return;
             value = std::clamp(value, 0.f, 1.f);
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
             if (previous_editor_values_[id] == value) return;
             previous_editor_values_[id] = value;
 #endif
@@ -245,7 +245,7 @@ private:
 
     StudioKit& processor_;
     format::ParamPort& params_;
-#ifdef PHYSMOD_KIT_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::array<float, kit_room + 1> previous_editor_values_{};
 #endif
     NSView* view_ = nil;
@@ -440,8 +440,8 @@ int run_kit(int argc, char** argv) {
 }
 
 
-#ifdef PHYSMOD_KIT_AU
-std::unique_ptr<pulp::format::Processor> create_vellum_kit_au() {
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<pulp::format::Processor> pulp::examples::create_pulp_kit() {
     return std::make_unique<VellumKit>();
 }
 #endif

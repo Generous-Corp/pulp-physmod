@@ -809,9 +809,13 @@ private:
     uint64_t next_age_ = 1;
 };
 
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<format::Processor> create_prepared_piano();
+#else
 inline std::unique_ptr<format::Processor> create_prepared_piano() {
     return std::make_unique<PreparedPiano>();
 }
+#endif
 
 
 }  // namespace pulp::examples

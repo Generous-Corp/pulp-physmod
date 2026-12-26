@@ -38,7 +38,7 @@ public:
     Percussion() {
         drum_.set_state_store(&drum_params);
         drum_.define_parameters(drum_params);
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         wet.store(0.f);
 #endif
     }
@@ -95,7 +95,7 @@ public:
         while (hits.try_pop(hit)) route(hit, 0);
         for (size_t i=0; i<events.size(); ++i) {
             const auto& e = events[i];
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
             gong_events_.add(e);
 #else
             if (e.is_note_on() && e.velocity()) route({e.note()<50,e.note(),e.velocity()}, e.sample_offset);
@@ -139,7 +139,7 @@ public:
         for (size_t i=0; i<n; ++i) {
             const float mid = .5f * (channels[0][i]+channels[1][i]);
             const float side = .5f * (channels[0][i]-channels[1][i]) * spread;
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
             left[i] += amount * (mid + side);
             right[i] += amount * (mid - side);
 #else
@@ -176,7 +176,7 @@ public:
         NSString* path = [bundle pathForResource:@"gong-studio" ofType:@"js"];
         if (!path) return false;
         std::string initial_state;
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         initial_state = host_seed(bundle);
         if (initial_state.empty()) return false;
 #endif
@@ -212,7 +212,7 @@ public:
     int last_note() const { return last_note_; }
 
 private:
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::string host_seed(NSBundle* bundle) {
         using namespace examples;
         NSString* path = [bundle pathForResource:@"gong-studio.snapshot" ofType:@"json"];
@@ -254,7 +254,7 @@ private:
         const auto set = [&](state::ParamID id, float value) {
             value = std::clamp(value, 0.f, 1.f);
             if (!std::isfinite(value)) return;
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
             if (seeding_ || previous_editor_values_[id] == value) {
                 previous_editor_values_[id] = value;
                 return;
@@ -318,7 +318,7 @@ private:
     float last_radius_ = .4f;
     Percussion& processor_;
     format::ParamPort& params_;
-#ifdef PHYSMOD_GONG_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::array<float, examples::kGongBloom + 1> previous_editor_values_{};
     bool seeding_ = false;
 #endif
@@ -567,8 +567,8 @@ int run_gong(int argc, char** argv) {
 }
 
 
-#ifdef PHYSMOD_GONG_AU
-std::unique_ptr<pulp::format::Processor> create_vellum_gong_au() {
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<pulp::format::Processor> pulp::examples::create_gong() {
     return std::make_unique<VellumGong>();
 }
 #endif

@@ -264,9 +264,13 @@ private:
     uint64_t next_age_ = 1;
 };
 
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<format::Processor> create_gong();
+#else
 inline std::unique_ptr<format::Processor> create_gong() {
     return std::make_unique<GongInstrument>();
 }
+#endif
 
 
 }  // namespace pulp::examples

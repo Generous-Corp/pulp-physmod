@@ -209,9 +209,13 @@ private:
     BassDrumVoice voice_{};
 };
 
+#if defined(PHYSMOD_HOSTED_VELLUM) || defined(PHYSMOD_VA_DRUM_VELLUM)
+std::unique_ptr<format::Processor> create_va_drum();
+#else
 inline std::unique_ptr<format::Processor> create_va_drum() {
     return std::make_unique<VaDrum>();
 }
+#endif
 
 
 }  // namespace pulp::examples

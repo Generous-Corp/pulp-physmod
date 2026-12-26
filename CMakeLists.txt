@@ -61,6 +61,7 @@ if(PHYSMOD_BUILD_TESTS)
     enable_testing()
 endif()
 
+include(tools/PhysicalStudioEditor.cmake)
 add_subdirectory(va-drum)          # bass drum (shared voice header for the kit)
 add_subdirectory(pulp-kit)         # 13-voice drum machine
 add_subdirectory(modal-instrument) # mallets + strings

@@ -155,7 +155,7 @@ private:
 };
 } // namespace
 
-std::unique_ptr<pulp::format::Processor> create_vellum_va_drum() {
+std::unique_ptr<pulp::format::Processor> pulp::examples::create_va_drum() {
     return std::make_unique<VellumVaDrum>();
 }
 

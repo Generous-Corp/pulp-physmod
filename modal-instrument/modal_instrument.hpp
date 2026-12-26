@@ -555,9 +555,13 @@ private:
     uint64_t next_age_ = 1;
 };
 
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<format::Processor> create_modal_instrument();
+#else
 inline std::unique_ptr<format::Processor> create_modal_instrument() {
     return std::make_unique<ModalInstrument>();
 }
+#endif
 
 
 }  // namespace pulp::examples

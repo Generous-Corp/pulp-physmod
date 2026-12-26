@@ -607,9 +607,13 @@ private:
     double tom_hi_base_decay_ = 0.5;
 };
 
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<format::Processor> create_pulp_kit();
+#else
 inline std::unique_ptr<format::Processor> create_pulp_kit() {
     return std::make_unique<PulpKit>();
 }
+#endif
 
 }  // namespace pulp::examples
 

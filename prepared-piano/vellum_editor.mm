@@ -128,7 +128,7 @@ public:
         std::weak_ptr<bool> active = lifetime;
         std::string error;
         saved_layout_ = read_layout(layout_path_);
-#ifdef PHYSMOD_PREPARED_PIANO_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
         const std::string initial_state = host_seed();
         if (initial_state.empty()) return false;
 #else
@@ -238,7 +238,7 @@ private:
         parameter(@"sympathetic", examples::kPrepSympathetic, sympathetic_);
     }
 
-#ifdef PHYSMOD_PREPARED_PIANO_AU
+#ifdef PHYSMOD_HOSTED_VELLUM
     std::string host_seed() {
         NSBundle* bundle = [NSBundle bundleForClass:PreparedPianoResourceAnchor.class];
         NSString* path = [bundle pathForResource:@"prepared-studio.snapshot" ofType:@"json"];
@@ -1025,8 +1025,8 @@ int run_prepared_piano(int argc, char** argv) {
     return app.run_with_editor(false) ? 0 : 1;
 }
 
-#ifdef PHYSMOD_PREPARED_PIANO_AU
-std::unique_ptr<pulp::format::Processor> create_vellum_prepared_piano_au() {
+#ifdef PHYSMOD_HOSTED_VELLUM
+std::unique_ptr<pulp::format::Processor> pulp::examples::create_prepared_piano() {
     return std::make_unique<VellumPreparedPiano>(nil);
 }
 #endif
