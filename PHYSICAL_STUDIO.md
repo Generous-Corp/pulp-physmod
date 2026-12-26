@@ -347,12 +347,23 @@ for name, identifiers, notes in (
 PYTHON
 ```
 
-With the desktop unlocked, run one BowedString app from the candidate payload
-with `--trace-bow "$presentation_evidence"` to capture sustained input and live
-Metal presentation. Require a successful exit and both `args.live` and
-`args.continuouslyVisible` on the sustainedBow trace event. A hidden or
-occluded run retains diagnostic data but fails verification. Keep its frame intervals alongside the offscreen drag
-dispatch timing and record the executable hash for both runs.
+Measure the verified BowedString app with a silent offscreen replay by default.
+Use the Vellum checkout matching the build, the full QA receipt and a fresh
+evidence directory.
+
+```sh
+python3 tools/qa/verify_bow_trace.py "$app" "$qa_receipt" "$trace_processor_shell" "$vellum" "$trace_output"
+```
+
+On a dedicated unlocked display, add `--live-bow` to the same command. This
+opens one silent window after the offscreen checks. Leave it fully visible.
+The live gate checks the editor layer’s Metal presentation times, Perfetto
+intervals, continuous visibility and the first non-silent software audio block.
+An occluded run or a virtual GPU that supplies callbacks without timestamps
+cannot pass. The first newly acquired drawable after the press measures
+presentation. The separate offscreen PNG comparison proves a visual change.
+Neither time measures the hardware audio path. Keep the receipt and raw clocks
+with the exact executable and QA hashes.
 
 ## Prepared Piano reference capture
 
