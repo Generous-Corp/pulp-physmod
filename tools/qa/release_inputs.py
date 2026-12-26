@@ -1,5 +1,6 @@
 """Reject mixed source trees, SDK header overlays and stale native editors before signing."""
 import json
+import math
 import re
 from pathlib import Path
 import shlex
@@ -117,6 +118,33 @@ def authoring_identity(imports):
     return identity
 
 
+def check_pressure_sweep(data):
+    """Reject incomplete browser evidence, including a dial with a static pointer."""
+    samples = data.get("pressureSweep")
+    if not isinstance(samples, list) or len(samples) != 96:
+        raise ValueError("Missing or incomplete browser pressure sweep")
+    points = {}
+    for index, row in enumerate(samples, 1):
+        up = 3 * (24 - abs(index % 48 - 24))
+        if (not isinstance(row, dict) or row.get("captured") is not True
+                or row.get("up") != up or row.get("label") != f"{55 + (up + 1) // 2}%"):
+            raise ValueError(f"Unexpected pressure gesture at step {index}")
+        point = row.get("x"), row.get("y")
+        if (not all(type(v) in (int, float) and 0 <= v <= 56 for v in point)
+                or not math.isclose(math.dist(point, (28, 28)), 11, abs_tol=.071)
+                or points.setdefault(up, point) != point):
+            raise ValueError(f"Unstable pressure needle at step {index}")
+    # Two complete trips past the knob's hit area must visit the same 25
+    # positions. The trace check separately compares each angle to Vellum.
+    if len(set(points.values())) != 25:
+        raise ValueError("The browser pressure needle stopped moving")
+    x, y = points[0]
+    released = data.get("pressureReleased")
+    if (not isinstance(released, dict) or released.get("captured") is not False
+            or released != dict(label="55%", captured=False, x=x, y=y)):
+        raise ValueError("Browser pressure did not settle after release")
+
+
 def verify_browser_inputs(gates, build):
     inputs = Path(build_cache(build)["PHYSMOD_VELLUM_BUNDLE"]).resolve().parent / "studio-imports.json"
     imports = json.loads(inputs.read_text())
@@ -136,12 +164,13 @@ def verify_browser_inputs(gates, build):
                 or result.get("node_version") != authoring["node"]
                 or result.get("node_sha256") != authoring["node_sha256"]
                 or result.get("chrome_sha256") != authoring["browser_sha256"]
-                or data["entry"] != entry or not data["muted"] or not required.issubset(served)
+                or data["entry"] != entry or data.get("muted") is not True or not required.issubset(served)
                 or not data["knob"][1].endswith("\n73%") or data["slider"][1] != "75%"
                 or data.get("pins") != [0, 1, 0] or data.get("notes") != ["QWERTY", "pointer", "injected MIDI"]
                 or served != result.get("source_sha256")
                 or any(expected.get(file) != digest for file, digest in served.items())):
             raise ValueError(f"Browser receipt or source bytes differ from the release import for {name}")
+        check_pressure_sweep(data)
         if (set(data["frames"]) != {"easy", "qwerty-down", "midi-down", "pointer-down", "knob", "pro-pinned"}
                 or any(sha(root / (frame + ".png")) != digest for frame, digest in data["frames"].items())):
             raise ValueError(f"Missing or changed browser frames for {name}")

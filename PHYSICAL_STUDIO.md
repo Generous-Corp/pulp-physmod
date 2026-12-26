@@ -377,9 +377,16 @@ for name, identifiers, notes in (
 PYTHON
 ```
 
+The browser check holds the left button through two complete Bow Pressure
+sweeps in each original design. It records the 96 pointer offsets, SVG needle
+positions, readouts and capture state. A hover after release must leave the
+value unchanged. A short drag inside the control cannot establish capture.
+
 Measure the verified BowedString app with a silent offscreen replay by default.
 Use the Vellum checkout matching the build, the full QA receipt and a fresh
-evidence directory.
+evidence directory. The check compares each browser sample with the same
+step in Vellum's GestureTracker and the standalone parameter trace. These
+samples describe the control state. Display timing needs the live check.
 
 ```sh
 python3 tools/qa/verify_bow_trace.py "$app" "$qa_receipt" "$trace_processor_shell" "$vellum" "$trace_output"

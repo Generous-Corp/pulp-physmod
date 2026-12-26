@@ -4,6 +4,18 @@ import unittest
 from package_verified_build import require_native_editors
 
 
+def browser_sweep():
+    import math
+    samples = []
+    for up in ([*range(3, 73, 3), *range(69, -1, -3)] * 2):
+        angle = math.radians(270 * (.05 + up / 200))
+        samples.append(dict(up=up, label=f"{55 + (up + 1) // 2}%", captured=True,
+                            x=round(28 + 11 * math.sin(angle), 1),
+                            y=round(28 - 11 * math.cos(angle), 1)))
+    return dict(pressureSweep=samples,
+                pressureReleased=dict(label="55%", captured=False, x=30.6, y=17.3))
+
+
 class NativeEditorGateTests(unittest.TestCase):
     def test_native_clap_receipt_must_match_for_every_probed_family(self):
         for name in ("BowedString", "Trumpet", "Woodwind"):
@@ -199,6 +211,27 @@ class HiddenHostTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "hosted verification"):
                         require_runtime_probes({key: dict(gate, probe_sha256="old")}, [plugin], probe)
 
+    def test_pressure_evidence_requires_the_whole_motion_and_release(self):
+        from release_inputs import check_pressure_sweep
+        check_pressure_sweep(browser_sweep())
+        for bad in (None, [], browser_sweep()["pressureSweep"][:-1]):
+            with self.subTest(length=len(bad or [])), self.assertRaisesRegex(ValueError, "pressure"):
+                check_pressure_sweep({**browser_sweep(), "pressureSweep": bad})
+        for replacement in ({"captured": False}, {"up": 0}, {"label": "55%"},
+                            {"x": float("nan")}, {"y": "32.1"}, {"x": 30.6, "y": 17.3}):
+            data = browser_sweep()
+            # Corrupt all four visits so comparing the cycles alone cannot pass.
+            for row in data["pressureSweep"]:
+                if row["up"] == 27:
+                    row.update(replacement)
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "pressure"):
+                check_pressure_sweep(data)
+        for replacement in ({"captured": True}, {"label": "68%"}, {"x": 31.0}):
+            data = browser_sweep()
+            data["pressureReleased"].update(replacement)
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "pressure"):
+                check_pressure_sweep(data)
+
     def test_browser_receipt_requires_frames_from_both_originals(self):
         import tempfile
         from pathlib import Path
@@ -221,7 +254,7 @@ class HiddenHostTests(unittest.TestCase):
                     frame = root / (label + ".png")
                     frame.write_text(label)
                     frames[label] = sha(frame)
-                data = {"entry": entry, "muted": True, "servedSha256": sources, "frames": frames,
+                data = {**browser_sweep(), "entry": entry, "muted": True, "servedSha256": sources, "frames": frames,
                         "knob": ["0.62 N","Bow Pressure\n73%"], "slider": ["0.31 m/s", "75%"],
                         "pins": [0, 1, 0], "notes": ["QWERTY", "pointer", "injected MIDI"]}
                 receipt = root / "browser-scenarios.json"
@@ -231,6 +264,16 @@ class HiddenHostTests(unittest.TestCase):
                     scenarios=data, source_sha256=sources, node_version=authoring["node"],
                     node_sha256=authoring["node_sha256"], chrome_sha256=authoring["browser_sha256"])
             self.assertEqual(len(verify_browser_inputs(gates, build)), 2)
+            # Re-hashing a receipt without the trajectory cannot promote it.
+            key = "browser-imported-editor-CelloPMS"
+            original = receipt.read_bytes()
+            incomplete = dict(data)
+            del incomplete["pressureSweep"]
+            receipt.write_text(json.dumps(incomplete))
+            changed = dict(gates[key], receipt_sha256=sha(receipt), scenarios=incomplete)
+            with self.assertRaisesRegex(ValueError, "pressure"):
+                verify_browser_inputs({**gates, key: changed}, build)
+            receipt.write_bytes(original)
             with self.assertRaisesRegex(ValueError, "browser replay"):
                 verify_browser_inputs(dict(list(gates.items())[1:]), build)
             frame.write_text("other")

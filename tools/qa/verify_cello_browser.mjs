@@ -114,8 +114,10 @@ try {
     frames[name] = digest(png);
   };
   await capture('easy');
+  // As in Vellum's drag_target, button must stay left on a held move.
+  // With button=none Chromium drops capture even when buttons=1.
   const mouse=(type,x,y,buttons)=>call('Input.dispatchMouseEvent',{
-    type,x,y,button:type==='mouseMoved'?'none':'left',buttons,clickCount:1,
+    type,x,y,button:type==='mouseMoved' && buttons===0?'none':'left',buttons,clickCount:1,
   });
   const coord=(expression,fx=.5,fy=.5)=>evaluate(`(() => {
     const r=(${expression}).getBoundingClientRect();
@@ -149,6 +151,46 @@ try {
   const knobValue=()=>evaluate(`${knob}.innerText`);
   const initialKnob=await knobValue();
   const start=await coord(knob);
+  // Run the native two-cycle gesture through the original handlers. Observe
+  // the rendered needle as well as the label. A changing string on its own
+  // cannot demonstrate that a dial turned, or retained capture off its face.
+  const [x,y]=start.map(Math.round);
+  const settle=()=>evaluate('new Promise(r=>requestAnimationFrame(()=>r(true)))');
+  const readDial=()=>evaluate(`(() => {
+    const dial=${knob};
+    const needle=dial.querySelector('svg line');
+    return {label: dial.innerText.split('\\n').at(-1),
+      x: needle.x2.baseVal.value, y: needle.y2.baseVal.value,
+      captured: dial.hasPointerCapture(window.qaDialPointer)};
+  })()`);
+  await evaluate(`${knob}.addEventListener('pointerdown', event => {
+    window.qaDialPointer=event.pointerId;
+  }, {once:true})`);
+  const pressureSweep=[];
+  await mouse('mousePressed',x,y,1);
+  try {
+    await settle();
+    for (let step=1; step<=96; ++step) {
+      const up=3*(24-Math.abs(step%48-24));
+      await mouse('mouseMoved',x,y-up,1);
+      await settle();
+      const sample=await readDial();
+      assert(sample.captured, 'Pressure dial lost pointer capture on step '+step);
+      assert.match(sample.label,/^\d+%$/);
+      assert(Number.isFinite(sample.x) && Number.isFinite(sample.y));
+      pressureSweep.push({up,...sample});
+    }
+  } finally {
+    await mouse('mouseReleased',x,y,0);
+  }
+  await mouse('mouseMoved',x,y-27,0);
+  await settle();
+  const pressureReleased=await readDial();
+  assert.deepEqual({up:0,...pressureReleased},{...pressureSweep.at(-1),captured:false},
+                   'Hover after release must not edit pressure');
+  assert.equal(pressureReleased.label,'55%');
+  assert.equal(pressureSweep[23].label,'91%');
+  assert.deepEqual(pressureSweep.slice(0,48),pressureSweep.slice(48));
   await drag(start,[start[0],start[1]-35]);
   await wait(knob+".innerText.endsWith('73%')");
   const changedKnob=await knobValue();
@@ -189,6 +231,7 @@ try {
   await writeFile(path.join(out,'browser-scenarios.json'),JSON.stringify({
     entry,servedSha256:Object.fromEntries(served),frames,
     chrome:version.Browser,viewport:[1280,800],knob:[initialKnob,changedKnob],
+    pressureSweep,pressureReleased,
     slider:[before,after],button:'Easy to Pro Studio',pin:'changed',pins,
     notes:['QWERTY','pointer','injected MIDI'], muted:true
   },null,2)+'\n');

@@ -601,6 +601,8 @@ def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathl
 
 def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib.Path,
                        evidence: pathlib.Path, entry: str = "Instrument.dc.html") -> dict[str, Any]:
+    from release_inputs import check_pressure_sweep
+
     evidence.mkdir(parents=True, exist_ok=True)
     run_path = pathlib.Path(tempfile.mkdtemp(prefix="cello-browser-", dir=evidence))
     output = run_path / "replay"
@@ -637,6 +639,7 @@ def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib
     try:
         receipt = (output / "browser-scenarios.json").read_bytes()
         result["scenarios"] = json.loads(receipt)
+        check_pressure_sweep(result["scenarios"])
         result["receipt_sha256"] = hashlib.sha256(receipt).hexdigest()
         result["source_sha256"] = {
             name: hashlib.sha256((design / name).read_bytes()).hexdigest()
