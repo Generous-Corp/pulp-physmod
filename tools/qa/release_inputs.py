@@ -261,12 +261,19 @@ def verify_release_inputs(build, bundles):
         resources = bundle / "Contents/Resources"
         info = json.loads((resources / "pulp-build-info.json").read_text())
         product, built_sdk = info["product"], info["pulp_sdk"]
-        if (product["source_git_sha"] != head or product["source_git_dirty"] is not False
+        expected_format = {
+            ".app": "Standalone", ".component": "AU", ".clap": "CLAP", ".vst3": "VST3",
+        }.get(bundle.suffix)
+        executable = bundle / "Contents" / "MacOS" / bundle.stem
+        if (expected_format is None
+                or product["source_git_sha"] != head or product["source_git_dirty"] is not False
                 or product["version"] != version or product["name"] != bundle.stem
+                or product.get("target") != bundle.stem or product.get("format") != expected_format
+                or not executable.is_file() or not os.access(executable, os.X_OK)
                 or info["build"]["type"] != "Release" or built_sdk["provenance_kind"] != "release"
                 or built_sdk["source_git_sha"] != imports["pulp"]
                 or built_sdk["version"] != provenance["sdk_version"]):
-            raise ValueError(f"Stale or non-release bundle: {bundle}")
+            raise ValueError(f"Stale, mislabeled or non-release bundle: {bundle}")
         for name in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt"):
             file = resources / name
             if file.is_symlink() or not file.is_file() or sha(file) != sha(root / "notices" / name):

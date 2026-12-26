@@ -1,0 +1,41 @@
+Body controls shape every bowed string profile
+Bowed playing styles change articulation
+Bowed string voicings render distinct finite signals
+BowedString editor note and release render identically to hosted MIDI
+BowedString extreme bow force stays host-safe
+BowedString portamento changes overlapping notes only
+BowedString responds to MIDI pitch bend without instability
+BowedString sustains rather than decaying
+BowedString tone remains an effective brightness control
+Cello Section uses its measured body defaults
+Cello UI state travels through plugin state hooks
+Cello strokes vary within a phrase and repeat on a fresh render
+Gong preparation clears a ringing plate even at unchanged capacity
+Gong rings and stays bounded
+Initial bow projection leaves string sustain and release intact
+Low section cello retains body harmonics across bow contact changes
+Modal stage roll timing is sample accurate across audio blocks
+Modal stage strikes carry position without changing MIDI automation
+ModalInstrument couples bar modes to the strike and pickup
+ModalInstrument renders at the note's pitch
+Physical Studio UI state round-trips per instrument
+Physical Studio consumes the shared Pulp gesture adapter
+PreparedPiano CC64 damps a released key only after pedal lift
+PreparedPiano preparation edits apply only to the selected note
+PreparedPiano renders a pitched string
+Pro bow controls change solo and section excitation
+PulpKit Snappy is neutral at default and scales only the noise path
+PulpKit appends authentic Snappy without moving released ids
+PulpKit bass-drum sweeps pin numeric reference-facing behavior
+PulpKit routes notes to voices and stays bounded
+VaDrum editor strike uses the same engine as a MIDI note
+VaDrum renders a bounded, non-silent bass drum
+all instruments stay finite across host sample-rate and block-size contracts
+all processor descriptors carry the release version
+clap-dlopen-BowedString
+clap-dlopen-Gong
+clap-dlopen-ModalInstrument
+clap-dlopen-PreparedPiano
+clap-dlopen-PulpKit
+clap-dlopen-VaDrum
+physmod-profile-schema

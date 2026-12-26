@@ -23,10 +23,10 @@ class NativeEditorGateTests(unittest.TestCase):
                 manifest = {"Contents/MacOS/" + name: ["file", "checked"]}
                 plugins = [{"instrument": name, "format": "CLAP", "bundle_manifest": manifest}]
                 key = "native-clap-editor-" + name
-                gate = {"status": "pass", "bundle_manifest": manifest}
+                gate = {"status": "pass", "exit_code": 0, "bundle_manifest": manifest}
                 require_native_editors({key: gate}, plugins, ())
                 for bad in ({}, {"wind-clap-editor-" + name: gate},
-                            {key: dict(gate, status="fail")}, {key: dict(gate, bundle_manifest={})}):
+                            {key: dict(gate, exit_code=1)}, {key: dict(gate, status="fail")}, {key: dict(gate, bundle_manifest={})}):
                     with self.assertRaisesRegex(ValueError, "native CLAP editor"):
                         require_native_editors(bad, plugins, ())
 
@@ -34,7 +34,7 @@ class NativeEditorGateTests(unittest.TestCase):
         manifest = {"Contents/MacOS/BowedString": ["file", "checked"]}
         plugins = [{"instrument": "BowedString", "format": kind, "bundle_manifest": manifest}
                    for kind in ("AU", "CLAP")]
-        gates = {"bowed-string-au-editor": {"status": "pass", "bundle_manifest": manifest}}
+        gates = {"bowed-string-au-editor": {"status": "pass", "exit_code": 0, "bundle_manifest": manifest}}
         with self.assertRaisesRegex(ValueError, "native CLAP editor"):
             require_native_editors(gates, plugins, ())
 

@@ -9,9 +9,10 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+from ctest_evidence import verify_instrument_gate
 from release_inputs import build_cache, check_flags, verify_release_inputs, verify_browser_inputs
 from physical_studio_qa import (
-    NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate,
+    INSTRUMENTS, NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate,
     au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate,
     hosted_plugin_gates, imported_editor_gates, imported_editors, native_clap_editor_gates,
     payload_manifest, standalone_keyboard_evidence, string_evidence, wind_au_names,
@@ -103,6 +104,9 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
             notice = target / "Contents/Resources" / file
             if notice.is_symlink() or digest(notice) != expected_hash:
                 raise ValueError(f"Missing or altered PMS notice in {target.name}: {file}")
+        executable = target / "Contents/MacOS" / target.stem
+        if (not executable.is_file() or not os.access(executable, os.X_OK)):
+            raise ValueError(f"Missing or non-executable bundle binary in {target.name}")
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
 
     extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
@@ -112,47 +116,96 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
                          for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
     editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
                          for name in wind_aus)
-    failed_editors = [gate for gate in editor_checks if gate['status'] != 'pass']
-    if failed_editors:
-        raise ValueError('Extracted AU editor verification failed\n' + '\n'.join(
-            gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_editors))
+    check_gate_set(editor_checks, {editor_name("AU", name) for name in extracted_aus})
     audio_checks = au_audio_gates(extracted_aus)
-    failed_audio = [gate for gate in audio_checks if gate['status'] != 'pass']
-    if failed_audio:
-        raise ValueError('Extracted AU audio verification failed\n' + '\n'.join(
-            gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_audio))
+    check_gate_set(audio_checks, {f"au-audio-{name}" for name in extracted_aus})
     return extracted_apps, extracted_plugins, editor_checks, audio_checks
 
 
-def require_verified_plugins(gate, plugins):
-    if not gate or gate.get('status') != 'pass':
-        raise ValueError('Signing requires a passing plug-in artifact receipt')
-    manifests = {item['bundle']: item.get('bundle_manifest')
-                 for item in gate['present'] if item['format'] != 'standalone'}
-    for plugin in plugins:
-        bundle = plugin['bundle']
-        if not manifests.get(bundle) or manifests[bundle] != plugin['bundle_manifest']:
-            raise ValueError(f'Plug-in changed after verification or lacks a manifest: {bundle}')
+def successful(gate):
+    return (gate.get("status") == "pass" and type(gate.get("exit_code")) is int
+            and gate["exit_code"] == 0)
+
+
+def check_gate_set(rows, expected, *, optional=()):
+    gates = {row["name"]: row for row in rows}
+    if len(gates) != len(rows):
+        raise ValueError("Ambiguous QA receipt with duplicate gates")
+    missing = expected - gates.keys()
+    extra = gates.keys() - expected - set(optional)
+    if missing or extra:
+        raise ValueError(f"Incorrect QA gate set. Missing {sorted(missing)}, extra {sorted(extra)}")
+    for name, gate in gates.items():
+        if name == "plugin-artifacts":
+            if gate.get("status") != "pass" or gate.get("missing") != []:
+                raise ValueError("Incomplete plug-in artifact inventory")
+        elif not successful(gate):
+            raise ValueError(f"Failed, skipped or contradictory gate {name}: {gate.get('reason', '')}")
+    return gates
+
+
+def editor_name(kind, name):
+    if kind == "AU":
+        if name == "BowedString":
+            return "bowed-string-au-editor"
+        if name in PERCUSSION_AU_EDITOR_MODES:
+            return f"au-editor-{name}"
+        return f"wind-au-editor-{name}"
+    if kind == "CLAP" and name in NATIVE_CLAP_PROFILES:
+        return f"native-clap-editor-{name}"
+    return None
+
+
+def runtime_names(editors, plugins):
+    names = {f"native-imported-editor-{name}" for name in editors}
+    for item in plugins:
+        kind, name = item["format"], item["instrument"]
+        names.add(f"au-audio-{name}" if kind == "AU" else f"hosted-{kind}-{name}")
+        if key := editor_name(kind, name):
+            names.add(key)
+    return names
+
+
+def require_verified_plugins(gate, inventory):
+    """Match all executable identities and plug-in manifests to a fresh inventory."""
+    if not gate or gate.get("status") != "pass" or gate.get("missing") != []:
+        raise ValueError("Missing or incomplete plug-in artifact receipt")
+
+    def index(rows):
+        by_id = {(item["format"], item["instrument"]): item for item in rows}
+        if (not rows or len(by_id) != len(rows)
+                or len({item["bundle"] for item in rows}) != len(rows)
+                or any(item["format"] != "standalone" and not item.get("bundle_manifest")
+                       for item in rows)):
+            raise ValueError("Empty, duplicate or incomplete bundle inventory")
+        return by_id
+
+    if index(gate.get("present", [])) != index(inventory):
+        raise ValueError("Bundle identity or manifest changed after verification")
 
 
 def require_native_editors(gates, plugins, wind_aus):
     """Only accept the exact editor bundles exercised by the native host probes."""
     for item in plugins:
-        name = item['instrument']
-        kind = item['format']
-        if kind == 'AU' and name == 'BowedString':
-            gate_name = 'bowed-string-au-editor'
-        elif kind == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
-            gate_name = f'au-editor-{name}'
-        elif kind == 'CLAP' and name in NATIVE_CLAP_PROFILES:
-            gate_name = f'native-clap-editor-{name}'
-        elif kind == 'AU' and name in wind_aus:
-            gate_name = f'wind-au-editor-{name}'
-        else:
+        name, kind = item["instrument"], item["format"]
+        key = editor_name(kind, name)
+        if key is None:
             continue
-        gate = gates.get(gate_name, {})
-        if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
-            raise ValueError(f'Missing native {kind} editor verification for {name}')
+        gate = gates.get(key, {})
+        if (not successful(gate) or not gate.get("bundle_manifest")
+                or gate["bundle_manifest"] != item["bundle_manifest"]):
+            raise ValueError(f"Missing native {kind} editor verification for {name}")
+        if "bundle" in item:
+            if kind == "CLAP":
+                mode = "--bowed" if name == "BowedString" else "--all"
+                arguments = [mode, str(NATIVE_CLAP_PROFILES[name])]
+            elif name in wind_aus:
+                arguments = ["--wind-catalog"]
+            else:
+                arguments = ["--catalog" if name == "BowedString" else PERCUSSION_AU_EDITOR_MODES[name]]
+            if gate.get("command", [])[1:] != [item["bundle"], *arguments]:
+                raise ValueError(f"Incorrect {kind} editor or scenario for {name}")
+
 
 def require_runtime_probes(gates, plugins, probe):
     """Inventory, editor and audio receipts must identify the same artifact."""
@@ -161,11 +214,47 @@ def require_runtime_probes(gates, plugins, probe):
         kind, instrument = item["format"], item["instrument"]
         key = f"au-audio-{instrument}" if kind == "AU" else f"hosted-{kind}-{instrument}"
         result = gates.get(key, {})
-        if (result.get("status") != "pass" or result.get("exit_code") != 0
+        if (not successful(result)
                 or not result.get("bundle_manifest")
                 or result["bundle_manifest"] != item["bundle_manifest"]
                 or (kind != "AU" and result.get("probe_sha256") != probe_hash)):
             raise ValueError(f"Missing or stale hosted verification: {key}")
+        if "bundle" in item:
+            command = result.get("command", [])
+            if kind == "AU":
+                correct_target = command[1:] == ["--component", item["bundle"]]
+            else:
+                correct_target = command == [str(probe), item["bundle"]]
+            if not correct_target:
+                raise ValueError(f"Wrong hosted target: {key}")
+
+
+def validate_release_qa(receipt, receipt_path, build, editors, inventory, wind_aus):
+    root = Path(__file__).resolve().parents[2]
+    if (receipt.get("schema_version") != 1 or receipt.get("scope") != "full"
+            or receipt.get("status") != "pass" or receipt.get("failed_gates") != []
+            or receipt.get("build") != str(build) or receipt.get("root") != str(root)):
+        raise ValueError("Release requires a passing full QA receipt for this source and build")
+    instruments = {*INSTRUMENTS, "Trumpet", "Woodwind"}
+    required = {(kind, name) for kind in ("AU", "CLAP", "standalone") for name in instruments}
+    required.update(("VST3", name) for name in INSTRUMENTS)
+    if (set(editors) != instruments or set(wind_aus) != {"Trumpet", "Woodwind"}
+            or {(row["format"], row["instrument"]) for row in inventory} != required):
+        raise ValueError("Expected all 30 Physical Studio bundles")
+    plugins = [item for item in inventory if item["format"] != "standalone"]
+    expected = runtime_names(editors, plugins) | {
+        "profile-schema", "instrument-tests", "plugin-artifacts",
+        "browser-imported-editor-Cello", "browser-imported-editor-CelloPMS",
+    }
+    gates = check_gate_set(receipt["gates"], expected, optional=("perfetto", "design-import"))
+    if gates["profile-schema"].get("command", [])[1:] != [
+            str(root / "tools/validate_profiles.py"), str(root / "profiles")]:
+        raise ValueError("Wrong profile schema verification")
+    require_verified_plugins(gates["plugin-artifacts"], inventory)
+    require_native_editors(gates, plugins, wind_aus)
+    require_runtime_probes(gates, plugins, build / "physical-studio-host-probe")
+    verify_instrument_gate(gates["instrument-tests"], build, root, receipt_path.parent)
+    return gates
 
 
 def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
@@ -252,21 +341,12 @@ def main():
     gates = {gate['name']: gate for gate in receipt['gates']}
     if len(gates) != len(receipt['gates']):
         raise ValueError("Ambiguous QA receipt with duplicate gates")
-    if signing or args.runtime_evidence:
-        if any(g.get('status') != 'pass' for g in gates.values()):
-            raise ValueError("A release QA receipt cannot contain skipped or failing checks")
-        instrument_tests = gates.get('instrument-tests', {})
-        expected_command = ['ctest', '--test-dir', str(build), '--output-on-failure', '--no-tests=error']
-        if (receipt.get('scope') != 'full' or instrument_tests.get('status') != 'pass'
-                or instrument_tests.get('exit_code') != 0 or instrument_tests.get('command') != expected_command):
-            raise ValueError('Signing requires a full QA receipt with passing instrument tests')
-    plugins = [item for item in artifact_gate(build)['present'] if item['format'] != 'standalone']
+    artifacts = artifact_gate(build)
+    if artifacts["status"] != "pass" or artifacts["missing"]:
+        raise ValueError(f"Build is missing bundles: {artifacts['missing']}")
+    plugins = [item for item in artifacts["present"] if item["format"] != "standalone"]
     editors = imported_editors(build)
     wind_aus = wind_au_names(build)
-    if signing and ('Woodwind' not in editors or set(wind_aus) != {'Trumpet', 'Woodwind'}):
-        raise ValueError('The signed Physical Studio release requires native Trumpet and Woodwind AU coverage')
-    if signing and 'VaDrum' not in editors:
-        raise ValueError('The signed Physical Studio release requires the native VaDrum editor')
     expected = {(kind, name) for name in (*editors, 'VaDrum')
                 for kind in (('CLAP',) if name in ('Trumpet', 'Woodwind') else ('AU', 'CLAP', 'VST3'))}
     expected.update(('AU', name) for name in wind_aus)
@@ -274,9 +354,7 @@ def main():
         raise ValueError('Build is missing one or more expected plug-in bundles')
 
     if signing or args.runtime_evidence:
-        require_verified_plugins(gates.get('plugin-artifacts'), plugins)
-        require_native_editors(gates, plugins, wind_aus)
-        require_runtime_probes(gates, plugins, build / "physical-studio-host-probe")
+        gates = validate_release_qa(receipt, receipt_path, build, editors, artifacts["present"], wind_aus)
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -289,7 +367,9 @@ def main():
         contents = app / 'Contents'
         manifest = gate.get('bundle_manifest', {})
         required = {f'Contents/MacOS/{name}', f'Contents/Resources/{script}', 'Contents/Info.plist'}
-        if gate['status'] != 'pass' or not required.issubset(manifest):
+        if (not successful(gate) or not required.issubset(manifest)
+                or gate.get("command") != [str(contents / "MacOS" / name), "--verify-imported-ui",
+                                          gate.get("evidence")]):
             raise ValueError(f'Missing complete standalone verification for {name}')
         if name == 'BowedString':
             if not gate.get('evidence') or not gate.get('string_frames'):
@@ -309,8 +389,13 @@ def main():
             raise ValueError(f'Packaged editor changed after verification: {name}')
         plist = plistlib.loads((contents/'Info.plist').read_bytes())
         current = plist['CFBundleShortVersionString']
+        release_version = (Path(__file__).resolve().parents[2] / "release-version.txt").read_text().strip()
+        if current != release_version:
+            raise ValueError(f'Bundle version does not match release-version.txt: {name} {current} vs {release_version}')
         if version and current != version:
             raise ValueError(f'Version mismatch for {name}: {current} vs {version}')
+        if plist.get('CFBundleExecutable') != name:
+            raise ValueError(f'Bundle executable identity mismatch for {name}')
         version = current
         apps.append((app, manifest))
 
@@ -396,6 +481,7 @@ def main():
                 {"format": kind, "instrument": bundle.stem, "bundle": str(bundle)}
                 for (kind, _), bundle in sorted(extracted_plugins.items()) if kind in ("CLAP", "VST3")
             ]))
+            check_gate_set(checks, runtime_names(editors, plugins))
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
                 'provenance': provenance, 'notices': notice_hashes, 'bundle_count': len(targets),

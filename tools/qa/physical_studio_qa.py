@@ -22,6 +22,8 @@ import time
 import wave
 from typing import Any
 
+from ctest_evidence import instrument_gate
+
 
 INSTRUMENTS = ("VaDrum", "PulpKit", "ModalInstrument", "PreparedPiano", "BowedString", "Gong")
 FORMATS = (("AU", "component"), ("CLAP", "clap"), ("VST3", "vst3"))
@@ -766,9 +768,7 @@ def main() -> int:
             gates.append({"name": "instrument-tests", "status": "fail",
                           "reason": f"configured build missing: {build}"})
         else:
-            gates.append(run_gate("instrument-tests", [
-                "ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
-            ], root))
+            gates.append(instrument_gate(build, root, report_path.parent, run_gate))
     if not args.standalone_only:
         artifacts = artifact_gate(build)
         gates.append(artifacts)
