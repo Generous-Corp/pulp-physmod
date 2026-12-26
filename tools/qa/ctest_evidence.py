@@ -36,12 +36,17 @@ def check_release_cases(plan, build, root):
         raise ValueError(f"Release CTest inventory changed: {sorted(set(expected) ^ set(plan))}")
     for name, command in plan.items():
         if name == "physmod-profile-schema":
-            ok = command[1:] == [str(root / "tools/validate_profiles.py"), str(root / "profiles")]
+            interpreter = Path(command[0])
+            ok = (interpreter.is_file() and os.access(interpreter, os.X_OK)
+                  and interpreter.name.startswith("python")
+                  and command[1:] == [str(root / "tools/validate_profiles.py"), str(root / "profiles")])
         elif name.startswith("clap-dlopen-"):
             product = name.removeprefix("clap-dlopen-")
             binary = build / "CLAP" / f"{product}.clap/Contents/MacOS" / product
             load = f"import ctypes; ctypes.CDLL('{binary}'); print('OK')"
-            ok = Path(command[0]).name == "bash" and command[1:] == ["-c", f'python3 -c "{load}"']
+            shell = Path(command[0])
+            ok = (shell.is_file() and os.access(shell, os.X_OK) and shell.name == "bash"
+                  and command[1:] == ["-c", f'python3 -c "{load}"'])
         else:
             # Catch2 escapes commas to distinguish a literal name from multiple filters.
             ok = command == [str(build / "physmod-instrument-tests"), name.replace(",", r"\,")]

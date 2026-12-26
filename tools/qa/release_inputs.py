@@ -1,6 +1,7 @@
 """Reject mixed source trees, SDK header overlays and stale native editors before signing."""
 import json
 import math
+import os
 import re
 from pathlib import Path
 import shlex
