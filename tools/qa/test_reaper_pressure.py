@@ -1,6 +1,7 @@
 """Regression tests for the first pressure edit in a private REAPER desktop."""
 import base64
 import hashlib
+import math
 from pathlib import Path
 import struct
 import tempfile
@@ -94,18 +95,48 @@ class PressureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate status"):
             self.verify()
 
-    def test_visible_change_and_width_are_independent_checks(self):
-        from PIL import Image
-
+    def desktop(self, pressure=None):
+        from PIL import Image, ImageDraw
         image = Image.new("RGB", (2048, 1536), "white")
         image.paste("black", (0, 0, 2000, 1390))
+        if pressure is not None:
+            angle = math.radians((pressure - .5) * 270)
+            line = [(round(139 + r * math.sin(angle)), round(1055 - r * math.cos(angle)))
+                    for r in (6, 19)]
+            ImageDraw.Draw(image).line(line, "white", width=4)
+        return image
+
+    def test_waits_for_two_ready_frames_without_sending_an_edit(self):
+        from verify_reaper_pressure import wait_for_pressure_canvas
+        blank = self.desktop()
+        painted = self.desktop(.2)
+        white = self.desktop()
+        white.paste("white", (0, 0, 2048, 1536))
+        frames = iter([white, painted, blank, self.desktop(.55), painted, painted])
+        self.assertIs(wait_for_pressure_canvas(lambda: next(frames), width_px=2000, interval=0), painted)
+        self.assertIsNone(next(frames, None))
+        with self.assertRaises(TimeoutError):
+            wait_for_pressure_canvas(lambda: blank, width_px=2000, timeout=.01, interval=.002)
+
+    def test_readout_or_background_change_cannot_substitute_for_a_turn(self):
+        self.desktop(.2).save(self.directory / "first.png")
+        for value in (.2, .36, None):
+            image = self.desktop(value)
+            image.paste("orange", (120, 1120, 150, 1140))
+            image.save(self.directory / "first-after.png")
+            with self.subTest(pressure=value), self.assertRaisesRegex(ValueError, "needle"):
+                self.verify()
+
+    def test_visible_change_and_width_are_independent_checks(self):
+        image = self.desktop(.2)
         image.save(self.directory / "first.png")
         image.save(self.directory / "first-after.png")
         with self.assertRaisesRegex(ValueError, "no visible"):
             self.verify()
-        image.paste("orange", (120, 1050, 140, 1070))
+        image = self.desktop(.546)
+        image.paste("orange", (120, 1120, 140, 1140))
         image.save(self.directory / "first-after.png")
-        self.assertEqual(self.verify()["changed_pixels"], 400)
+        self.assertGreater(self.verify()["changed_pixels"], 100)
         image.paste("black", (2000, 0, 2006, 1390))
         image.save(self.directory / "first-after.png")
         with self.assertRaisesRegex(ValueError, "width"):

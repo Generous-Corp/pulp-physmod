@@ -382,6 +382,27 @@ sweeps in each original design. It records the 96 pointer offsets, SVG needle
 positions, readouts and capture state. A hover after release must leave the
 value unchanged. A short drag inside the control cannot establish capture.
 
+For the isolated REAPER CLAP replay, check the host PID, loaded plug-in inode
+and executable digest before sending input. The floating-window flag can be
+true before the dial is painted. Call `wait_for_pressure_canvas` with a
+passive screen capture function and the known editor width in pixels. Wait
+for two frames at the starting value without activating the window. Save
+`first.png`, make one 108-pixel upward drag, release, and save
+`first-after.png`. Keep the original and saved projects, editor status and
+release marker in the same directory. Verify against the frozen project's
+digest recorded before the run.
+
+```sh
+python3 tools/qa/verify_reaper_pressure.py "$replay" \
+  --project-sha256 "$frozen_sha256" --upward-pixels 108 --backing-scale 2
+```
+
+This check uses the 2048 by 1536 replay desktop with the editor at the
+origin. It derives the expected parameter step from the saved canvas size.
+The needle, first host value and saved state must agree. A changed label
+alone, a second drag or an edit to another control fails the check.
+Verify the offline render and note release separately.
+
 Measure the verified BowedString app with a silent offscreen replay by default.
 Use the Vellum checkout matching the build, the full QA receipt and a fresh
 evidence directory. The check compares each browser sample with the same
