@@ -1,5 +1,6 @@
 """Unit coverage for the signed-installer ordering and Apple acceptance gates."""
 import inspect
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,27 @@ class SignedInstallerOrderTests(unittest.TestCase):
         self.assertNotIn("PULP_NOTARY_KEY_ID", source)
         self.assertNotIn("PULP_NOTARY_ISSUER_ID", source)
         self.assertIn("ship', 'notarize', '--path'", source)
+
+    def test_ambiguous_cli_failure_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            package = root / "PhysicalStudio.pkg"
+            package.write_bytes(b"pkg")
+            cli = root / "build/tools/cli/pulp-cpp"
+            cli.parent.mkdir(parents=True)
+            cli.write_bytes(b"#!/bin/sh\n")
+            cli.chmod(0o755)
+            calls = []
+
+            def run(command, **kwargs):
+                calls.append(command)
+                raise subprocess.TimeoutExpired(command, 1)
+
+            with patch.dict("os.environ", {"PULP_REPO": str(root), "PULP_CPP": ""}, clear=False), \
+                    patch.object(verifier.subprocess, "run", side_effect=run):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    verifier.notarize_and_staple_package(package)
+            self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":
