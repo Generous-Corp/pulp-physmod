@@ -627,8 +627,8 @@ TEST_CASE("BowedString responds to MIDI pitch bend without instability",
 TEST_CASE("Initial bow projection leaves string sustain and release intact",
           "[instrument][bowed-string][audio]") {
     for (const int rate : {48000, 96000}) {
-        pulp::signal::physical::BowedString reference;
-        pulp::signal::physical::BowedString projected;
+        pulp::examples::BowedString reference;
+        pulp::examples::BowedString projected;
         for (auto* voice : {&reference, &projected}) {
             voice->prepare(rate);
             voice->set_frequency(110.0);

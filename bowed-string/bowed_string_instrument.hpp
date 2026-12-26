@@ -5,7 +5,7 @@
 #endif
 #include "assets/cello_asset.hpp"
 
-// BowedString -- a polyphonic bowed-string instrument built on Pulp's MSW digital
+// BowedString -- a polyphonic bowed-string instrument built on the instrument's MSW digital
 // waveguide voice. One Processor, a fixed pool of voices,
 // all allocated in prepare(). A note-on assigns a free (or stolen) voice, tunes
 // it to the note, and starts bowing; note-off lifts the bow and the string
@@ -21,7 +21,7 @@
 // stateless Lagrange fractional delay allows is what makes per-note pitch motion
 // (vibrato / bend) clean -- proven directly in the tests.
 
-#include <pulp/signal/physical/bowed_string.hpp>
+#include "bowed_string.hpp"
 
 #include <pulp/signal/classic_reverb.hpp>
 #include <pulp/audio/buffer.hpp>
@@ -1230,8 +1230,8 @@ private:
     float finger_noise_ = 0;
     std::array<Glide, kNumVoices> glides_{};
     int glide_samples_ = 0;
-    std::vector<signal::physical::BowedString> voices_;
-    std::array<std::vector<signal::physical::BowedString>, 2> side_voices_;
+    std::vector<BowedString> voices_;
+    std::array<std::vector<BowedString>, 2> side_voices_;
     std::array<std::uint64_t, 2> host_held_notes_{};
     std::array<std::atomic<std::uint64_t>, 2> editor_sounding_notes_{};
     std::vector<uint8_t> notes_;      ///< current note per voice, or kNoNote
