@@ -139,7 +139,11 @@ Choose a fresh output directory for either command. Changed inputs or old
 captures without receipts need a fresh capture directory.
 
 All profiles are rebuilt and compared byte for byte before the output
-directory appears. A successful capture still needs native and hosted tests.
+directory appears. Replay both Cello designs with the captured Node and
+Chrome executables. The release check matches their versions or file hashes
+to the capture receipt and checks esbuild against the packaged Vellum lock.
+It rejects links in the editor resources, even when their targets look
+identical. A successful capture still needs native and hosted tests.
 
 ### Verifying the imported controls
 

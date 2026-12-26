@@ -50,7 +50,8 @@ class ReleaseInputTests(unittest.TestCase):
         import tempfile
         from release_inputs import sha, verify_editor_resources
         with tempfile.TemporaryDirectory() as directory:
-            resources = Path(directory)
+            resources = Path(directory) / "Resources"
+            resources.mkdir()
             profile = {"gong": {"resources": {}}}
             for old, new in ((".js", ".js"), (".js.snapshot.json", ".snapshot.json"),
                              (".js.images.json", ".js.images.json")):
@@ -185,8 +186,9 @@ class HiddenHostTests(unittest.TestCase):
             (build / "studio-imports.json").write_text(json.dumps({"export": sources, "authoring": authoring}))
             with self.assertRaisesRegex(ValueError, "source bytes"):
                 verify_browser_inputs(gates, build)
-            sources["Instrument.dc.html"] = "Instrument.dc.html"
+            sources["Instrument.dc.html"] = gates["browser-imported-editor-Cello"]["source_sha256"]["Instrument.dc.html"]
             (build / "studio-imports.json").write_text(json.dumps({"export": sources, "authoring": authoring}))
+            self.assertEqual(len(verify_browser_inputs(gates, build)), 2)
             with self.assertRaisesRegex(ValueError, "source bytes"):
                 verify_browser_inputs({**gates,
                                        "browser-imported-editor-Cello": {

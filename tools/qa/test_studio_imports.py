@@ -123,7 +123,6 @@ class ImportIdentityTests(unittest.TestCase):
             record = dict(schema=2, studio="current", cpp_cli=studio.sha(cli), plates=studio.sha(plates),
                           authoring={"node": "v20.20.2", "esbuild": "1.2.3",
                                      "node_sha256": "1" * 64, "browser_sha256": "0" * 64})
-            verify_capture_identity(record, "current", root, root)
             lock = root / "ui/package-lock.json"
             lock.parent.mkdir(parents=True)
             lock.write_text(json.dumps({"packages": {"node_modules/esbuild": {"version": "1.2.3"}}}))
@@ -133,7 +132,14 @@ class ImportIdentityTests(unittest.TestCase):
                                         "current", root, root, root)
             for key in record:
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    verify_capture_identity({**record, key: "other"}, "current", root, root)
+                    verify_capture_identity({**record, key: "other"}, "current", root, root, root)
+            for field in record["authoring"]:
+                bad = {**record, "authoring": {**record["authoring"], field: None}}
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "authoring-tool identity"):
+                    verify_capture_identity(bad, "current", root, root, root)
+            lock.unlink()
+            with self.assertRaisesRegex(ValueError, "missing the authoring package lock"):
+                verify_capture_identity(record, "current", root, root, root)
 
     def test_release_inputs_resolves_vellum_before_capture_identity(self):
         import release_inputs as release

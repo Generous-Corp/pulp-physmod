@@ -86,16 +86,23 @@ def build_cache(build):
             if ":" in line and "=" in line and not line.startswith(("#", "//"))}
 
 
+def authoring_identity(imports):
+    """Require the same complete capture identity at staging and replay."""
+    identity = imports.get("authoring")
+    patterns = {"node": r"v[0-9]+\.[0-9]+\.[0-9]+", "esbuild": r"[0-9]+\.[0-9]+\.[0-9]+",
+                "node_sha256": r"[0-9a-f]{64}", "browser_sha256": r"[0-9a-f]{64}"}
+    if not isinstance(identity, dict) or any(
+            not isinstance(identity.get(key), str) or not re.fullmatch(pattern, identity[key])
+            for key, pattern in patterns.items()):
+        raise ValueError("Editor captures must include a valid authoring-tool identity")
+    return identity
+
+
 def verify_browser_inputs(gates, build):
     inputs = Path(build_cache(build)["PHYSMOD_VELLUM_BUNDLE"]).resolve().parent / "studio-imports.json"
     imports = json.loads(inputs.read_text())
     expected = imports["export"]
-    authoring = imports.get("authoring")
-    if (not isinstance(authoring, dict)
-            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", authoring.get("node", ""))
-            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("node_sha256", ""))
-            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("browser_sha256", ""))):
-        raise ValueError("Missing authoring browser identity in the release import")
+    authoring = authoring_identity(imports)
     verified = {}
     for name, entry in (("Cello", "Instrument.dc.html"), ("CelloPMS", "CelloPMS.dc.html")):
         result = gates.get(f"browser-imported-editor-{name}", {})
@@ -140,25 +147,18 @@ def verify_runtime(bundle, expected):
         raise ValueError(f"Missing, duplicated or changed Vellum runtime in {bundle}")
 
 
-def verify_capture_identity(imports, head, sdk, pms, vellum=None):
+def verify_capture_identity(imports, head, sdk, pms, vellum):
     if imports.get("schema") != 2 or imports.get("studio") != head:
         raise ValueError("Editor captures must match the Physical Studio source revision")
-    authoring = imports.get("authoring")
-    if (not isinstance(authoring, dict)
-            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", authoring.get("node", ""))
-            or not isinstance(authoring.get("esbuild"), str)
-            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("node_sha256", ""))
-            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("browser_sha256", ""))):
-        raise ValueError("Editor captures must include a valid authoring-tool identity")
-    if vellum is not None:
-        locks = (Path(vellum) / "ui/package-lock.json", Path(vellum) / "packages/vellum-ui/package-lock.json")
-        lock_path = next((path for path in locks if path.is_file() and not path.is_symlink()), None)
-        if lock_path is None:
-            raise ValueError("Vellum SDK is missing the authoring package lock")
-        lock = json.loads(lock_path.read_text())
-        expected = lock.get("packages", {}).get("node_modules/esbuild", {}).get("version")
-        if not isinstance(expected, str) or authoring["esbuild"] != expected:
-            raise ValueError("Editor captures use a different esbuild than the Vellum lock")
+    authoring = authoring_identity(imports)
+    locks = (Path(vellum) / "ui/package-lock.json", Path(vellum) / "packages/vellum-ui/package-lock.json")
+    lock_path = next((path for path in locks if path.is_file() and not path.is_symlink()), None)
+    if lock_path is None:
+        raise ValueError("Vellum SDK is missing the authoring package lock")
+    lock = json.loads(lock_path.read_text())
+    expected = lock.get("packages", {}).get("node_modules/esbuild", {}).get("version")
+    if not isinstance(expected, str) or authoring["esbuild"] != expected:
+        raise ValueError("Editor captures use a different esbuild than the Vellum lock")
     if imports.get("cpp_cli") != sha(sdk / "bin/pulp-cpp"):
         raise ValueError("Pulp CLI companion changed after capture")
     if imports.get("plates") != sha(pms / "docs/pms-studio/svg_plates/manifest.json"):
