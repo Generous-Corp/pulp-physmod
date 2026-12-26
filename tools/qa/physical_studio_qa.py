@@ -68,6 +68,19 @@ PERCUSSION_AU_EDITOR_MODES = {
 }
 
 
+def hidden_editor_environment() -> dict[str, str]:
+    """Use an invisible Cocoa parent and in-memory audio in the probe process.
+
+    Pulp intentionally suppresses editor negotiation under HEADLESS, TEST_MODE
+    and CI. Only the explicitly requested, non-activating native editor probes
+    use this environment. Standalone and audio-only checks stay headless.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("DYLD_", "PULP_")) and key != "CI"}
+    env.update(PULP_AUDIO_DEVICE="null", PULP_TEST_OFFSCREEN="1")
+    return env
+
+
 def bowed_au_editor_gate(component: pathlib.Path) -> dict[str, Any]:
     mode = "--catalog" if (component / "Contents/Resources/physical-studio-violin.js").is_file() else None
     return au_editor_gate("bowed-string-au-editor", component, mode)
@@ -87,9 +100,7 @@ def au_editor_gate(name: str, component: pathlib.Path, mode: str | None) -> dict
                             pathlib.Path(directory), timeout=30)
         if compiled["status"] != "pass":
             return compiled
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("DYLD_", "PULP_"))}
-        env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
+        env = hidden_editor_environment()
         command = [str(probe), str(component)]
         if mode:
             command.append(mode)
@@ -140,9 +151,7 @@ def native_clap_editor_gates(build: pathlib.Path, editors: dict, *,
         ], pathlib.Path(directory), timeout=45)
         if compiled["status"] != "pass":
             return [compiled]
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("DYLD_", "PULP_"))}
-        env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
+        env = hidden_editor_environment()
         for name, count in targets:
             gate = f"native-clap-editor-{name}"
             bundle = (build / "CLAP" / f"{name}.clap" if extracted_claps is None
@@ -162,6 +171,34 @@ def native_clap_editor_gates(build: pathlib.Path, editors: dict, *,
     return results
 
 
+def hosted_plugin_gates(build: pathlib.Path, plugins: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drag an imported control, render MIDI and remount each actual CLAP/VST3 editor."""
+    helper = build / "physical-studio-host-probe"
+    if not helper.is_file():
+        return [{"name": "hosted-editor-probe", "status": "fail",
+                 "reason": f"Missing Pulp host verifier: {helper}"}]
+    probe_hash = hashlib.sha256(helper.read_bytes()).hexdigest()
+    results = []
+    for item in plugins:
+        kind, name = item["format"], item["instrument"]
+        if kind not in ("CLAP", "VST3"):
+            continue
+        path = pathlib.Path(item["bundle"]).resolve()
+        gate = f"hosted-{kind}-{name}"
+        if not path.is_dir():
+            results.append({"name": gate, "status": "fail", "reason": f"Missing bundle {path}"})
+            continue
+        before = payload_manifest(path, omit_finder_metadata=True)
+        result = run_gate(gate, [str(helper), str(path)], pathlib.Path("/"),
+                          timeout=60, env=hidden_editor_environment())
+        result.update(bundle_manifest=before, probe_sha256=probe_hash)
+        if (before != payload_manifest(path, omit_finder_metadata=True)
+                or hashlib.sha256(helper.read_bytes()).hexdigest() != probe_hash):
+            result.update(status="fail", reason="Hosted plug-in or probe changed during verification")
+        results.append(result)
+    return results
+
+
 def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:
     source = pathlib.Path(__file__).resolve().with_name("verify_bowed_au.swift")
     with tempfile.TemporaryDirectory(prefix="physmod-au-audio.") as directory:
@@ -174,12 +211,17 @@ def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:
                if not key.startswith(("DYLD_", "PULP_", "PHYSMOD_AU_"))}
         env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
         notes = {"BowedString": "48", "PulpKit": "36", "VaDrum": "36"}
-        return [
-            run_gate(f"au-audio-{name}", [str(probe), "--component", str(bundle.resolve())],
-                     pathlib.Path("/"), timeout=35,
-                     env={**env, "PHYSMOD_AU_NOTE": notes.get(name, "60")})
-            for name, bundle in sorted(components.items())
-        ]
+        results = []
+        for name, bundle in sorted(components.items()):
+            before = payload_manifest(bundle, omit_finder_metadata=True)
+            result = run_gate(f"au-audio-{name}", [str(probe), "--component", str(bundle.resolve())],
+                              pathlib.Path("/"), timeout=35,
+                              env={**env, "PHYSMOD_AU_NOTE": notes.get(name, "60")})
+            if before != payload_manifest(bundle, omit_finder_metadata=True):
+                result.update(status="fail", reason="AU bundle changed during verification")
+            result["bundle_manifest"] = before
+            results.append(result)
+        return results
 
 
 def artifact_gate(build: pathlib.Path) -> dict[str, Any]:
@@ -703,7 +745,8 @@ def main() -> int:
                 "ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
             ], root))
     if not args.standalone_only:
-        gates.append(artifact_gate(build))
+        artifacts = artifact_gate(build)
+        gates.append(artifacts)
     cello_only = args.standalone_only and args.cello_design_directory is not None
     standalone_requested = args.verify_standalone or args.standalone_only
     if standalone_requested or args.cello_design_directory:
@@ -722,6 +765,9 @@ def main() -> int:
             gates.append(au_editor_gate(f"wind-au-editor-{name}", build / "AU" / f"{name}.component",
                                         "--wind-catalog"))
         gates.extend(native_clap_editor_gates(build, imported_editors(build)))
+        gates.extend(hosted_plugin_gates(build, artifacts["present"]))
+        gates.extend(au_audio_gates({item["instrument"]: pathlib.Path(item["bundle"])
+                                     for item in artifacts["present"] if item["format"] == "AU"}))
     if args.design_file:
         gates.append(run_design_import(args, root, build))
     if args.trace_config or args.require_perfetto:

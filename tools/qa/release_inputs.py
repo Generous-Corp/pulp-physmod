@@ -28,7 +28,7 @@ def check_commands(commands, roots):
             continue
         count += 1
         optimization = [w for w in words if re.fullmatch(r"-O[0123sgz]|-Ofast", w)]
-        if not optimization or optimization[-1] in ("-O0", "-Og") or "-DNDEBUG" not in words:
+        if not optimization or optimization[-1] != "-O3" or "-DNDEBUG" not in words or "-UNDEBUG" in words:
             raise ValueError(f"Expected an optimized Release compile of {row['file']}")
         for i, word in enumerate(words):
             if word.startswith(("-ivfsoverlay", "-imacros", "-include", "@")):
@@ -76,10 +76,41 @@ def verify_editor_resources(resources, instrument, profiles):
         raise ValueError(f"{instrument} differs from the strict import: {sorted(mismatch)}")
 
 
+def build_cache(build):
+    return {line.partition(":")[0]: line.partition("=")[2]
+            for line in (build / "CMakeCache.txt").read_text().splitlines()
+            if ":" in line and "=" in line and not line.startswith(("#", "//"))}
+
+
+def verify_browser_inputs(gates, build):
+    inputs = Path(build_cache(build)["PHYSMOD_VELLUM_BUNDLE"]).resolve().parent / "studio-imports.json"
+    expected = json.loads(inputs.read_text())["export"]
+    verified = {}
+    for name, entry in (("Cello", "Instrument.dc.html"), ("CelloPMS", "CelloPMS.dc.html")):
+        result = gates.get(f"browser-imported-editor-{name}", {})
+        if result.get("status") != "pass" or result.get("exit_code") != 0:
+            raise ValueError(f"Missing original browser replay for {name}")
+        root = Path(result["evidence"]) / "replay"
+        receipt = root / "browser-scenarios.json"
+        data = json.loads(receipt.read_text())
+        served = data["servedSha256"]
+        required = {entry, "Instrument.dc.html", "_runtime/react.js", "_runtime/react-dom.js", "_runtime/support.js"}
+        if (sha(receipt) != result["receipt_sha256"] or data != result["scenarios"]
+                or data["entry"] != entry or not data["muted"] or not required.issubset(served)
+                or not data["knob"][1].endswith("\n73%") or data["slider"][1] != "75%"
+                or data.get("pins") != [0, 1, 0] or data.get("notes") != ["QWERTY", "pointer", "injected MIDI"]
+                or served != result.get("source_sha256")
+                or any(expected.get(file) != digest for file, digest in served.items())):
+            raise ValueError(f"Browser receipt or source bytes differ from the release import for {name}")
+        if (set(data["frames"]) != {"easy", "qwerty-down", "midi-down", "pointer-down", "knob", "pro-pinned"}
+                or any(sha(root / (frame + ".png")) != digest for frame, digest in data["frames"].items())):
+            raise ValueError(f"Missing or changed browser frames for {name}")
+        verified[name] = sha(receipt)
+    return verified
+
+
 def verify_release_inputs(build, bundles):
-    cache = {line.partition(":")[0]: line.partition("=")[2]
-             for line in (build / "CMakeCache.txt").read_text().splitlines()
-             if ":" in line and "=" in line and not line.startswith(("#", "//"))}
+    cache = build_cache(build)
     check_flags(cache)
     root = Path(__file__).resolve().parents[2]
     if (Path(cache["CMAKE_HOME_DIRECTORY"]).resolve() != root
@@ -107,6 +138,15 @@ def verify_release_inputs(build, bundles):
             or git(pms, "status", "--porcelain", "--untracked-files=no")
             or "Upstream revision: " + imports["pms"] not in (root / "notices/PMS-NOTICE.txt").read_text()):
         raise ValueError("Mismatched SDK, PMS source or notice")
+    vellum = Path(cache["Vellum_DIR"]).resolve().parents[3]
+    metadata = json.loads((vellum / "metadata.json").read_text())
+    runtime = json.loads((vellum / "pulp-vellum-provenance.json").read_text())
+    if (not metadata["source_tree_clean"] or metadata["source_commit"] != imports["vellum"]
+            or metadata["framework_version"] != runtime["version"] or runtime["verified"] is not True
+            or runtime["source"] != "pinned-release" or runtime["tag"] != runtime["lock_tag"]
+            or runtime["archive_sha256"] != runtime["lock_sdk_digest"]
+            or runtime["manifest_sha256"] != runtime["lock_sdk_manifest_digest"]):
+        raise ValueError("Vellum capture and runtime identities differ")
     profiles = imports["profiles"]
     if profiles.keys() != dict(catalog(pms / "docs/pms-studio/svg_plates")).keys():
         raise ValueError("Incomplete import receipt")
@@ -120,6 +160,10 @@ def verify_release_inputs(build, bundles):
                 or built_sdk["source_git_sha"] != imports["pulp"]
                 or built_sdk["version"] != provenance["sdk_version"]):
             raise ValueError(f"Stale or non-release bundle: {bundle}")
+        for name in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt"):
+            file = resources / name
+            if file.is_symlink() or not file.is_file() or sha(file) != sha(root / "notices" / name):
+                raise ValueError(f"Missing or altered PMS attribution: {file}")
         verify_editor_resources(resources, bundle.stem, profiles)
     return {"source": head, "sdk": imports["pulp"], "sdk_version": provenance["sdk_version"],
             "pms": imports["pms"], "vellum": imports["vellum"], "editors_sha256": sha(inputs),

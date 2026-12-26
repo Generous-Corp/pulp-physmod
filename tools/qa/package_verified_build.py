@@ -9,10 +9,13 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from release_inputs import verify_release_inputs
-from physical_studio_qa import (NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
-                                imported_editors, payload_manifest, standalone_keyboard_evidence,
-                                string_evidence, wind_au_names, native_clap_editor_gates)
+from release_inputs import verify_release_inputs, verify_browser_inputs
+from physical_studio_qa import (
+    NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate,
+    au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate,
+    hosted_plugin_gates, imported_editor_gates, imported_editors, native_clap_editor_gates,
+    payload_manifest, standalone_keyboard_evidence, string_evidence, wind_au_names,
+)
 
 
 def signed_manifest(path, before):
@@ -106,6 +109,20 @@ def require_native_editors(gates, plugins, wind_aus):
         if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
             raise ValueError(f'Missing native {kind} editor verification for {name}')
 
+def require_runtime_probes(gates, plugins, probe):
+    """Inventory, editor and audio receipts must identify the same artifact."""
+    probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
+    for item in plugins:
+        kind, instrument = item["format"], item["instrument"]
+        key = f"au-audio-{instrument}" if kind == "AU" else f"hosted-{kind}-{instrument}"
+        result = gates.get(key, {})
+        if (result.get("status") != "pass" or result.get("exit_code") != 0
+                or not result.get("bundle_manifest")
+                or result["bundle_manifest"] != item["bundle_manifest"]
+                or (kind != "AU" and result.get("probe_sha256") != probe_hash)):
+            raise ValueError(f"Missing or stale hosted verification: {key}")
+
+
 def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
     pulp = os.environ.get('PULP_REPO')
     if not pulp:
@@ -164,7 +181,9 @@ def main():
     gates = {gate['name']: gate for gate in receipt['gates']}
     if len(gates) != len(receipt['gates']):
         raise ValueError("Ambiguous QA receipt with duplicate gates")
-    if signing:
+    if signing or args.runtime_evidence:
+        if any(g.get('status') != 'pass' for g in gates.values()):
+            raise ValueError("A release QA receipt cannot contain skipped or failing checks")
         instrument_tests = gates.get('instrument-tests', {})
         expected_command = ['ctest', '--test-dir', str(build), '--output-on-failure', '--no-tests=error']
         if (receipt.get('scope') != 'full' or instrument_tests.get('status') != 'pass'
@@ -183,9 +202,10 @@ def main():
     if {(item['format'], item['instrument']) for item in plugins} != expected:
         raise ValueError('Build is missing one or more expected plug-in bundles')
 
-    if signing:
+    if signing or args.runtime_evidence:
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
         require_native_editors(gates, plugins, wind_aus)
+        require_runtime_probes(gates, plugins, build / "physical-studio-host-probe")
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -227,6 +247,7 @@ def main():
     if signing or args.runtime_evidence:
         provenance = verify_release_inputs(build, [source for source, _ in apps] +
                                             [Path(item['bundle']) for item in plugins])
+        provenance["browser"] = verify_browser_inputs(gates, build)
     destinations = {'AU': 'Components', 'CLAP': 'CLAP', 'VST3': 'VST3'}
     output.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix='physmod-package-', dir=output.parent) as scratch:
@@ -247,7 +268,9 @@ def main():
             (root / 'Library/Audio/Plug-Ins').glob('*/*'))
         for target in targets:
             for name in ('PMS-NOTICE.txt', 'PMS-Apache-2.0.txt'):
-                (target / 'Contents/Resources' / name).write_bytes((notices / name).read_bytes())
+                file = target / 'Contents/Resources' / name
+                if file.is_symlink() or not file.is_file() or digest(file) != digest(notices / name):
+                    raise ValueError(f"Missing or altered PMS notice before signing: {file}")
         subprocess.run(['xattr', '-rc', str(root)], check=True)
         if signing:
             before = payload_manifest(root, omit_finder_metadata=True)
@@ -314,6 +337,10 @@ def main():
             extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                                if kind == 'CLAP'}
             checks.extend(native_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
+            checks.extend(hosted_plugin_gates(build, [
+                {"format": kind, "instrument": bundle.stem, "bundle": str(bundle)}
+                for (kind, _), bundle in sorted(extracted_plugins.items()) if kind in ("CLAP", "VST3")
+            ]))
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
                 'provenance': provenance, 'notices': notice_hashes, 'bundle_count': len(targets),

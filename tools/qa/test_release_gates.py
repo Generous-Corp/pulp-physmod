@@ -41,7 +41,7 @@ class ReleaseInputTests(unittest.TestCase):
                "command": "c++ -DPULP_PHYSMOD_VERSION=1 -O3 -DNDEBUG -I. -isystem /sdk/include"}
         roots = (Path("/project"), Path("/sdk"))
         self.assertEqual(check_commands([row], roots), 1)
-        for extra in (" -I/other/core", " -iquote /project-shadow/inc", " -O0", " -include /other.h"):
+        for extra in (" -I/other/core", " -iquote /project-shadow/inc", " -O0", " -O1", " -UNDEBUG", " -include /other.h"):
             with self.assertRaises(ValueError):
                 check_commands([{**row, "command": row["command"] + extra}], roots)
 
@@ -90,3 +90,83 @@ class InstallerManifestTests(unittest.TestCase):
                         {**signed, exe: ["link", "other"]}, {**signed, exe + "2": ["file", "new"]}):
                 with self.assertRaises(ValueError):
                     check(bad)
+
+
+class HiddenHostTests(unittest.TestCase):
+    def test_editor_probes_do_not_disable_the_editor_or_enable_speakers(self):
+        import os
+        from unittest.mock import patch
+        from physical_studio_qa import hidden_editor_environment
+        flags = {"PULP_DISABLE_PLUGIN_EDITOR": "1", "PULP_HEADLESS": "1",
+                 "CI": "true", "PULP_TEST_SHOW_WINDOWS": "1", "PULP_TEST_MODE": "1",
+                 "DYLD_LIBRARY_PATH": "/other/build"}
+        with patch.dict(os.environ, {**flags, "PULP_AUDIO_DEVICE": "default"}):
+            env = hidden_editor_environment()
+            self.assertFalse(flags.keys() & env.keys())
+            self.assertEqual(env["PULP_AUDIO_DEVICE"], "null")
+            self.assertEqual(env["PULP_TEST_OFFSCREEN"], "1")
+            self.assertEqual(os.environ["PULP_HEADLESS"], "1")
+
+    def test_every_format_requires_a_matching_runtime_receipt(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from package_verified_build import require_runtime_probes
+        with tempfile.TemporaryDirectory() as temp:
+            probe = Path(temp) / "probe"
+            probe.write_bytes(b"tested probe")
+            for kind in ("AU", "CLAP", "VST3"):
+                manifest = {"Contents/MacOS/Gong": ["file", "checked"]}
+                plugin = dict(format=kind, instrument="Gong", bundle_manifest=manifest)
+                key = "au-audio-Gong" if kind == "AU" else f"hosted-{kind}-Gong"
+                gate = dict(status="pass", exit_code=0, bundle_manifest=manifest,
+                            probe_sha256=hashlib.sha256(probe.read_bytes()).hexdigest())
+                require_runtime_probes({key: gate}, [plugin], probe)
+                for invalid in ({}, {key: dict(gate, status="skip")},
+                                {key: dict(gate, bundle_manifest={"file": "stale"})},
+                                {key: dict(gate, exit_code=1)}):
+                    with self.assertRaisesRegex(ValueError, "hosted verification"):
+                        require_runtime_probes(invalid, [plugin], probe)
+                if kind != "AU":
+                    with self.assertRaisesRegex(ValueError, "hosted verification"):
+                        require_runtime_probes({key: dict(gate, probe_sha256="old")}, [plugin], probe)
+
+    def test_browser_receipt_requires_frames_from_both_originals(self):
+        import tempfile
+        from pathlib import Path
+        import json
+        from release_inputs import verify_browser_inputs, sha
+        with tempfile.TemporaryDirectory() as temp:
+            build = Path(temp)
+            (build / "CMakeCache.txt").write_text(f"PHYSMOD_VELLUM_BUNDLE:FILEPATH={build}/cello.js\n")
+            sources = {name: name for name in ("Instrument.dc.html", "CelloPMS.dc.html",
+                                                "_runtime/react.js", "_runtime/react-dom.js", "_runtime/support.js")}
+            (build / "studio-imports.json").write_text(json.dumps({"export": sources}))
+            gates = {}
+            for name, entry in (("Cello", "Instrument.dc.html"), ("CelloPMS", "CelloPMS.dc.html")):
+                root = build / name / "replay"
+                root.mkdir(parents=True)
+                frames = {}
+                for label in ("easy", "qwerty-down", "midi-down", "pointer-down", "knob", "pro-pinned"):
+                    frame = root / (label + ".png")
+                    frame.write_text(label)
+                    frames[label] = sha(frame)
+                data = {"entry": entry, "muted": True, "servedSha256": sources, "frames": frames,
+                        "knob": ["0.62 N","Bow Pressure\n73%"], "slider": ["0.31 m/s", "75%"],
+                        "pins": [0, 1, 0], "notes": ["QWERTY", "pointer", "injected MIDI"]}
+                receipt = root / "browser-scenarios.json"
+                receipt.write_text(json.dumps(data))
+                gates["browser-imported-editor-" + name] = dict(
+                    status="pass", exit_code=0, evidence=str(root.parent), receipt_sha256=sha(receipt),
+                    scenarios=data, source_sha256=sources)
+            self.assertEqual(len(verify_browser_inputs(gates, build)), 2)
+            with self.assertRaisesRegex(ValueError, "browser replay"):
+                verify_browser_inputs(dict(list(gates.items())[1:]), build)
+            frame.write_text("other")
+            with self.assertRaisesRegex(ValueError, "browser frames"):
+                verify_browser_inputs(gates, build)
+            frame.write_text(label)
+            sources = {**sources, "Instrument.dc.html": "mismatched"}
+            (build / "studio-imports.json").write_text(json.dumps({"export": sources}))
+            with self.assertRaisesRegex(ValueError, "source bytes"):
+                verify_browser_inputs(gates, build)

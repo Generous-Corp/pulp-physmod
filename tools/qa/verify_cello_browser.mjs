@@ -126,7 +126,11 @@ try {
   })()`);
   const drag=async([x,y],[tx,ty])=>{
     await mouse('mousePressed',x,y,1);
+    // Let React commit the press and establish pointer capture. Check the
+    // actual value after the move so a track click cannot pass as a drag.
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>r(true)))');
     await mouse('mouseMoved',tx,ty,1);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>r(true)))');
     await mouse('mouseReleased',tx,ty,0);
   };
   const keyboardTest=async (label, down,up)=>{
@@ -149,6 +153,7 @@ try {
   const initialKnob=await knobValue();
   const start=await coord(knob);
   await drag(start,[start[0],start[1]-35]);
+  await wait(knob+".innerText.endsWith('73%')");
   const changedKnob=await knobValue();
   assert.notEqual(initialKnob,changedKnob);
   await capture('knob');
@@ -160,13 +165,23 @@ try {
   const slider=`${row}.children[1]`;
   const before=await evaluate(`${row}.children[2].textContent`);
   await drag(await coord(slider,.35),await coord(slider,.75));
+  await wait(row+".children[2].textContent==='75%'");
   const after=await evaluate(`${row}.children[2].textContent`);
   assert.notEqual(before,after);
   const pinBefore=await evaluate(`${pin}.getAttribute('style')`);
+  const pinCount=async expected=>{
+    await wait(`document.body.innerText.includes('${expected} of 3 pinned')`);
+    return evaluate("Number(document.body.innerText.match(/([0-3]) of 3 pinned/)[1])");
+  };
+  const pins = [await pinCount(0)];
   const pinPoint=await coord(pin);
   await drag(pinPoint,pinPoint);
+  pins.push(await pinCount(1));
   assert.notEqual(await evaluate(`${pin}.getAttribute('style')`),pinBefore);
   await capture('pro-pinned');
+  await drag(pinPoint,pinPoint);
+  pins.push(await pinCount(0));
+  assert.deepEqual(pins,[0,1,0], 'Pin must add and remove exactly one Easy control');
   assert.deepEqual(exceptions, [], 'Browser script failed or a source changed');
   for (const name of new Set([entry, 'Instrument.dc.html', '_runtime/support.js', '_runtime/react.js', '_runtime/react-dom.js'])) {
     assert(served.has(name), 'Expected browser request for ' + name);
@@ -177,7 +192,7 @@ try {
   await writeFile(path.join(out,'browser-scenarios.json'),JSON.stringify({
     entry,servedSha256:Object.fromEntries(served),frames,
     chrome:version.Browser,viewport:[1280,800],knob:[initialKnob,changedKnob],
-    slider:[before,after],button:'Easy to Pro Studio',pin:'changed',
+    slider:[before,after],button:'Easy to Pro Studio',pin:'changed',pins,
     notes:['QWERTY','pointer','injected MIDI'], muted:true
   },null,2)+'\n');
 } finally {
