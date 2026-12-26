@@ -8,8 +8,8 @@
 #include <pulp/audio/rolling_audio_capture_buffer.hpp>
 #include <pulp/format/editor_automation.hpp>
 #include <pulp/format/contract_editor_session.hpp>
-#include "../ui/fixed_design_editor.hpp"
-#include <vellum/app_host/application_host.hpp>
+#include "../ui/profile_application.hpp"
+#include "../ui/profile_view_identity.hpp"
 
 #include "bowed_string_instrument.hpp"
 #include "vellum_editor.hpp"
@@ -236,6 +236,7 @@ public:
 
     bool verify_picker_selection(BowedStringProfile profile) {
         if (!picker_) return false;
+        const ProfileViewIdentity original(view_, picker_);
         NSMenu* menu = picker_.menu;
         NSMenuItem* item = [menu itemWithTag:static_cast<NSInteger>(profile)];
         if (!item) return false;
@@ -245,7 +246,8 @@ public:
         picker_.menu = menu;
         if (!replay.opened) return false;
         [NSApp sendAction:item.action to:item.target from:item];
-        return active_profile_ == profile && item.state == NSControlStateValueOn;
+        return active_profile_ == profile && item.state == NSControlStateValueOn &&
+            picker_.selectedTag == static_cast<NSInteger>(profile) && original.preserved(view_, picker_);
     }
 
     ~StudioEditor() override { [midi_visual_timer_ invalidate]; }
@@ -359,6 +361,7 @@ private:
             if (saved_pins_[index]) model[@"pins"] = saved_pins_[index];
         }
         const bool switchable = [studio_bundle() pathForResource:@"physical-studio-violin" ofType:@"js"] != nil;
+        NSRect frame = picker_frame_;
         if (switchable) {
             NSDictionary* header = model[@"instrumentHeader"];
             if (![header isKindOfClass:NSDictionary.class] ||
@@ -375,7 +378,7 @@ private:
                 : captureWidth;
             model[@"profileTitle"] = title;
             model[@"profileTitleWidth"] = @(width);
-            picker_frame_ = NSMakeRect([header[@"x"] doubleValue] - 3,
+            frame = NSMakeRect([header[@"x"] doubleValue] - 3,
                 studio_height - [header[@"y"] doubleValue] - [header[@"height"] doubleValue] - 3,
                 width + 15, [header[@"height"] doubleValue] + 6);
         }
@@ -417,11 +420,11 @@ private:
         auto enabled = std::make_shared<bool>(false);
         const std::weak_ptr<bool> lifetime = enabled;
         std::string error;
-        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, studio_width, studio_height),
-            bundle.fileSystemRepresentation,
+        auto* next = load_profile_view(view_, bundle,
             {static_cast<const char*>(state.bytes), state.length},
             [this, lifetime](std::string_view next_model) {
-                if (const auto active = lifetime.lock(); active && *active) apply_model(next_model);
+                if (const auto active = lifetime.lock())
+                    apply_model(next_model, *active ? ProfileUpdate::apply : ProfileUpdate::validate);
             }, error);
         if (!next) {
             NSLog(@"Physical Studio: %s", error.c_str());
@@ -429,7 +432,7 @@ private:
         }
         finish_control_drag();
         observer_lifetime_ = std::move(enabled);
-        [view_ removeFromSuperview];
+        picker_frame_ = frame;
         if (profile) {
             release_notes();
             for (std::size_t i = 0; i < values.size(); ++i)
@@ -469,9 +472,8 @@ private:
         pluck_id_ = 0;
         *observer_lifetime_ = true;
         view_ = next;
-        [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
+        attach_profile_view(container, view_, picker_);
         if (picker_) picker_.frame = picker_frame_;
-        [container.window makeFirstResponder:view_];
         set_profile_window_title(bowed_string_voicing(profile.value_or(active_profile_)).name);
         stop_midi_visual_timer();
         midi_visual_timer_ = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer*) {
@@ -488,11 +490,10 @@ private:
         notes_.fill(false);
     }
 
-    void apply_model(std::string_view json) {
+    void apply_model(std::string_view json, ProfileUpdate update) {
         if (!instrument_) return;
         auto* bytes = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* model = dictionary(bytes)[@"state"][@"model"];
-        observe_control_drag(model);
         const auto normalized = [&](NSString* name) {
             id value = model[name];
             if (![value isKindOfClass:NSNumber.class] ||
@@ -550,6 +551,8 @@ private:
         for (id pin in pins)
             if (![pin isKindOfClass:NSString.class])
                 throw std::runtime_error("Invalid Physical Studio pin");
+        if (update == ProfileUpdate::validate) return;
+        observe_control_drag(model);
         const auto profile = static_cast<std::size_t>(active_profile_);
         if (![saved_pins_[profile] isEqual:pins]) saved_pins_[profile] = [pins copy];
         auto& preset = saved_presets_[profile];
@@ -1966,8 +1969,19 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     saved_speeds[static_cast<std::size_t>(profile)] = store.get_normalized(kBowSpeed);
                 }
                 for (const auto profile : profiles) {
+                    pointer(PointerPhase::down, 89, 567);
+                    pointer(PointerPhase::move, 89, store.get_normalized(kBowForce) < 0.5f ? 547 : 587);
+                    if (!store.gesture_open(kBowForce) || store.open_gesture_count() != 1)
+                        throw std::runtime_error("String switch needs a live pressure gesture");
                     if (!editor.verify_picker_selection(profile))
                         throw std::runtime_error("Instrument picker could not restore the pinned profile");
+                    if (store.open_gesture_count())
+                        throw std::runtime_error("String switch left a pressure gesture open");
+                    const float loaded_force = store.get_normalized(kBowForce);
+                    pointer(PointerPhase::move, 89, 517);
+                    pointer(PointerPhase::up, 89, 517);
+                    if (store.open_gesture_count() || store.get_normalized(kBowForce) != loaded_force)
+                        throw std::runtime_error("A stale drag changed the new string profile");
                     const float before = store.get_normalized(kBowSpeed);
                     if (std::abs(before - saved_speeds[static_cast<std::size_t>(profile)]) > 1e-5f)
                         throw std::runtime_error("Instrument picker did not preserve Bow speed");

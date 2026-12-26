@@ -3,8 +3,8 @@
 #include "woodwind_instrument.hpp"
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
-#include <vellum/app_host/application_host.hpp>
-#include "../ui/fixed_design_editor.hpp"
+#include "../ui/profile_application.hpp"
+#include "../ui/profile_view_identity.hpp"
 
 #include <array>
 #include <chrono>
@@ -28,6 +28,7 @@
 
 namespace {
 using namespace pulp;
+using examples::ProfileUpdate;
 using examples::WoodwindInstrument;
 using examples::WoodwindProfile;
 using Phase = vellum::app_host::PointerPhase;
@@ -88,9 +89,11 @@ public:
     NSView* view() const { return view_; }
     int playing_note() const { return note_; }
     bool select(std::size_t profile) {
-        [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
-        [picker_ sendAction:picker_.action to:picker_.target];
-        return profile_ == static_cast<WoodwindProfile>(profile);
+        const examples::ProfileViewIdentity original(view_, picker_);
+        if (![picker_ selectItemWithTag:static_cast<NSInteger>(profile)] ||
+            ![picker_ sendAction:picker_.action to:picker_.target]) return false;
+        return profile_ == static_cast<WoodwindProfile>(profile) && picker_.selectedTag == static_cast<NSInteger>(profile) &&
+            original.preserved(view_, picker_);
     }
 
 private:
@@ -152,31 +155,33 @@ private:
         auto state = std::make_shared<Observer>();
         const std::weak_ptr<Observer> active = state;
         std::string error;
-        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, initial, [this, active](std::string_view snapshot) {
+        auto* next = examples::load_profile_view(view_, path, initial,
+            [this, active](std::string_view snapshot) {
                 if (const auto observer = active.lock()) {
                     if (observer->mounted) apply(snapshot);
-                    else observer->initial = snapshot;
+                    else {
+                        apply(snapshot, ProfileUpdate::validate);
+                        observer->initial = snapshot;
+                    }
                 }
             }, error);
         if (!next || state->initial.empty()) {
             std::cerr << error << '\n';
             return false;
         }
+        finish_control_drag();
         observer_.reset();
         note(-1);
         profile_ = profile;
         instrument_->select_profile(profile);
         bend_ = 0.5f;
         last_model_values_.clear();
-        apply(state->initial, !use_host_parameters);
+        apply(state->initial, use_host_parameters ? ProfileUpdate::preserve_host : ProfileUpdate::apply);
         state->initial.clear();
         state->mounted = true;
         observer_ = std::move(state);
-        [view_ removeFromSuperview];
         view_ = next;
-        [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
-        [container.window makeFirstResponder:view_];
+        examples::attach_profile_view(container, view_, picker_);
         set_profile_window_title(examples::woodwind_descriptors[static_cast<std::size_t>(profile)].name);
         return true;
     }
@@ -190,36 +195,36 @@ private:
         note_ = next;
     }
 
-    void apply(std::string_view snapshot, bool update_parameters = true) {
+    void apply(std::string_view snapshot, ProfileUpdate update = ProfileUpdate::apply) {
         auto* data = [NSData dataWithBytes:snapshot.data() length:snapshot.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
-        observe_control_drag(model);
+        if (update != ProfileUpdate::validate) observe_control_drag(model);
         NSDictionary* easy = model[@"parameters"];
         NSDictionary* pro = model[@"proValues"];
         const auto set = [&](state::ParamID id, NSNumber* value) {
             if (![value isKindOfClass:NSNumber.class] || !std::isfinite(value.floatValue) ||
                 value.floatValue < 0 || value.floatValue > 1)
                 throw std::runtime_error("Invalid Woodwind control " + std::to_string(id));
+            if (update == ProfileUpdate::validate) return;
             const float next = value.floatValue;
             const auto previous = last_model_values_.find(id);
             if (previous != last_model_values_.end() && previous->second == next) return;
             last_model_values_.insert_or_assign(id, next);
-            if (update_parameters && params_.get_normalized(id) != next)
+            if (update == ProfileUpdate::apply && params_.get_normalized(id) != next)
                 set_control(params_, id, next);
         };
         for (const auto id : easy_ids) set(id, easy[[@(id) stringValue]]);
         set(11, [model[@"blowing"] boolValue] ? model[@"stagePressure"] : model[@"pressure"]);
         for (const auto& [name, id] : pro_controls()) set(id, pro[name]);
+        const int next = examples::wind_note(model[@"note"]);
+        if (update == ProfileUpdate::validate) return;
         const float bend = [model[@"bend"] floatValue];
         if (std::isfinite(bend) && bend >= 0 && bend <= 1 && bend != bend_) {
             bend_ = bend;
             instrument_->enqueue_editor_midi(midi::MidiEvent::pitch_bend(0,
                 static_cast<std::uint16_t>(std::lround(16383 * bend))));
         }
-        id value = model[@"note"];
-        const int next = [value isKindOfClass:NSNumber.class] ? [value intValue] : -1;
-        if (next < -1 || next > 127) throw std::runtime_error("Invalid Woodwind note");
         note(next);
     }
 
@@ -341,6 +346,15 @@ int verify(const char* output_path) {
             const std::string name = examples::woodwind_resources[i];
             if (!editor.select(i) || editor.playing_note() >= 0 || render(2) != 0.0f)
                 throw std::runtime_error(name + " failed to select or carried over a note");
+            if (params.open_gesture_count())
+                throw std::runtime_error(name + " retained an open knob gesture");
+            if (i) {
+                const float loaded_vibrato = params.get_normalized(1);
+                pointer(Phase::move, 89, 520);
+                pointer(Phase::up, 89, 520);
+                if (params.open_gesture_count() || params.get_normalized(1) != loaded_vibrato)
+                    throw std::runtime_error(name + " inherited a drag from the previous profile");
+            }
             if (![window.title isEqual:[NSString stringWithFormat:@"%s — Standalone", examples::woodwind_descriptors[i].name]])
                 throw std::runtime_error("Standalone title did not follow the woodwind profile");
             const auto plate = capture(name + "-easy");
@@ -449,6 +463,10 @@ int verify(const char* output_path) {
                 [editor.view() keyDown:key(NSEventTypeKeyDown)];
                 if (editor.playing_note() < 0 || render(36) < 0.001f)
                     throw std::runtime_error(name + " could not play before switching models");
+                pointer(Phase::down, 89, 570);
+                pointer(Phase::move, 89, params.get_normalized(1) < 0.5f ? 550 : 590);
+                if (!params.gesture_open(1) || params.open_gesture_count() != 1)
+                    throw std::runtime_error(name + " did not start a knob gesture before switching");
             }
             std::cout << name << ": knobs, mouse and QWERTY, breath stage, 13 Pro sliders and pin; peak " << peak << '\n';
         }

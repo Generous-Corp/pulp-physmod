@@ -3,8 +3,8 @@
 #include "trumpet_instrument.hpp"
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
-#include <vellum/app_host/application_host.hpp>
-#include "../ui/fixed_design_editor.hpp"
+#include "../ui/profile_application.hpp"
+#include "../ui/profile_view_identity.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -29,6 +29,7 @@
 
 namespace {
 using namespace pulp;
+using examples::ProfileUpdate;
 using examples::TrumpetProfile;
 
 NSString* profile_bundle(TrumpetProfile profile) {
@@ -116,9 +117,11 @@ public:
     bool has_picker() const { return picker_ != nil; }
     bool verify_selection(TrumpetProfile profile) {
         if (!picker_) return false;
-        [picker_ selectItemWithTag:static_cast<NSInteger>(profile)];
-        [picker_ sendAction:picker_.action to:picker_.target];
-        return profile_ == profile;
+        const examples::ProfileViewIdentity original(view_, picker_);
+        if (![picker_ selectItemWithTag:static_cast<NSInteger>(profile)] ||
+            ![picker_ sendAction:picker_.action to:picker_.target]) return false;
+        return profile_ == profile && picker_.selectedTag == static_cast<NSInteger>(profile) &&
+            original.preserved(view_, picker_);
     }
 
 private:
@@ -192,17 +195,21 @@ private:
         auto state = std::make_shared<ObserverState>();
         const std::weak_ptr<ObserverState> active = state;
         std::string error;
-        auto* next = vellum::app_host::create_application_view(NSMakeRect(0, 0, 1280, 800),
-            path.fileSystemRepresentation, initial, [this, active](std::string_view model) {
+        auto* next = examples::load_profile_view(view_, path, initial,
+            [this, active](std::string_view model) {
                 if (const auto observer = active.lock()) {
                     if (observer->mounted) apply(model);
-                    else observer->initial_model = model;
+                    else {
+                        apply(model, ProfileUpdate::validate);
+                        observer->initial_model = model;
+                    }
                 }
             }, error);
         if (!next || state->initial_model.empty()) {
             std::cerr << error << '\n';
             return false;
         }
+        finish_control_drag();
         lifetime_.reset();
         release_note();
         instrument_->select_editor_profile(profile);
@@ -210,33 +217,32 @@ private:
         bend_ = 0.5f;
         state->mounted = true;
         last_model_values_.clear();
-        apply(state->initial_model, !use_host_parameters);
+        apply(state->initial_model, use_host_parameters ? ProfileUpdate::preserve_host : ProfileUpdate::apply);
         state->initial_model.clear();
         lifetime_ = std::move(state);
-        [view_ removeFromSuperview];
         view_ = next;
-        [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
-        [container.window makeFirstResponder:view_];
+        examples::attach_profile_view(container, view_, picker_);
         set_profile_window_title(examples::trumpet_descriptors[static_cast<std::size_t>(profile)].name);
         return true;
     }
 
-    void apply(std::string_view json, bool update_parameters = true) {
+    void apply(std::string_view json, ProfileUpdate update = ProfileUpdate::apply) {
         auto* data = [NSData dataWithBytes:json.data() length:json.size()];
         NSDictionary* envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary* model = envelope[@"state"][@"model"];
-        observe_control_drag(model);
+        if (update != ProfileUpdate::validate) observe_control_drag(model);
         NSDictionary* values = model[@"parameters"];
         if (![values isKindOfClass:NSDictionary.class]) throw std::runtime_error("Invalid Trumpet model");
         const auto parameter = [&](state::ParamID id, NSNumber* value) {
             if (![value isKindOfClass:NSNumber.class] || !std::isfinite(value.floatValue) ||
                 value.floatValue < 0 || value.floatValue > 1)
                 throw std::runtime_error("Invalid Trumpet parameter");
+            if (update == ProfileUpdate::validate) return;
             const float next = value.floatValue;
             const auto previous = last_model_values_.find(id);
             if (previous != last_model_values_.end() && previous->second == next) return;
             last_model_values_.insert_or_assign(id, next);
-            if (update_parameters && params_.get_normalized(id) != next)
+            if (update == ProfileUpdate::apply && params_.get_normalized(id) != next)
                 set_control(params_, id, next);
         };
         for (const auto id : easy_ids)
@@ -253,15 +259,14 @@ private:
         parameter(16, pro[@"Attack"] ?: ([articulation isEqualToString:@"Legato"] ? @0.0 : @0.35));
         parameter(88, [articulation isEqualToString:@"Fall"] ? @0.25 :
             [articulation isEqualToString:@"Doit"] ? @0.75 : @0.5);
+        const int next = examples::wind_note(model[@"note"]);
+        if (update == ProfileUpdate::validate) return;
         const float bend = [model[@"bend"] floatValue];
         if (std::isfinite(bend) && bend >= 0 && bend <= 1 && bend != bend_) {
             bend_ = bend;
             instrument_->enqueue_editor_midi(midi::MidiEvent::pitch_bend(
                 0, static_cast<std::uint16_t>(std::lround(bend * 16383.0f))));
         }
-        id value = model[@"note"];
-        int next = [value isKindOfClass:NSNumber.class] ? [value intValue] : -1;
-        if (next < -1 || next > 127) throw std::runtime_error("Invalid Trumpet note");
         if (next == note_) return;
         // Send the new note before releasing the previous one so the PMS
         // monophonic voice uses its legato transition on a moving breath gesture.
@@ -540,9 +545,20 @@ int verify_trumpet(const char* evidence_directory) {
             if (render(32) <= 0.001f) throw std::runtime_error("Profile switch needs a sounding note");
             for (const auto profile : brass_variants) {
                 if (!profile_bundle(profile)) continue;
+                pointer(Phase::down, 89, 570);
+                pointer(Phase::move, 89, params.get_normalized(1) < 0.5f ? 550 : 590);
+                if (!params.gesture_open(1) || params.open_gesture_count() != 1)
+                    throw std::runtime_error("Brass switch needs an active knob gesture");
                 const auto& info = examples::trumpet_descriptors[static_cast<std::size_t>(profile)];
                 if (!editor.verify_selection(profile) || editor.note() >= 0 || render(2) > 0.001f)
                     throw std::runtime_error("The previous Trumpet voice survived a profile switch");
+                if (params.open_gesture_count())
+                    throw std::runtime_error("Brass switch left an edit open");
+                const float loaded_vibrato = params.get_normalized(1);
+                pointer(Phase::move, 89, 520);
+                pointer(Phase::up, 89, 520);
+                if (params.open_gesture_count() || params.get_normalized(1) != loaded_vibrato)
+                    throw std::runtime_error("A stale drag changed the new brass profile");
                 if (![window.title isEqual:[NSString stringWithFormat:@"%s — Standalone", info.name]])
                     throw std::runtime_error("Standalone title did not follow the brass profile");
                 const auto frame = capture((std::string(info.resource) + ".png").c_str());

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "../../ui/profile_view_identity.hpp"
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
 static NSPopUpButton *instrument_picker(NSView *view, NSString *pickerClass) {
@@ -36,14 +37,20 @@ static NSView *studio_view(NSView *view) {
 - (BOOL)capturePng:(std::vector<std::uint8_t>&)png error:(std::string&)error;
 @end
 
-static std::vector<std::uint8_t> capture_cello_span(NSView *view, NSString *name) {
+static std::vector<std::uint8_t> capture_studio_png(NSView *view) {
     REQUIRE([view respondsToSelector:@selector(capturePng:error:)]);
     std::vector<std::uint8_t> png;
     std::string error;
     if (![view capturePng:png error:error]) {
-        fprintf(stderr, "Could not capture hosted Cello: %s\n", error.c_str());
+        fprintf(stderr, "Could not capture hosted profile: %s\n", error.c_str());
         exit(1);
     }
+    REQUIRE(!png.empty());
+    return png;
+}
+
+static std::vector<std::uint8_t> capture_cello_span(NSView *view, NSString *name) {
+    const auto png = capture_studio_png(view);
     NSData *data = [NSData dataWithBytes:png.data() length:png.size()];
     NSString *directory = NSProcessInfo.processInfo.environment[@"PHYSMOD_AU_EDITOR_EVIDENCE"];
     if (directory.length) {
@@ -225,7 +232,11 @@ int main(int argc, char **argv) {
             if (verify_catalog || wind) {
                 NSPopUpButton *picker = instrument_picker(view, pickerClass);
                 REQUIRE(picker.numberOfItems == expectedProfiles);
-                const auto selectProfile = [picker, wind](NSInteger tag) {
+                const pulp::examples::ProfileViewIdentity original(studio, picker);
+                REQUIRE(original.preserved(studio, picker));
+                auto previousFrame = capture_studio_png(studio);
+                const auto selectProfile = [&](NSInteger tag) {
+                    const bool changed = picker.selectedTag != tag;
                     if (wind) {
                         REQUIRE([picker selectItemWithTag:tag]);
                         REQUIRE([picker sendAction:picker.action to:picker.target]);
@@ -234,17 +245,20 @@ int main(int argc, char **argv) {
                         REQUIRE(item != nil);
                         REQUIRE([NSApp sendAction:item.action to:item.target from:item]);
                     }
+                    REQUIRE(picker.selectedTag == tag);
+                    REQUIRE([window.title isEqual:@"Host project"]);
+                    REQUIRE(original.preserved(studio_view(view), instrument_picker(view, pickerClass)));
+                    REQUIRE([view hitTest:start] == studio);
+                    if (changed) {
+                        auto frame = capture_studio_png(studio);
+                        REQUIRE(frame != previousFrame);
+                        previousFrame.swap(frame);
+                    }
                 };
                 const NSInteger initial = picker.selectedTag;
                 for (NSMenuItem *item in picker.itemArray) {
                     if (item.tag == initial) continue;
-                    NSView *previous = studio;
                     selectProfile(item.tag);
-                    studio = studio_view(view);
-                    REQUIRE(picker.selectedTag == item.tag);
-                    REQUIRE([window.title isEqual:@"Host project"]);
-                    REQUIRE(studio != previous &&
-                            [NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
                     printf("Switched AU editor to %s\n", item.title.UTF8String);
                 }
                 if (wind) {
@@ -281,8 +295,6 @@ int main(int argc, char **argv) {
 
                 if (verify_catalog) {
                     selectProfile(0); // solo cello
-                    studio = studio_view(view);
-                    REQUIRE(studio != nil);
                     // Exercise the actual AU view's host-driven size path before
                     // hitting the stage through the resulting AppKit transform.
                     [window setContentSize:NSMakeSize(960, 600)];
