@@ -149,7 +149,11 @@ int main(int argc, char** argv) {
     config.output_channels = 2;
     config.input_channels = 0;
     config.supports_audio_input = false;
+    // The imported editor handles QWERTY itself. The separate floating
+    // keyboard requires Pulp's optional view layer.
+#ifndef PHYSMOD_VELLUM_EDITOR
     config.enable_musical_typing_keyboard = true;
+#endif
 #ifdef PHYSMOD_VELLUM_EDITOR
     if (capture_path) {
         config.headless = true;

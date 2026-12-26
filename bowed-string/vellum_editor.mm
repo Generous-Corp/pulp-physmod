@@ -471,6 +471,7 @@ private:
         [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
         if (picker_) picker_.frame = picker_frame_;
         [container.window makeFirstResponder:view_];
+        set_profile_window_title(bowed_string_voicing(profile.value_or(active_profile_)).name);
         stop_midi_visual_timer();
         midi_visual_timer_ = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer*) {
             publish_midi_visuals();
@@ -1871,6 +1872,8 @@ int verify_vellum_editor(const char* output_directory, std::span<const uint8_t> 
                     const auto voicing = bowed_string_voicing(profile);
                     if (!editor.verify_picker_selection(profile))
                         throw std::runtime_error(std::string("Instrument picker could not mount ") + voicing.id);
+                    if (![window.title isEqual:[NSString stringWithFormat:@"%s — Standalone", voicing.name]])
+                        throw std::runtime_error("Standalone title did not follow the bowed string profile");
                     state::StateStore defaults;
                     BowedStringInstrument(profile).define_parameters(defaults);
                     for (state::ParamID id = 0; id <= kBowWolf; ++id) {

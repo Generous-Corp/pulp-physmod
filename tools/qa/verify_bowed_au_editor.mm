@@ -180,6 +180,7 @@ int main(int argc, char **argv) {
             REQUIRE(view.bounds.size.height >= 400 && view.bounds.size.height <= 800);
             NSWindow *window = [[NSWindow alloc] initWithContentRect:view.bounds
                 styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+            window.title = @"Host project";
             window.contentView = view;
             if (!percussion && !verify_catalog) REQUIRE(AudioUnitInitialize(unit) == noErr);
             AudioUnitParameterValue before = 0, after = 0;
@@ -241,6 +242,7 @@ int main(int argc, char **argv) {
                     selectProfile(item.tag);
                     studio = studio_view(view);
                     REQUIRE(picker.selectedTag == item.tag);
+                    REQUIRE([window.title isEqual:@"Host project"]);
                     REQUIRE(studio != previous &&
                             [NSStringFromClass(studio.class) isEqualToString:@"VellumApplicationView"]);
                     printf("Switched AU editor to %s\n", item.title.UTF8String);

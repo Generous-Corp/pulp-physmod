@@ -177,6 +177,7 @@ private:
         view_ = next;
         [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
         [container.window makeFirstResponder:view_];
+        set_profile_window_title(examples::woodwind_descriptors[static_cast<std::size_t>(profile)].name);
         return true;
     }
 
@@ -340,6 +341,8 @@ int verify(const char* output_path) {
             const std::string name = examples::woodwind_resources[i];
             if (!editor.select(i) || editor.playing_note() >= 0 || render(2) != 0.0f)
                 throw std::runtime_error(name + " failed to select or carried over a note");
+            if (![window.title isEqual:[NSString stringWithFormat:@"%s — Standalone", examples::woodwind_descriptors[i].name]])
+                throw std::runtime_error("Standalone title did not follow the woodwind profile");
             const auto plate = capture(name + "-easy");
             if (plate == last_plate) throw std::runtime_error(name + " did not repaint");
             const float original_room = params.get_normalized(91);

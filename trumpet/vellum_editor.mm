@@ -217,6 +217,7 @@ private:
         view_ = next;
         [container addSubview:view_ positioned:NSWindowBelow relativeTo:picker_];
         [container.window makeFirstResponder:view_];
+        set_profile_window_title(examples::trumpet_descriptors[static_cast<std::size_t>(profile)].name);
         return true;
     }
 
@@ -542,6 +543,8 @@ int verify_trumpet(const char* evidence_directory) {
                 const auto& info = examples::trumpet_descriptors[static_cast<std::size_t>(profile)];
                 if (!editor.verify_selection(profile) || editor.note() >= 0 || render(2) > 0.001f)
                     throw std::runtime_error("The previous Trumpet voice survived a profile switch");
+                if (![window.title isEqual:[NSString stringWithFormat:@"%s — Standalone", info.name]])
+                    throw std::runtime_error("Standalone title did not follow the brass profile");
                 const auto frame = capture((std::string(info.resource) + ".png").c_str());
                 if (frame == before) throw std::runtime_error("Trumpet profile did not change the plate");
                 before = frame;

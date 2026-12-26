@@ -38,6 +38,16 @@ public:
     }
 
 protected:
+    // Keep the descriptor and the saved-state key stable when a family
+    // changes profile. A plug-in must never retitle its DAW's window.
+    void set_profile_window_title(const char* profile) {
+#if defined(PHYSMOD_BOWED_STRING_STANDALONE) || defined(PHYSMOD_TRUMPET_STANDALONE) || defined(PHYSMOD_WOODWIND_STANDALONE)
+        canvas_.window.title = [NSString stringWithFormat:@"%s — Standalone", profile];
+#else
+        (void)profile;
+#endif
+    }
+
     // The imported studio models identify a captured dial or slider with a
     // string or a numeric index (including zero). Vellum owns capture, value
     // mapping and cancellation. Translate its model edges to Pulp ParamPort
