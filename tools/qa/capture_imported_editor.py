@@ -1041,40 +1041,41 @@ def main():
         capture(args, args.output.resolve(), overlays)
 
 
+def materialize(args, capture_root, bundle):
+    if args.trumpet or args.trumpet_plate or args.woodwind_plate:
+        variant, groups = "--trumpet", ("breath", "tube", "mute", "space")
+    elif args.prepared_piano:
+        variant, groups = "--prepared-piano", ("hammer", "preparations", "strings", "space")
+    elif args.modal:
+        variant, groups = "--modal", ("mallet", "bars", "resonators", "space")
+    elif args.kit:
+        variant, groups = "--kit", ("pro", "pro-snare", "pro-toms", "pro-cymbals")
+    elif args.va_drum:
+        variant, groups = "--va-drum", ("circuit",)
+    elif args.percussion:
+        variant, groups = "--percussion", ("gong", "drum", "beater", "space")
+    else:
+        variant, groups = None, ("bow", "strings", "body", "space")
+    projects = [capture_root / lane / "project" for lane in ("easy", *groups, "pinned")]
+    command = ["node", str(Path(__file__).resolve().with_name("build_imported_editor.mjs"))]
+    if variant:
+        command.append(variant)
+    subprocess.run([*command, str(args.vellum_checkout.resolve()), *projects[:2],
+                    bundle, *projects[2:], "--strict-interactions"], check=True)
+
+
 def build_verified_bundle(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     discovery = output / "discovery"
     strict = output / "strict"
 
-    def materialize(capture_root, bundle):
-        if args.trumpet or args.trumpet_plate or args.woodwind_plate:
-            variant, groups = "--trumpet", ("breath", "tube", "mute", "space")
-        elif args.prepared_piano:
-            variant, groups = "--prepared-piano", ("hammer", "preparations", "strings", "space")
-        elif args.modal:
-            variant, groups = "--modal", ("mallet", "bars", "resonators", "space")
-        elif args.kit:
-            variant, groups = "--kit", ("pro", "pro-snare", "pro-toms", "pro-cymbals")
-        elif args.va_drum:
-            variant, groups = "--va-drum", ("circuit",)
-        elif args.percussion:
-            variant, groups = "--percussion", ("gong", "drum", "beater", "space")
-        else:
-            variant, groups = None, ("bow", "strings", "body", "space")
-        projects = [capture_root / lane / "project" for lane in ("easy", *groups, "pinned")]
-        command = ["node", str(Path(__file__).resolve().with_name("build_imported_editor.mjs"))]
-        if variant:
-            command.append(variant)
-        subprocess.run([*command, str(args.vellum_checkout.resolve()), *projects[:2],
-                        bundle, *projects[2:], "--strict-interactions"], check=True)
-
     capture(args, discovery, None)
     seed = discovery / args.bundle
-    materialize(discovery, seed)
+    materialize(args, discovery, seed)
     overlays = json.loads(seed.with_suffix(".js.binding-overlays.json").read_text())
     capture(args, strict, overlays)
-    materialize(strict, output / args.bundle)
+    materialize(args, strict, output / args.bundle)
     print(f"Verified editor bundle: {output / args.bundle}", flush=True)
 
 

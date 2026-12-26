@@ -9,12 +9,37 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+from release_inputs import verify_release_inputs
 from physical_studio_qa import (NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
                                 string_evidence, wind_au_names, native_clap_editor_gates)
 
 
-def verify_package_payload(package, staged_root, expanded):
+def signed_manifest(path, before):
+    """Allow only code seals to change when signing the private copies."""
+    document = json.loads(path.read_text())
+    if document.get("schema") != "pulp.signed-payload-manifest.v1":
+        raise ValueError("Unrecognized signed staging manifest")
+    signed = document.get("payload")
+    if not isinstance(signed, dict) or not signed or not before:
+        raise ValueError("Missing signed payload")
+    for name in before.keys() | signed.keys():
+        if before.get(name) == signed.get(name):
+            continue
+        if name.endswith("/Contents/_CodeSignature/CodeResources") and name in signed:
+            continue
+        # In-place signature replacement of a Mach-O image changes its bytes.
+        # Its path must already exist in the verified source bundle. The full
+        # signed digest is independently compared to the expanded package.
+        if (name in before and name in signed and before[name][0] == signed[name][0] == "file"
+                and ("/Contents/MacOS/" in name or ("/Contents/Frameworks/" in name
+                                                    and name.endswith(".dylib")))):
+            continue
+        raise ValueError(f"Installer staging changed a verified resource: {name}")
+    return signed
+
+
+def verify_package_payload(package, expected, expanded):
     """Compare installed paths and bytes after expanding a flat or product archive."""
     subprocess.run(['pkgutil', '--expand-full', str(package), str(expanded)], check=True)
     components = sorted(expanded.glob('*.pkg/PackageInfo'))
@@ -43,7 +68,6 @@ def verify_package_payload(package, staged_root, expanded):
                     and parts[5:] == ('Contents', 'Info.plist')):
                 extracted_plugins[(parts[3], parts[4])] = (info.parent / 'Payload' / name).parent.parent
 
-    expected = payload_manifest(staged_root, omit_finder_metadata=True)
     if installed != expected:
         mismatch = sorted(key for key in installed.keys() | expected.keys()
                           if installed.get(key) != expected.get(key))
@@ -94,6 +118,7 @@ def build_signed_installer(args, root, scratch, version, apps, plugins, destinat
         'bash', str(recipe), '--name', 'PulpPhysmod', '--version', version,
         '--sign-identity', args.sign_app, '--installer-identity', args.sign_installer,
         '--out', str(release), '--keep-symbols',
+        '--signed-payload-manifest', str(scratch / 'signed-payload.json'),
     ]
     if not args.notarize:
         command.append('--no-notarize')
@@ -137,6 +162,8 @@ def main():
         if 'PULP_SDK_DISTRIBUTION_ELIGIBLE:INTERNAL=TRUE' not in cache:
             raise ValueError('Signing requires a distribution-eligible Pulp SDK build')
     gates = {gate['name']: gate for gate in receipt['gates']}
+    if len(gates) != len(receipt['gates']):
+        raise ValueError("Ambiguous QA receipt with duplicate gates")
     if signing:
         instrument_tests = gates.get('instrument-tests', {})
         expected_command = ['ctest', '--test-dir', str(build), '--output-on-failure', '--no-tests=error']
@@ -196,6 +223,10 @@ def main():
         version = current
         apps.append((app, manifest))
 
+    provenance = None
+    if signing or args.runtime_evidence:
+        provenance = verify_release_inputs(build, [source for source, _ in apps] +
+                                            [Path(item['bundle']) for item in plugins])
     destinations = {'AU': 'Components', 'CLAP': 'CLAP', 'VST3': 'VST3'}
     output.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix='physmod-package-', dir=output.parent) as scratch:
@@ -219,7 +250,11 @@ def main():
                 (target / 'Contents/Resources' / name).write_bytes((notices / name).read_bytes())
         subprocess.run(['xattr', '-rc', str(root)], check=True)
         if signing:
+            before = payload_manifest(root, omit_finder_metadata=True)
             package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)
+            if before != payload_manifest(root, omit_finder_metadata=True):
+                raise ValueError("The installer recipe modified its input bundles")
+            expected_payload = signed_manifest(Path(scratch) / "signed-payload.json", before)
         else:
             # Seal the assembled standalone and plug-in bundles after staging.
             for target in sorted(root.glob('Applications/*.app')) + sorted(
@@ -231,13 +266,20 @@ def main():
                             '--filter', r'(^|/)\._.*$', '--filter', r'(^|/)\.DS_Store$',
                             '--identifier', 'com.pulp.physmod', '--version', version,
                             '--install-location', '/', str(package)], check=True)
-        # The canonical recipe signs the copies under root in place. Compare
-        # the package with those signed bytes before exposing the artifact.
-        extracted_apps, extracted_plugins = verify_package_payload(package, root, Path(scratch) / 'expanded')
+            expected_payload = payload_manifest(root, omit_finder_metadata=True)
+        extracted_apps, extracted_plugins = verify_package_payload(
+            package, expected_payload, Path(scratch) / "expanded")
         expected_plugins = {(destinations[item['format']], Path(item['bundle']).name) for item in plugins}
         if extracted_plugins.keys() != expected_plugins:
             raise ValueError('The expanded installer does not contain the expected plug-in bundles')
+        if set(extracted_apps) != set(editors):
+            raise ValueError("The expanded installer does not contain the expected standalone apps")
+        notice_hashes = {file: digest(notices / file) for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
         for target in [*extracted_apps.values(), *extracted_plugins.values()]:
+            for file, expected_hash in notice_hashes.items():
+                notice = target / "Contents/Resources" / file
+                if notice.is_symlink() or digest(notice) != expected_hash:
+                    raise ValueError(f"Missing or altered PMS notice in {target.name}: {file}")
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
         extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
                          if kind == 'Components'}
@@ -274,6 +316,8 @@ def main():
             checks.extend(native_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
             (evidence / 'receipt.json').write_text(json.dumps({
                 'package_sha256': digest(package), 'gates': checks,
+                'provenance': provenance, 'notices': notice_hashes, 'bundle_count': len(targets),
+                'payload': expected_payload,
             }, indent=2) + '\n')
             failed = [gate['name'] for gate in checks if gate['status'] != 'pass']
             if failed:

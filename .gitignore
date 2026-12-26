@@ -3,3 +3,5 @@
 *.pkg
 *.dmg
 .DS_Store
+/.pulp-build-active
+__pycache__/
