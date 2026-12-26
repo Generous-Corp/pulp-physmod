@@ -606,10 +606,32 @@ def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib
     output = run_path / "replay"
     script = root / "tools" / "qa" / "verify_cello_browser.mjs"
     label = "Cello" if entry == "Instrument.dc.html" else "CelloPMS"
+    node = shutil.which("node")
+    try:
+        node_path = pathlib.Path(node).resolve() if node else pathlib.Path()
+        chrome_path = chrome.resolve()
+        node_version = subprocess.check_output([str(node_path), "--version"], text=True,
+                                               timeout=10).strip()
+        node_sha_before = hashlib.sha256(node_path.read_bytes()).hexdigest()
+        chrome_sha_before = hashlib.sha256(chrome_path.read_bytes()).hexdigest()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        return {"name": f"browser-imported-editor-{label}", "status": "fail",
+                "exit_code": 1, "reason": f"Authoring runtime identity unavailable: {error}",
+                "evidence": str(run_path)}
     result = run_gate(f"browser-imported-editor-{label}", [
-        "node", str(script), str(design), str(output), str(chrome), entry,
+        str(node_path), str(script), str(design), str(output), str(chrome_path), entry,
     ], root, timeout=40)
     result["evidence"] = str(run_path)
+    result["node_version"] = node_version
+    result["node_sha256"] = node_sha_before
+    result["chrome_sha256"] = chrome_sha_before
+    try:
+        node_sha_after = hashlib.sha256(node_path.read_bytes()).hexdigest()
+        chrome_sha_after = hashlib.sha256(chrome_path.read_bytes()).hexdigest()
+        if node_sha_after != node_sha_before or chrome_sha_after != chrome_sha_before:
+            result.update(status="fail", reason="Authoring runtime changed during browser replay")
+    except OSError as error:
+        result.update(status="fail", reason=f"Authoring runtime identity unavailable after replay: {error}")
     if result["status"] != "pass":
         return result
     try:

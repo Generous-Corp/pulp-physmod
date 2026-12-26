@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import subprocess
+import shutil
 import sys
 
 import capture_imported_editor as capture
@@ -121,6 +122,11 @@ def authoring_tools(vellum):
         tools = json.loads(result.stdout)
         if tools["esbuild"] != expected:
             raise ValueError("esbuild version mismatch")
+        node = shutil.which("node")
+        node_path = Path(node).resolve() if node else Path()
+        if not node or not node_path.is_file():
+            raise ValueError("node executable is unavailable")
+        tools["node_sha256"] = sha(node_path)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
         raise ValueError(f"Vellum needs Node and esbuild {expected}. Run npm ci in {ui}") from exc
     # Resolve the same pinned Chrome or headless shell as the Vellum authoring CLI.

@@ -1,7 +1,7 @@
 """Reject mixed source trees, SDK header overlays and stale native editors before signing."""
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 import shlex
 
 from studio_imports import capture, catalog, git, sha
@@ -66,7 +66,11 @@ def verify_editor_resources(resources, instrument, profiles):
                                            and instrument not in ("Trumpet", "Woodwind")) else suffix
             expected[stem + target] = profiles[profile]["resources"][profile + suffix]
     actual = {}
+    if resources.is_symlink():
+        raise ValueError(f"{instrument} resources root is a symlink: {resources}")
     for path in resources.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"{instrument} contains a symlinked editor resource: {path}")
         if path.suffix in (".html", ".mjs", ".map") or "_runtime" in path.parts:
             raise ValueError(f"Browser source in shipped editor: {path}")
         if path.name.endswith((".js", ".js.images.json", ".snapshot.json")):
@@ -84,7 +88,14 @@ def build_cache(build):
 
 def verify_browser_inputs(gates, build):
     inputs = Path(build_cache(build)["PHYSMOD_VELLUM_BUNDLE"]).resolve().parent / "studio-imports.json"
-    expected = json.loads(inputs.read_text())["export"]
+    imports = json.loads(inputs.read_text())
+    expected = imports["export"]
+    authoring = imports.get("authoring")
+    if (not isinstance(authoring, dict)
+            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", authoring.get("node", ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("node_sha256", ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("browser_sha256", ""))):
+        raise ValueError("Missing authoring browser identity in the release import")
     verified = {}
     for name, entry in (("Cello", "Instrument.dc.html"), ("CelloPMS", "CelloPMS.dc.html")):
         result = gates.get(f"browser-imported-editor-{name}", {})
@@ -96,6 +107,9 @@ def verify_browser_inputs(gates, build):
         served = data["servedSha256"]
         required = {entry, "Instrument.dc.html", "_runtime/react.js", "_runtime/react-dom.js", "_runtime/support.js"}
         if (sha(receipt) != result["receipt_sha256"] or data != result["scenarios"]
+                or result.get("node_version") != authoring["node"]
+                or result.get("node_sha256") != authoring["node_sha256"]
+                or result.get("chrome_sha256") != authoring["browser_sha256"]
                 or data["entry"] != entry or not data["muted"] or not required.issubset(served)
                 or not data["knob"][1].endswith("\n73%") or data["slider"][1] != "75%"
                 or data.get("pins") != [0, 1, 0] or data.get("notes") != ["QWERTY", "pointer", "injected MIDI"]
@@ -126,9 +140,25 @@ def verify_runtime(bundle, expected):
         raise ValueError(f"Missing, duplicated or changed Vellum runtime in {bundle}")
 
 
-def verify_capture_identity(imports, head, sdk, pms):
+def verify_capture_identity(imports, head, sdk, pms, vellum=None):
     if imports.get("schema") != 2 or imports.get("studio") != head:
         raise ValueError("Editor captures must match the Physical Studio source revision")
+    authoring = imports.get("authoring")
+    if (not isinstance(authoring, dict)
+            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", authoring.get("node", ""))
+            or not isinstance(authoring.get("esbuild"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("node_sha256", ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", authoring.get("browser_sha256", ""))):
+        raise ValueError("Editor captures must include a valid authoring-tool identity")
+    if vellum is not None:
+        locks = (Path(vellum) / "ui/package-lock.json", Path(vellum) / "packages/vellum-ui/package-lock.json")
+        lock_path = next((path for path in locks if path.is_file() and not path.is_symlink()), None)
+        if lock_path is None:
+            raise ValueError("Vellum SDK is missing the authoring package lock")
+        lock = json.loads(lock_path.read_text())
+        expected = lock.get("packages", {}).get("node_modules/esbuild", {}).get("version")
+        if not isinstance(expected, str) or authoring["esbuild"] != expected:
+            raise ValueError("Editor captures use a different esbuild than the Vellum lock")
     if imports.get("cpp_cli") != sha(sdk / "bin/pulp-cpp"):
         raise ValueError("Pulp CLI companion changed after capture")
     if imports.get("plates") != sha(pms / "docs/pms-studio/svg_plates/manifest.json"):
@@ -145,6 +175,7 @@ def verify_release_inputs(build, bundles):
     head = git(root, "rev-parse", "HEAD")
     version = (root / "release-version.txt").read_text().strip()
     sdk = Path(cache["Pulp_DIR"]).resolve().parents[2]
+    vellum = Path(cache["Vellum_DIR"]).resolve().parents[3]
     provenance = json.loads((sdk / "sdk-provenance.json").read_text())
     if (not provenance["distribution_eligible"] or provenance["source_git_dirty"]
             or cache["PULP_SDK_SOURCE_GIT_SHA"] != provenance["source_git_sha"]
@@ -159,13 +190,12 @@ def verify_release_inputs(build, bundles):
     inputs = studio / "studio-imports.json"
     imports = json.loads(inputs.read_text())
     pms = Path(cache["PHYSMOD_PMS_SOURCE"]).resolve()
-    verify_capture_identity(imports, head, sdk, pms)
+    verify_capture_identity(imports, head, sdk, pms, vellum)
     if (imports["pulp"] != provenance["source_git_sha"] or imports["cli"] != sha(sdk / "bin/pulp")
             or imports["pms"] != git(pms, "rev-parse", "HEAD")
             or git(pms, "status", "--porcelain", "--untracked-files=no")
             or "Upstream revision: " + imports["pms"] not in (root / "notices/PMS-NOTICE.txt").read_text()):
         raise ValueError("Mismatched SDK, PMS source or notice")
-    vellum = Path(cache["Vellum_DIR"]).resolve().parents[3]
     metadata = json.loads((vellum / "metadata.json").read_text())
     runtime = json.loads((vellum / "pulp-vellum-provenance.json").read_text())
     if (not metadata["source_tree_clean"] or metadata["source_commit"] != imports["vellum"]

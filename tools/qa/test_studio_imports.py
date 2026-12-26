@@ -120,11 +120,86 @@ class ImportIdentityTests(unittest.TestCase):
             for path in (cli, plates):
                 path.parent.mkdir(parents=True)
                 path.write_text(path.name)
-            record = dict(schema=2, studio="current", cpp_cli=studio.sha(cli), plates=studio.sha(plates))
+            record = dict(schema=2, studio="current", cpp_cli=studio.sha(cli), plates=studio.sha(plates),
+                          authoring={"node": "v20.20.2", "esbuild": "1.2.3",
+                                     "node_sha256": "1" * 64, "browser_sha256": "0" * 64})
             verify_capture_identity(record, "current", root, root)
+            lock = root / "ui/package-lock.json"
+            lock.parent.mkdir(parents=True)
+            lock.write_text(json.dumps({"packages": {"node_modules/esbuild": {"version": "1.2.3"}}}))
+            verify_capture_identity(record, "current", root, root, root)
+            with self.assertRaisesRegex(ValueError, "different esbuild"):
+                verify_capture_identity({**record, "authoring": {**record["authoring"], "esbuild": "1.0.0"}},
+                                        "current", root, root, root)
             for key in record:
                 with self.subTest(key=key), self.assertRaises(ValueError):
                     verify_capture_identity({**record, key: "other"}, "current", root, root)
+
+    def test_release_inputs_resolves_vellum_before_capture_identity(self):
+        import release_inputs as release
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(__file__).resolve().parents[2]
+            scratch = Path(folder)
+            build = scratch / "build"
+            sdk = scratch / "sdk"
+            vellum = sdk / "vellum"
+            pms = scratch / "pms"
+            studio = scratch / "studio"
+            pulp_dir = sdk / "lib/cmake/Pulp"
+            vellum_dir = vellum / "sdk/lib/cmake/Vellum"
+            pulp_dir.mkdir(parents=True)
+            vellum_dir.mkdir(parents=True)
+            (sdk / "bin").mkdir(parents=True)
+            (sdk / "bin/pulp").write_text("pulp")
+            (sdk / "bin/pulp-cpp").write_text("pulp-cpp")
+            (sdk / "sdk-provenance.json").write_text(json.dumps({
+                "distribution_eligible": True, "source_git_dirty": False,
+                "source_git_sha": "pulp-head", "sdk_version": "1.0.0", "integrity": {"files": {}}}))
+            (vellum / "ui").mkdir(parents=True)
+            (vellum / "ui/package-lock.json").write_text(json.dumps({
+                "packages": {"node_modules/esbuild": {"version": "1.2.3"}}}))
+            (vellum / "metadata.json").write_text(json.dumps({
+                "source_tree_clean": True, "source_commit": "vellum-head", "framework_version": "1"}))
+            (vellum / "pulp-vellum-provenance.json").write_text(json.dumps({
+                "version": "1", "verified": True, "source": "pinned-release", "tag": "tag",
+                "lock_tag": "tag", "archive_sha256": "archive", "lock_sdk_digest": "archive",
+                "manifest_sha256": "manifest", "lock_sdk_manifest_digest": "manifest"}))
+            (pms / "docs/pms-studio/svg_plates").mkdir(parents=True)
+            (pms / "docs/pms-studio/svg_plates/manifest.json").write_text("plates")
+            studio.mkdir()
+            authoring = {"node": "v20.20.2", "esbuild": "1.2.3", "node_sha256": "1" * 64,
+                         "browser_sha256": "0" * 64}
+            (studio / "studio-imports.json").write_text(json.dumps({
+                "schema": 2, "studio": "studio-head", "pulp": "pulp-head",
+                "cli": release.sha(sdk / "bin/pulp"), "cpp_cli": release.sha(sdk / "bin/pulp-cpp"),
+                "pms": "4a1c47ff7254b8b23a2199b4fa70e8cd893d29ce",
+                "vellum": "vellum-head", "plates": release.sha(pms / "docs/pms-studio/svg_plates/manifest.json"),
+                "authoring": authoring, "export": {}, "profiles": {}}))
+            (build).mkdir()
+            (build / "CMakeCache.txt").write_text("\n".join([
+                "CMAKE_BUILD_TYPE:STRING=Release", "PULP_SDK_DISTRIBUTION_ELIGIBLE:STRING=TRUE",
+                "PULP_SDK_PROVENANCE_KIND:STRING=release", "PULP_SDK_SOURCE_GIT_SHA:STRING=pulp-head",
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={root}",
+                f"Pulp_DIR:PATH={pulp_dir}", f"Vellum_DIR:PATH={vellum_dir}",
+                f"PHYSMOD_VELLUM_BUNDLE:FILEPATH={studio / 'cello.js'}",
+                f"PHYSMOD_PMS_SOURCE:PATH={pms}"]))
+            (build / "compile_commands.json").write_text("[]")
+
+            def fake_git(path, *args):
+                if Path(path).resolve() == root and args == ("rev-parse", "HEAD"):
+                    return "studio-head"
+                if Path(path).resolve() == root:
+                    return ""
+                if Path(path).resolve() == pms.resolve() and args == ("rev-parse", "HEAD"):
+                    return "4a1c47ff7254b8b23a2199b4fa70e8cd893d29ce"
+                return ""
+
+            with patch.object(release, "check_flags"), patch.object(release, "check_commands", return_value=1), \
+                    patch.object(release, "git", side_effect=fake_git), patch.object(release, "catalog", return_value=[]), \
+                    patch.object(release, "pinned_runtime", return_value={}), \
+                    patch.object(release, "verify_runtime"):
+                result = release.verify_release_inputs(build, [])
+            self.assertEqual(result["source"], "studio-head")
 
 
 class ToolPreflightTests(unittest.TestCase):

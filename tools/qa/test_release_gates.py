@@ -65,6 +65,18 @@ class ReleaseInputTests(unittest.TestCase):
             (resources / "Instrument.dc.html").touch()
             with self.assertRaisesRegex(ValueError, "Browser source"):
                 verify_editor_resources(resources, "Gong", profile)
+            resources.joinpath("Instrument.dc.html").unlink()
+            outside = resources.parent / "editor.js"
+            outside.write_text(".js")
+            resources.joinpath("gong-studio.js").unlink()
+            resources.joinpath("gong-studio.js").symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "symlinked editor resource"):
+                verify_editor_resources(resources, "Gong", profile)
+            resources.joinpath("gong-studio.js").unlink()
+            linked_root = resources.parent / "linked-resources"
+            linked_root.symlink_to(resources, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "resources root is a symlink"):
+                verify_editor_resources(linked_root, "Gong", profile)
 
 
 class InstallerManifestTests(unittest.TestCase):
@@ -141,7 +153,9 @@ class HiddenHostTests(unittest.TestCase):
             (build / "CMakeCache.txt").write_text(f"PHYSMOD_VELLUM_BUNDLE:FILEPATH={build}/cello.js\n")
             sources = {name: name for name in ("Instrument.dc.html", "CelloPMS.dc.html",
                                                 "_runtime/react.js", "_runtime/react-dom.js", "_runtime/support.js")}
-            (build / "studio-imports.json").write_text(json.dumps({"export": sources}))
+            authoring = {"node": "v20.20.2", "esbuild": "1.2.3", "node_sha256": "a" * 64,
+                         "browser_sha256": "b" * 64}
+            (build / "studio-imports.json").write_text(json.dumps({"export": sources, "authoring": authoring}))
             gates = {}
             for name, entry in (("Cello", "Instrument.dc.html"), ("CelloPMS", "CelloPMS.dc.html")):
                 root = build / name / "replay"
@@ -158,7 +172,8 @@ class HiddenHostTests(unittest.TestCase):
                 receipt.write_text(json.dumps(data))
                 gates["browser-imported-editor-" + name] = dict(
                     status="pass", exit_code=0, evidence=str(root.parent), receipt_sha256=sha(receipt),
-                    scenarios=data, source_sha256=sources)
+                    scenarios=data, source_sha256=sources, node_version=authoring["node"],
+                    node_sha256=authoring["node_sha256"], chrome_sha256=authoring["browser_sha256"])
             self.assertEqual(len(verify_browser_inputs(gates, build)), 2)
             with self.assertRaisesRegex(ValueError, "browser replay"):
                 verify_browser_inputs(dict(list(gates.items())[1:]), build)
@@ -167,9 +182,21 @@ class HiddenHostTests(unittest.TestCase):
                 verify_browser_inputs(gates, build)
             frame.write_text(label)
             sources = {**sources, "Instrument.dc.html": "mismatched"}
-            (build / "studio-imports.json").write_text(json.dumps({"export": sources}))
+            (build / "studio-imports.json").write_text(json.dumps({"export": sources, "authoring": authoring}))
             with self.assertRaisesRegex(ValueError, "source bytes"):
                 verify_browser_inputs(gates, build)
+            sources["Instrument.dc.html"] = "Instrument.dc.html"
+            (build / "studio-imports.json").write_text(json.dumps({"export": sources, "authoring": authoring}))
+            with self.assertRaisesRegex(ValueError, "source bytes"):
+                verify_browser_inputs({**gates,
+                                       "browser-imported-editor-Cello": {
+                                           **gates["browser-imported-editor-Cello"],
+                                           "chrome_sha256": "c" * 64}}, build)
+            with self.assertRaisesRegex(ValueError, "source bytes"):
+                verify_browser_inputs({**gates,
+                                       "browser-imported-editor-Cello": {
+                                           **gates["browser-imported-editor-Cello"],
+                                           "node_sha256": "d" * 64}}, build)
 
 
 class PackagedRuntimeTests(unittest.TestCase):
