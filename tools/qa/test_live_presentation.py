@@ -1,9 +1,14 @@
 """Exercise the live presentation gate without showing an editor."""
+import csv
+import io
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import verify_bow_trace as verifier
 from verify_bow_trace import measure_presentations, replay
 
 
@@ -133,10 +138,210 @@ class PresentationTests(unittest.TestCase):
                 self.assertEqual(env["PULP_AUDIO_DEVICE"], "null")
                 self.assertEqual(env["PULP_HEADLESS"], "1")
                 self.assertEqual(env["PULP_TEST_OFFSCREEN"], "1")
-            with self.assertRaises(TimeoutError):
-                replay(folder, receipt, None, folder / "visible", True, live=True)
-            self.assertEqual(invoke.call_args.args[0][1], "--trace-bow")
-            self.assertEqual(invoke.call_args.kwargs["env"]["PULP_AUDIO_DEVICE"], "null")
+            for held, command in ((True, "--trace-bow"), (False, "--trace-drag")):
+                with self.assertRaises(TimeoutError):
+                    replay(folder, receipt, None, folder / command, held, live=True)
+                self.assertEqual(invoke.call_args.args[0][1], command)
+                env = invoke.call_args.kwargs["env"]
+                self.assertEqual(env["PULP_AUDIO_DEVICE"], "null")
+                self.assertNotIn("PULP_HEADLESS", env)
+                self.assertNotIn("PULP_TEST_OFFSCREEN", env)
+
+
+class LiveDragTests(unittest.TestCase):
+    def setUp(self):
+        self.args = {"live": True, "continuouslyVisible": True, "presentations": 6}
+        self.run = {"name": "drag", "ts": 0, "dur": 1610000, "args": self.args}
+        self.pointer = [event("mouseDown", 1, 100, 60)]
+        self.pointer.extend(event("mouseDragged", 1, 1000 + i * 16667, 1000) for i in range(96))
+        self.pointer.append(event("mouseUp", 1, 1601000, 2000))
+        self.events = [dict(name=r["name"], tid=1, ts=r["ts"] // 1000, dur=r["dur"] // 1000)
+                       for r in self.pointer] + [self.run]
+        self.pressure = "step,expected,actual\n"
+        for i in range(1, 97):
+            value = .55 + .015 * (24 - abs(i % 48 - 24))
+            self.pressure += f"{i},{value:.3f},{value:.3f}\n"
+        self.frames([400, 12000, 400000, 800000, 1200000, 1590000])
+
+    def frames(self, times):
+        self.args["presentations"] = len(times)
+        self.clocks = [drawable(t - 100, t, t + 300) for t in reversed(times)]
+        self.clocks.append(drawable(20000, 0, 22000))
+        self.intervals = [event("presentationInterval", 3, a, b - a)
+                          for a, b in zip(times, times[1:])]
+
+    def rows(self):
+        return [event("drag", 4, 0, self.run["dur"]), *self.pointer, *self.intervals]
+
+    def measure(self):
+        return measure_presentations(self.events, self.clocks, self.rows(), held=False)
+
+    def test_press_move_and_display_are_different_clocks(self):
+        timing = self.measure()
+        self.assertEqual(timing["drag_count"], 96)
+        self.assertEqual(timing["drag_count_by_third"], [32, 32, 32])
+        self.assertEqual(timing["p95_dispatch_ms"], 1)
+        self.assertEqual(timing["first_post_input_drawable_ms"], .3)
+        self.assertEqual(timing["first_post_drag_drawable_ms"], 11)
+        self.assertEqual(timing["held_presentations_by_third"], [3, 1, 2])
+        self.assertEqual(timing["max_held_gap_ms"], 400)
+        self.assertNotIn("first_non_silent_block_ms", timing)
+
+    def test_rejects_wrong_input_track_timing_order_count_or_visibility(self):
+        for item, field, value in [
+            (self.pointer[1], "track_id", 3), (self.pointer[2], "ts", self.pointer[1]["ts"]),
+            (self.pointer[-2], "ts", self.pointer[-1]["ts"] + 1), (self.pointer[5], "dur", 0),
+            (self.events[2], "ts", self.events[2]["ts"] + 1), (self.intervals[-1], "dur", 4),
+            (self.args, "continuouslyVisible", False), (self.args, "live", False),
+            (self.args, "presentations", 1), (self.run, "name", "sustainedBow")
+        ]:
+            with self.subTest(field=field, value=value), patch.dict(item, {field: value}), self.assertRaises(ValueError):
+                self.measure()
+        self.pointer.pop(30)
+        with self.assertRaisesRegex(ValueError, "Incomplete live"):
+            self.measure()
+
+    def test_early_display_bursts_or_stalls_do_not_pass(self):
+        for times in ([400, 12000], [400, 1000000, 1200000, 1590000]):
+            self.frames(times)
+            with self.subTest(times=times), self.assertRaisesRegex(ValueError, "held drag"):
+                self.measure()
+
+    def test_an_input_burst_with_continuing_redraws_is_not_a_live_sweep(self):
+        for i in range(1, 97):
+            self.events[i]["ts"] = i * 2000
+            self.pointer[i]["ts"] = i * 2000000
+        with self.assertRaisesRegex(ValueError, "Missing pressure motion"):
+            self.measure()
+
+    def test_matching_raw_and_perfetto_cannot_hide_an_overlap_or_a_reordered_move(self):
+        for i, timestamp in ((1, 120), (2, 900), (96, 1601100)):
+            with self.subTest(step=i), patch.dict(self.events[i], ts=timestamp), \
+                    patch.dict(self.pointer[i], ts=1000 * timestamp), self.assertRaisesRegex(ValueError, "order"):
+                self.measure()
+
+    def test_missing_display_times_are_distinct_from_inconsistent_records(self):
+        for times in ([], [12000]):
+            self.frames(times)
+            with self.assertRaises(verifier.MissingMetalTimestamps):
+                self.measure()
+            self.args["presentations"] = len(times) + 1
+            with self.assertRaises(ValueError) as ctx:
+                self.measure()
+            self.assertNotIsInstance(ctx.exception, verifier.MissingMetalTimestamps)
+
+    def replay_drag(self, code):
+        def csv_text(rows):
+            stream = io.StringIO()
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            return stream.getvalue()
+
+        def invoke(command, **options):
+            if command[1] == "query":
+                options["stdout"].write(csv_text(self.rows()).encode())
+                return subprocess.CompletedProcess(command, 0)
+            self.assertEqual(command[1], "--trace-drag")
+            self.assertEqual(options["env"]["PULP_AUDIO_DEVICE"], "null")
+            output = command[2]
+            (output / "drag.json").write_text(json.dumps(self.events))
+            (output / "drawables.csv").write_text(csv_text(self.clocks))
+            (output / "pressure.csv").write_text(self.pressure)
+            return subprocess.CompletedProcess(command, code)
+
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            receipt = folder / "qa.json"
+            receipt.write_text("{}")
+            with patch.object(verifier, "verified_bowedstring", return_value=(folder, {})), \
+                    patch.object(verifier.subprocess, "run", side_effect=invoke):
+                return replay(folder, receipt, "processor", folder / "live", False, live=True)
+
+    def test_native_failure_never_passes_or_masks_missing_timestamp_reason(self):
+        result = self.replay_drag(0)
+        self.assertEqual(result["timing"]["drag_count"], 96)
+        self.assertIn("pressure.csv", result["sha256"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.replay_drag(1)
+        self.frames([])
+        with self.assertRaisesRegex(verifier.MissingMetalTimestamps, "drag"):
+            self.replay_drag(1)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.replay_drag(-9)
+        self.args["continuouslyVisible"] = False
+        with self.assertRaisesRegex(ValueError, "continuously visible"):
+            self.replay_drag(1)
+
+    def test_invalid_pressure_takes_precedence_over_missing_timestamps(self):
+        self.frames([])
+        for row in ("", "2,0.565,0.565\n", "1,0.600,0.565\n", "1,0.565,nan\n"):
+            with self.subTest(row=row), patch.object(self, "pressure", self.pressure.replace("1,0.565,0.565\n", row, 1)):
+                with self.assertRaisesRegex(ValueError, "pressure|Pressure"):
+                    self.replay_drag(1)
+
+
+class LiveOptionsTests(unittest.TestCase):
+    def run_cli(self, root, *flags, missing=(), mismatch=False):
+        # Only the CLI joins the verified build, Vellum tracker and live cases.
+        # All native execution, Git and Node processes are replaced here.
+        app = root / "Contents"
+        (app / "Resources").mkdir(parents=True)
+        (app / "MacOS").mkdir()
+        (app / "MacOS/BowedString").write_bytes(b"app")
+        (app / "Resources/pulp-build-info.json").write_text(json.dumps({
+            "product": {"source_git_sha": "product"}, "pulp_sdk": {"source_git_sha": "sdk"}}))
+        (root / "qa.json").write_text(json.dumps({"build": str(root)}))
+        (root / "CMakeCache.txt").write_text(f"Vellum_DIR:PATH={root}/sdk/lib/cmake/Vellum\n")
+        (root / "metadata.json").write_text('{"source_commit":"vellum"}')
+        (root / "web/session").mkdir(parents=True)
+        (root / "web/session/gesture_tracker.js").write_bytes(b"tracker")
+        (root / "processor").write_bytes(b"processor")
+        calls = []
+
+        def replay_fixture(app, receipt, processor, output, held, *, live=False):
+            output.mkdir()
+            calls.append((output.name, held, live))
+            if output.name in missing:
+                raise verifier.MissingMetalTimestamps("No display timestamps for " + output.name)
+            digest = "different" if live and mismatch else "verified"
+            return {"timing": {}, "sha256": {"pressure.csv": digest}}
+
+        args = ["verify", str(root), str(root / "qa.json"), str(root / "processor"), str(root), str(root), *flags]
+        with patch.object(verifier.sys, "argv", args), patch.object(verifier.sys, "stderr", io.StringIO()) as err, \
+                patch.object(verifier.sys, "stdout", io.StringIO()), \
+                patch.object(verifier, "verified_bowedstring", return_value=(root, {})), \
+                patch.object(verifier, "git", side_effect=["vellum", ""]), \
+                patch.object(verifier.subprocess, "check_output", return_value="{}"), \
+                patch.object(verifier, "replay", side_effect=replay_fixture):
+            status = verifier.main()
+        return status, calls, err.getvalue()
+
+    def test_explicit_live_drag_adds_only_the_requested_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            status, calls, _ = self.run_cli(Path(root), "--live-drag")
+            self.assertIsNone(status)
+            self.assertEqual(calls, [("bow", True, False), ("knob", False, False), ("live-drag", False, True)])
+            receipt = json.loads((Path(root) / "receipt.json").read_text())
+            self.assertEqual(receipt["presentation"], "offscreen+live")
+            self.assertIn("live_drag", receipt)
+            self.assertNotIn("live_bow", receipt)
+
+    def test_missing_times_collect_both_requested_cases_without_issuing_receipt(self):
+        with tempfile.TemporaryDirectory() as root:
+            status, calls, error = self.run_cli(Path(root), "--live-bow", "--live-drag",
+                                                missing=("live-bow", "live-drag"))
+            self.assertEqual(status, 3)
+            self.assertEqual(calls[-2:], [("live-bow", True, True), ("live-drag", False, True)])
+            self.assertIn("live-bow", error)
+            self.assertIn("live-drag", error)
+            self.assertFalse((Path(root) / "receipt.json").exists())
+
+    def test_mismatched_pressure_sweep_never_gets_a_receipt(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "Live pressure"):
+                self.run_cli(Path(root), "--live-drag", mismatch=True)
+            self.assertFalse((Path(root) / "receipt.json").exists())
 
 
 if __name__ == "__main__":
