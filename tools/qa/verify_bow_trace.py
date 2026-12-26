@@ -107,13 +107,27 @@ def measure_presentations(events, drawables, perfetto):
             or not press < start + duration <= release
             or audio["track_id"] == down["track_id"]):
         raise ValueError("Expected an audible block from the held input")
-    latencies = [(shown * 1000 - start) / 1e6 for shown, acquired in frames
-                 if acquired * 1000 >= press and shown * 1000 <= release]
-    if not latencies:
+    held = [shown * 1000 for shown, acquired in frames
+            if acquired * 1000 >= press and shown * 1000 <= release]
+    if not held:
         raise ValueError("No newly acquired drawable reached the display during the bow")
+    # Require actual display timestamps throughout the press, even if callbacks
+    # continue arriving after the last successful presentation. Count a frame
+    # exactly at release in the final third. Keep all boundaries in nanoseconds.
+    thirds = [0, 0, 0]
+    for shown in held:
+        thirds[min(2, 3 * (shown - press) // (release - press))] += 1
+    if not all(thirds):
+        raise ValueError(f"Missing presentations during the held bow (by third: {thirds})")
+    # A stall spanning a boundary can leave a frame in both adjacent thirds.
+    boundaries = [press, *held, release]
+    max_gap = max(b - a for a, b in zip(boundaries, boundaries[1:]))
+    if 3 * max_gap > release - press:
+        raise ValueError(f"Display gap exceeds one third of the held bow ({max_gap / 1e6} ms)")
     intervals = sorted(dur / 1e6 for _, dur in expected)
     return {"first_non_silent_block_ms": duration / 1e6,
-            "first_post_input_drawable_ms": latencies[0],
+            "first_post_input_drawable_ms": (held[0] - start) / 1e6,
+            "held_presentations_by_third": thirds, "max_held_gap_ms": max_gap / 1e6,
             "presentations": len(frames), "continuously_visible": True,
             "median_interval_ms": statistics.median(intervals),
             "p95_interval_ms": intervals[math.ceil(0.95 * len(intervals)) - 1],
