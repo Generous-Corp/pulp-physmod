@@ -385,8 +385,11 @@ value unchanged. A short drag inside the control cannot establish capture.
 For the isolated REAPER CLAP replay, check the host PID, loaded plug-in inode
 and executable digest before sending input. The floating-window flag can be
 true before the dial is painted. Call `wait_for_pressure_canvas` with a
-passive screen capture function and the known editor width in pixels. Wait
-for two frames at the starting value without activating the window. Save
+passive screen capture function, the known editor width in pixels and an
+unobstructed desktop loaded with `load_reference(path, sha256)`. Review
+and freeze that separate reference before testing. Wait for two uncovered
+frames at the starting value without activating the editor. A host dialog
+can cover most of the instrument while leaving the needle visible. Save
 `first.png`, make one 108-pixel upward drag, release, and save
 `first-after.png`. Keep the original and saved projects, editor status and
 release marker in the same directory. Verify against the frozen project's
@@ -394,7 +397,8 @@ digest recorded before the run.
 
 ```sh
 python3 tools/qa/verify_reaper_pressure.py "$replay" \
-  --project-sha256 "$frozen_sha256" --upward-pixels 108 --backing-scale 2
+  --project-sha256 "$frozen_sha256" --upward-pixels 108 --backing-scale 2 \
+  --reference-path "$clear_desktop" --reference-sha256 "$clear_sha256"
 ```
 
 This check uses the 2048 by 1536 replay desktop with the editor at the

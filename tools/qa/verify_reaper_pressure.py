@@ -7,6 +7,7 @@ and offline PCM. This check cannot establish presentation time or audio latency.
 import base64
 from fractions import Fraction
 import hashlib
+import io
 import math
 from pathlib import Path
 import re
@@ -81,7 +82,7 @@ def validate_edit(editor, before, after, expected):
             raise ValueError(f"{name} expected {target}, got {actual}")
 
 
-def _check_canvas(rgb, edge):
+def _check_edge(rgb, edge):
     if rgb.size != (2048, 1536):
         raise ValueError("unexpected desktop geometry")
     # A white host margin is visible beside the dark editor in this fixture.
@@ -89,6 +90,40 @@ def _check_canvas(rgb, edge):
         if not (0 < edge < rgb.width and max(rgb.getpixel((edge - 1, y))) < 110
                 and min(rgb.getpixel((edge, y))) > 175):
             raise ValueError("visible editor width disagrees with saved viewport")
+
+
+def load_reference(path: Path, sha256: str):
+    """Load the independently reviewed, unobstructed replay desktop."""
+    from PIL import Image
+
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError("unrecognized pressure viewport reference")
+    with Image.open(io.BytesIO(data)) as image:
+        return image.convert("RGB")
+
+
+def _check_canvas(rgb, edge, reference):
+    """Check the full fitted editor, including art, header, controls and keyboard."""
+    from PIL import Image, ImageChops
+
+    _check_edge(rgb, edge)
+    _check_edge(reference, edge)
+    # This fixed REAPER fixture starts immediately below the host toolbar.
+    # The saved canvas covers 1280 x 800 design points. Compare local tiles
+    # so a small sheet cannot disappear into a whole-desktop similarity score.
+    viewport = (0, 166, edge, 166 + round(edge * 800 / 1280))
+    diff = ImageChops.difference(rgb.crop(viewport), reference.crop(viewport))
+    # Only the measured dial and its readout can change. Its needle, host
+    # endpoint, saved parameter and visible motion are checked separately.
+    diff.paste((0, 0, 0), (40, 995 - viewport[1], 232, 1163 - viewport[1]))
+    tiles = diff.resize((64, 40), Image.Resampling.BOX)
+    error = max(upper for _, upper in tiles.getextrema())
+    # Allow small rasterization differences, but reject a local overlay
+    # even if it leaves every edge sample and the pressure needle intact.
+    if error > 15:
+        raise ValueError(f"pressure viewport changed or obscured (peak tile error {error})")
+    return error
 
 
 def _needle(rgb):
@@ -112,7 +147,7 @@ def _needle(rgb):
     return .5 + math.degrees(math.atan2(dx, -dy)) / 270
 
 
-def wait_for_pressure_canvas(capture, *, width_px, timeout=25, interval=.08):
+def wait_for_pressure_canvas(capture, *, width_px, reference, timeout=25, interval=.08):
     """Wait without clicking. A floating host window may still be blank."""
     if not (math.isfinite(timeout) and timeout > 0 and math.isfinite(interval) and interval >= 0):
         raise ValueError("invalid capture timeout or interval")
@@ -122,17 +157,20 @@ def wait_for_pressure_canvas(capture, *, width_px, timeout=25, interval=.08):
         frame = capture()
         rgb = frame.convert("RGB")
         try:
-            _check_canvas(rgb, width_px)
+            _check_canvas(rgb, width_px, reference)
             ready = ready + 1 if abs(_needle(rgb) - .2) <= .02 else 0
         except ValueError:
             ready = 0
+        if time.monotonic() >= end:
+            break
         if ready == 2:
             return frame
-        time.sleep(interval)
+        time.sleep(min(interval, max(0., end - time.monotonic())))
     raise TimeoutError("pressure canvas did not reach its initial state")
 
 
-def verify_pressure(directory: Path, *, upward_pixels: int, backing_scale: int, project_sha256: str):
+def verify_pressure(directory: Path, *, upward_pixels: int, backing_scale: int, project_sha256: str,
+                    reference_path: Path, reference_sha256: str):
     """Read a completed, origin-aligned 2048 by 1536 desktop replay."""
     from PIL import Image, ImageChops
 
@@ -156,13 +194,15 @@ def verify_pressure(directory: Path, *, upward_pixels: int, backing_scale: int, 
     validate_edit(editor, before, after, expected)
 
     # Confirm the actual canvas edge independently of the saved host state.
+    reference = load_reference(reference_path, reference_sha256)
+    tile_errors = []
     dial_images = []
     needle = []
     shots = [directory / name for name in ("first.png", "first-after.png")]
     for shot in shots:
         with Image.open(shot) as image:
             rgb = image.convert("RGB")
-            _check_canvas(rgb, width * backing_scale)
+            tile_errors.append(_check_canvas(rgb, width * backing_scale, reference))
             needle.append(_needle(rgb))
             dial_images.append(rgb.crop((40, 995, 232, 1163)))
     changed = sum(ImageChops.difference(*dial_images).convert("L").histogram()[15:])
@@ -173,6 +213,7 @@ def verify_pressure(directory: Path, *, upward_pixels: int, backing_scale: int, 
     if abs(needle[0] - .2) > .02 or abs(needle[1] - expected) > .02:
         raise ValueError("visible pressure needle disagrees with host")
     return {
+        "reference_sha256": reference_sha256, "peak_tile_errors": tile_errors,
         "viewport_points": [width, height], "backing_scale": backing_scale,
         "upward_pixels": upward_pixels, "expected": expected,
         "host": float(editor["first_drag"]), "saved": after[1][4] / 100,
@@ -191,6 +232,8 @@ def main():
     parser.add_argument("--project-sha256", required=True, help="digest of the original frozen RPP")
     parser.add_argument("--upward-pixels", required=True, type=int)
     parser.add_argument("--backing-scale", required=True, type=int, choices=(1, 2))
+    parser.add_argument("--reference-path", required=True, type=Path, help="reviewed, clear replay desktop")
+    parser.add_argument("--reference-sha256", required=True, help="independent viewport reference digest")
     result = verify_pressure(**vars(parser.parse_args()))
     print(json.dumps(result, indent=2, allow_nan=False))
 

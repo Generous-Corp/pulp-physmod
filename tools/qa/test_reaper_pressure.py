@@ -39,6 +39,9 @@ class PressureTests(unittest.TestCase):
         self.sha = hashlib.sha256(self.frozen.read_bytes()).hexdigest()
         self.status = self.directory / "guest-editor-status.txt"
         (self.directory / "drag-release.txt").write_text("released\n")
+        self.reference = self.directory / "reference.png"
+        self.desktop(.2).save(self.reference)
+        self.reference_hash = hashlib.sha256(self.reference.read_bytes()).hexdigest()
         self.record()
 
     def record(self, first=0.54600002288818, endpoint=0.54600002288818, **options):
@@ -50,7 +53,8 @@ class PressureTests(unittest.TestCase):
         _write_project(self.saved, (1000, 625), 54.6, **options)
 
     def verify(self):
-        return verify_pressure(self.directory, upward_pixels=108, backing_scale=2, project_sha256=self.sha)
+        return verify_pressure(self.directory, upward_pixels=108, backing_scale=2, project_sha256=self.sha,
+                               reference_path=self.reference, reference_sha256=self.reference_hash)
 
     def test_rounding_depends_on_actual_fitted_viewport(self):
         self.assertEqual(expected_pressure((1003, 627), 108, 2), 0.545)
@@ -113,10 +117,39 @@ class PressureTests(unittest.TestCase):
         white = self.desktop()
         white.paste("white", (0, 0, 2048, 1536))
         frames = iter([white, painted, blank, self.desktop(.55), painted, painted])
-        self.assertIs(wait_for_pressure_canvas(lambda: next(frames), width_px=2000, interval=0), painted)
+        self.assertIs(wait_for_pressure_canvas(lambda: next(frames), width_px=2000,
+                                              reference=painted, interval=0), painted)
         self.assertIsNone(next(frames, None))
         with self.assertRaises(TimeoutError):
-            wait_for_pressure_canvas(lambda: blank, width_px=2000, timeout=.01, interval=.002)
+            wait_for_pressure_canvas(lambda: blank, width_px=2000, reference=painted, timeout=.01, interval=.002)
+
+    def test_host_sheet_can_hide_the_art_but_leave_needle_and_right_edge_intact(self):
+        from verify_reaper_pressure import wait_for_pressure_canvas
+        clear = self.desktop(.2)
+        dialog = clear.copy()
+        dialog.paste("#e5e5e5", (100, 202, 1125, 1016))
+        frames = iter([clear, dialog, dialog, clear, clear])
+        self.assertIs(wait_for_pressure_canvas(lambda: next(frames), width_px=2000,
+                                              reference=clear, interval=0), clear)
+        self.assertIsNone(next(frames, None))
+        dialog.save(self.directory / "first.png")
+        self.desktop(.546).save(self.directory / "first-after.png")
+        with self.assertRaisesRegex(ValueError, "obscured"):
+            self.verify()
+
+    def test_covering_other_controls_or_keys_after_drag_fails(self):
+        self.desktop(.2).save(self.directory / "first.png")
+        for area in [(525, 1010, 620, 1120), (1250, 1215, 1500, 1355), (70, 185, 240, 235)]:
+            image = self.desktop(.546)
+            image.paste("gray", area)
+            image.save(self.directory / "first-after.png")
+            with self.subTest(area=area), self.assertRaisesRegex(ValueError, "obscured"):
+                self.verify()
+
+    def test_reference_must_match_its_independent_digest(self):
+        self.reference.write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "reference"):
+            self.verify()
 
     def test_readout_or_background_change_cannot_substitute_for_a_turn(self):
         self.desktop(.2).save(self.directory / "first.png")
