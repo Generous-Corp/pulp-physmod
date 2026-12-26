@@ -15,7 +15,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND PREPARED_PIANO_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(PreparedPiano "${PHYSMOD_PREPARED_PIANO_VELLUM_BUNDLE}" prepared_piano)
 pulp_add_plugin(PreparedPiano
+    ${physmod_ui_args}
     FORMATS           ${PREPARED_PIANO_FORMATS}
     PLUGIN_NAME       "PreparedPiano"
     BUNDLE_ID         "com.pulp.prepared-piano"

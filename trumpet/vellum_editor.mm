@@ -686,12 +686,10 @@ int verify_trumpet(const char* evidence_directory) {
 #endif
 } // namespace
 
-#ifdef PHYSMOD_TRUMPET_VELLUM_EDITOR
 pulp::format::EditorFactory* pulp::examples::trumpet_editor_factory() {
     static TrumpetEditorFactory factory;
     return &factory;
 }
-#endif
 
 #ifdef PHYSMOD_TRUMPET_STANDALONE
 int run_trumpet(int argc, char** argv) {

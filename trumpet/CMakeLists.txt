@@ -30,7 +30,11 @@ if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
     endif()
 endif()
 
+if(PHYSMOD_TRUMPET_VELLUM_BUNDLE)
+    physmod_editor_package(Trumpet "${PHYSMOD_TRUMPET_VARIANT_BUNDLES}" trumpet)
+endif()
 pulp_add_plugin(Trumpet
+    ${physmod_ui_args}
     FORMATS ${TRUMPET_FORMATS}
     PLUGIN_NAME "Trumpet"
     BUNDLE_ID "com.pulp.physmod.trumpet"

@@ -33,7 +33,9 @@ if(PHYSMOD_WOODWIND_VELLUM_BUNDLES)
     endif()
 endif()
 
+physmod_editor_package(Woodwind "${PHYSMOD_WOODWIND_VELLUM_BUNDLES}" woodwind)
 pulp_add_plugin(Woodwind
+    ${physmod_ui_args}
     FORMATS ${woodwind_formats}
     PLUGIN_NAME "Woodwind"
     BUNDLE_ID "com.pulp.physmod.flute"

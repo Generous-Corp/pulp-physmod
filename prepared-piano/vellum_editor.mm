@@ -1031,3 +1031,8 @@ std::unique_ptr<pulp::format::Processor> pulp::examples::create_prepared_piano()
     return std::make_unique<VellumPreparedPiano>(nil);
 }
 #endif
+
+pulp::format::EditorFactory* pulp::examples::prepared_piano_editor_factory() {
+    static PreparedPianoEditorFactory factory{nil};
+    return &factory;
+}

@@ -341,10 +341,7 @@ public:
 
 class VellumGong final : public Percussion {
 public:
-    format::EditorFactory* editor_factory() override { return &factory_; }
-
-private:
-    GongEditorFactory factory_;
+    format::EditorFactory* editor_factory() override { return pulp::examples::gong_editor_factory(); }
 };
 
 void verify_gong(const std::filesystem::path& evidence) {
@@ -573,3 +570,8 @@ std::unique_ptr<pulp::format::Processor> pulp::examples::create_gong() {
     return std::make_unique<VellumGong>();
 }
 #endif
+
+pulp::format::EditorFactory* pulp::examples::gong_editor_factory() {
+    static GongEditorFactory factory;
+    return &factory;
+}

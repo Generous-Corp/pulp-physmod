@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <pulp/format/editor_host.hpp>
+#include "instrument_editor_factories.hpp"
 
 namespace pulp::examples {
 

@@ -149,10 +149,7 @@ public:
 
 class VellumVaDrum final : public VaDrum {
 public:
-    format::EditorFactory* editor_factory() override { return &factory_; }
-
-private:
-    VaDrumEditorFactory factory_;
+    format::EditorFactory* editor_factory() override { return pulp::examples::va_drum_editor_factory(); }
 };
 } // namespace
 
@@ -287,4 +284,9 @@ int verify_vellum_va_drum(const char* destination) {
             return 1;
         }
     }
+}
+
+pulp::format::EditorFactory* pulp::examples::va_drum_editor_factory() {
+    static VaDrumEditorFactory factory;
+    return &factory;
 }

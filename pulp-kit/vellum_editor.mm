@@ -267,10 +267,7 @@ public:
 
 class VellumKit final : public StudioKit {
 public:
-    format::EditorFactory* editor_factory() override { return &factory_; }
-
-private:
-    KitEditorFactory factory_;
+    format::EditorFactory* editor_factory() override { return pulp::examples::pulp_kit_editor_factory(); }
 };
 
 void verify_kit(const std::filesystem::path& evidence) {
@@ -446,3 +443,8 @@ std::unique_ptr<pulp::format::Processor> pulp::examples::create_pulp_kit() {
     return std::make_unique<VellumKit>();
 }
 #endif
+
+pulp::format::EditorFactory* pulp::examples::pulp_kit_editor_factory() {
+    static KitEditorFactory factory;
+    return &factory;
+}

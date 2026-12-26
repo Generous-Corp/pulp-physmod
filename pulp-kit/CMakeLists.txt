@@ -18,7 +18,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND PULP_KIT_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(PulpKit "${PHYSMOD_KIT_VELLUM_BUNDLE}" pulp_kit)
 pulp_add_plugin(PulpKit
+    ${physmod_ui_args}
     FORMATS           ${PULP_KIT_FORMATS}
     PLUGIN_NAME       "PulpKit"
     BUNDLE_ID         "com.pulp.pulp-kit"

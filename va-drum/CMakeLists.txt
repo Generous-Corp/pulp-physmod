@@ -14,7 +14,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND VA_DRUM_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(VaDrum "${PHYSMOD_VA_DRUM_VELLUM_BUNDLE}" va_drum)
 pulp_add_plugin(VaDrum
+    ${physmod_ui_args}
     FORMATS           ${VA_DRUM_FORMATS}
     PLUGIN_NAME       "VaDrum"
     BUNDLE_ID         "com.pulp.va-drum"

@@ -1,3 +1,20 @@
+# Select the instrument's own UI package at pulp_add_plugin time. Without
+# this Pulp chooses its automatic editor and also stages its renderer beside
+# the executable, even when a processor supplies its own factory at runtime.
+function(physmod_editor_package product inputs factory)
+    if(NOT inputs)
+        set(physmod_ui_args "" PARENT_SCOPE)
+        return()
+    endif()
+    set(package "${product}ImportedEditor")
+    add_library(${package} INTERFACE)
+    target_include_directories(${package} INTERFACE "${PROJECT_SOURCE_DIR}/ui")
+    set_target_properties(${package} PROPERTIES
+        PULP_EDITOR_FACTORY_FUNCTION "pulp::examples::${factory}_editor_factory"
+        PULP_EDITOR_FACTORY_HEADER "instrument_editor_factories.hpp")
+    set(physmod_ui_args UI ${package} PARENT_SCOPE)
+endfunction()
+
 # Single-instrument editors share the same hosted processor factory and resources
 # in every format. Multi-profile families supply their own per-profile sidecars.
 function(physmod_attach_editor product script resource standalone_define)

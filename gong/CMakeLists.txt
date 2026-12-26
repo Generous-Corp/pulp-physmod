@@ -15,7 +15,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND GONG_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(Gong "${PHYSMOD_GONG_VELLUM_BUNDLE}" gong)
 pulp_add_plugin(Gong
+    ${physmod_ui_args}
     FORMATS           ${GONG_FORMATS}
     PLUGIN_NAME       "Gong"
     BUNDLE_ID         "com.pulp.gong"

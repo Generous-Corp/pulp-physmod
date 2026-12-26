@@ -109,6 +109,23 @@ def verify_browser_inputs(gates, build):
     return verified
 
 
+def pinned_runtime(lib):
+    providers = list(lib.glob("libvellum-skia-dawn-provider-*.dylib"))
+    if len(providers) != 1:
+        raise ValueError("Expected exactly one pinned Vellum renderer")
+    return {name: sha(lib / name) for name in
+            ("libvellum-authoring.dylib", "libvellum-gpu.dylib", providers[0].name)}
+
+
+def verify_runtime(bundle, expected):
+    # Default auto-UI packages stage a second renderer in MacOS. Each studio
+    # editor already loads its pinned runtime from Frameworks.
+    paths = sorted((bundle / "Contents").rglob("libvellum*.dylib"))
+    if (any(p.is_symlink() or p.parent != bundle / "Contents/Frameworks" for p in paths)
+            or {p.name: sha(p) for p in paths} != expected):
+        raise ValueError(f"Missing, duplicated or changed Vellum runtime in {bundle}")
+
+
 def verify_release_inputs(build, bundles):
     cache = build_cache(build)
     check_flags(cache)
@@ -147,10 +164,12 @@ def verify_release_inputs(build, bundles):
             or runtime["archive_sha256"] != runtime["lock_sdk_digest"]
             or runtime["manifest_sha256"] != runtime["lock_sdk_manifest_digest"]):
         raise ValueError("Vellum capture and runtime identities differ")
+    expected_runtime = pinned_runtime(vellum / "sdk/lib")
     profiles = imports["profiles"]
     if profiles.keys() != dict(catalog(pms / "docs/pms-studio/svg_plates")).keys():
         raise ValueError("Incomplete import receipt")
     for bundle in bundles:
+        verify_runtime(bundle, expected_runtime)
         resources = bundle / "Contents/Resources"
         info = json.loads((resources / "pulp-build-info.json").read_text())
         product, built_sdk = info["product"], info["pulp_sdk"]
@@ -167,4 +186,5 @@ def verify_release_inputs(build, bundles):
         verify_editor_resources(resources, bundle.stem, profiles)
     return {"source": head, "sdk": imports["pulp"], "sdk_version": provenance["sdk_version"],
             "pms": imports["pms"], "vellum": imports["vellum"], "editors_sha256": sha(inputs),
+            "runtime_sha256": expected_runtime,
             "compile_commands": count, "compile_commands_sha256": sha(build / "compile_commands.json")}

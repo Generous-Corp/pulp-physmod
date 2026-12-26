@@ -179,10 +179,7 @@ public:
 
 class VellumModal final : public examples::ModalInstrument {
 public:
-    format::EditorFactory* editor_factory() override { return &factory_; }
-
-private:
-    ModalEditorFactory factory_;
+    format::EditorFactory* editor_factory() override { return pulp::examples::modal_editor_factory(); }
 };
 
 struct StrikeResult {
@@ -477,3 +474,8 @@ std::unique_ptr<pulp::format::Processor> pulp::examples::create_modal_instrument
     return std::make_unique<VellumModal>();
 }
 #endif
+
+pulp::format::EditorFactory* pulp::examples::modal_editor_factory() {
+    static ModalEditorFactory factory;
+    return &factory;
+}

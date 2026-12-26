@@ -170,3 +170,47 @@ class HiddenHostTests(unittest.TestCase):
             (build / "studio-imports.json").write_text(json.dumps({"export": sources}))
             with self.assertRaisesRegex(ValueError, "source bytes"):
                 verify_browser_inputs(gates, build)
+
+
+class PackagedRuntimeTests(unittest.TestCase):
+    def test_duplicate_renderer_and_unpinned_runtime_are_rejected(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from release_inputs import pinned_runtime, verify_runtime
+
+        with TemporaryDirectory() as directory:
+            bundle = Path(directory) / "Cello.clap"
+            frameworks = bundle / "Contents/Frameworks"
+            frameworks.mkdir(parents=True)
+            renderer = "libvellum-skia-dawn-provider-aaa.dylib"
+            for file in ("libvellum-authoring.dylib", "libvellum-gpu.dylib", renderer):
+                (frameworks / file).write_text(file)
+            expected = pinned_runtime(frameworks)
+            verify_runtime(bundle, expected)
+            duplicate = bundle / "Contents/MacOS" / renderer
+            duplicate.parent.mkdir()
+            duplicate.write_text(renderer)
+            with self.assertRaisesRegex(ValueError, "duplicated"):
+                verify_runtime(bundle, expected)
+            duplicate.unlink()
+            (frameworks / renderer).write_text("other renderer")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                verify_runtime(bundle, expected)
+            (frameworks / renderer).unlink()
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                verify_runtime(bundle, expected)
+
+    def test_perfetto_requires_both_completions_and_distinct_tracks(self):
+        from verify_bow_trace import measure
+        def event(name, track):
+            return dict(name=name, track_id=track, ts=1, dur=10000, overlaps=0)
+        rows = [event("sustainedBowCapture", 1) for _ in range(15)]
+        rows.extend(event(name, 1) for name in ("mouseDown", "mouseDragged", "mouseUp"))
+        rows.extend([event("sustainedBow", 3), event("bowInputToAudibleBlock", 4),
+                     event("bowInputToChangedPng", 5)])
+        self.assertEqual(measure(rows, True)["first_non_silent_block_ms"], 0.01)
+        for invalid in (rows[:-1], rows + [rows[-1]], rows[:-1] + [dict(rows[-1], ts=2)],
+                        rows[:-1] + [dict(rows[-1], track_id=4)],
+                        rows[:-1] + [dict(rows[-1], overlaps=1)]):
+            with self.assertRaises(ValueError):
+                measure(invalid, True)

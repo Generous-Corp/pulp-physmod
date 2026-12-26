@@ -15,7 +15,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND MODAL_INSTRUMENT_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(ModalInstrument "${PHYSMOD_MODAL_VELLUM_BUNDLE}" modal)
 pulp_add_plugin(ModalInstrument
+    ${physmod_ui_args}
     FORMATS           ${MODAL_INSTRUMENT_FORMATS}
     PLUGIN_NAME       "ModalInstrument"
     BUNDLE_ID         "com.pulp.modal-instrument"
