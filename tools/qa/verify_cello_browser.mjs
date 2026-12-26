@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitForPage} from './browser_ready.mjs';
 // Replay the original Cello design with local-only assets and muted audio.
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -52,16 +53,12 @@ let launchError;
 chrome.once('error', error => { launchError = error; });
 let ws;
 try {
-  const deadline=Date.now()+12000;
-  let port;
-  while (Date.now() < deadline && !port) {
+  const {port, url} = await waitForPage(path.join(out, 'chrome/DevToolsActivePort'), () => {
     if (launchError) throw launchError;
-    try { port=(await readFile(path.join(out,'chrome/DevToolsActivePort'),'utf8')).split('\n')[0]; }
-    catch { await delay(100); }
-  }
-  assert(port, 'Chrome debugging port unavailable');
-  const targets=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
+    if (chrome.exitCode !== null || chrome.signalCode)
+      throw Error('Chrome exited during startup: ' + (chrome.signalCode ?? chrome.exitCode));
+  });
+  ws=new WebSocket(url);
   await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
   let id=0;
   const pending=new Map();
