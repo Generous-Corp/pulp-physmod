@@ -527,11 +527,6 @@ def main():
         extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
             package, expected_payload, Path(scratch) / "expanded", editors, plugins,
             destinations, wind_aus, notices, digest)
-        if args.notarize:
-            notarize_and_staple_package(package)
-            extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
-                package, expected_payload, Path(scratch) / "expanded-final", editors,
-                plugins, destinations, wind_aus, notices, digest)
         notice_hashes = {file: digest(notices / file)
                          for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
         # Complete all 41 extracted checks before Apple submission. A package
