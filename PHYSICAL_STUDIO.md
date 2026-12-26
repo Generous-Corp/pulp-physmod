@@ -1,6 +1,6 @@
 # Physical Studio UI contract
 
-The macOS QA suite runs the seven imported standalone editors and checks
+The macOS QA suite runs the eight imported standalone editors and checks
 their native frames, input handling, and audio. The same verifiers run on the
 apps extracted from the installer. The hosted CLAP suite checks all 37
 BowedString, Trumpet, and Woodwind descriptors. BowedString compares the
@@ -116,6 +116,32 @@ Vellum CLI that supports these flags. A
 `--file` help indicates that the installed Pulp CLI lacks project routing.
 For a development run, point `--pulp` at the rebuilt `pulp-cpp`, or set
 `PULP_RS_CPP_BINARY` when running through the Rust front end.
+
+### Capturing the full collection
+
+Use a clean product checkout, a published Pulp SDK and the Vellum checkout
+pinned by that SDK. Install the UI builder with `npm ci` in Vellum's
+`packages/vellum-ui` directory. Set `VELLUM_CHROME_PATH` to the pinned
+Chrome executable and keep captures and staged output outside the checkout.
+
+```sh
+python3 tools/qa/studio_imports.py --export "$export" --pms "$pms" \
+  --vellum "$vellum" --sdk "$sdk" --captures "$proof/captures" --output "$proof/bundles"
+```
+
+The first check runs a JSX transform with the locked esbuild version.
+After an interruption, repeat the command with `--resume`. The importer
+checks the source revisions, CLI binaries, plate manifest, browser, build
+tools and exported files before reusing a profile. It verifies each saved
+profile against its receipt and preserves interrupted projects for diagnosis.
+Use `--stage-only` to rebuild from a complete set of verified captures.
+Choose a fresh output directory for either command. Changed inputs or old
+captures without receipts need a fresh capture directory.
+
+All profiles are rebuilt and compared byte for byte before the output
+directory appears. A successful capture still needs native and hosted tests.
+
+### Verifying the imported controls
 
 Inspect the six import reports before treating the packaged test as release
 evidence. Remove one required gesture from a copy of the overlay to check

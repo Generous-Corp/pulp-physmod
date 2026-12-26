@@ -107,42 +107,123 @@ def rebuild(args, name, flags, inputs):
             source.rename(args.output / filename)
 
 
+def authoring_tools(vellum):
+    """Check the tools the real builder resolves, before opening a browser."""
+    ui = vellum / "packages/vellum-ui"
+    lock = json.loads((ui / "package-lock.json").read_text())
+    expected = lock["packages"]["node_modules/esbuild"]["version"]
+    probe = """import {transformSync, version} from 'esbuild';
+    transformSync('const control = <button />', {loader: 'jsx'});
+    console.log(JSON.stringify({node: process.version, esbuild: version}));"""
+    try:
+        result = subprocess.run(["node", "--input-type=module", "-e", probe],
+                                cwd=ui, capture_output=True, text=True, timeout=30, check=True)
+        tools = json.loads(result.stdout)
+        if tools["esbuild"] != expected:
+            raise ValueError("esbuild version mismatch")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        raise ValueError(f"Vellum needs Node and esbuild {expected}. Run npm ci in {ui}") from exc
+    # Resolve the same pinned Chrome or headless shell as the Vellum authoring CLI.
+    selected = subprocess.check_output(
+        [sys.executable, "-B", "-c", "from vellum_web_backend import chrome_path; print(chrome_path())"],
+        cwd=vellum / "cli", text=True, timeout=30).strip()
+    tools["browser_sha256"] = sha(Path(selected))
+    return tools
+
+
+def write_receipt(path, data):
+    # A restart between writing the bytes and renaming the file never records a pass.
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
+        json.dump(data, out, indent=2, sort_keys=True)
+        out.write("\n")
+    Path(out.name).replace(path)
+
+
+def capture_profiles(args, projects, inputs):
+    record = args.captures / "inputs.json"
+    if args.resume or args.stage_only:
+        if not record.is_file() or record.is_symlink() or json.loads(record.read_text()) != inputs:
+            raise ValueError("Capture inputs changed or missing. Use a fresh captures directory")
+    else:
+        args.captures.mkdir(parents=True, exist_ok=True)
+        if any(args.captures.iterdir()):
+            raise FileExistsError(f"Use --resume or start in a fresh directory: {args.captures}")
+        write_receipt(record, inputs)
+    inputs_sha = sha(record)
+    profiles = {}
+    for name, (entry, plans, flags) in projects.items():
+        root = args.captures / name
+        marker = root / "verified.json"
+        if root.is_symlink() or marker.is_symlink():
+            raise ValueError(f"{name}: linked capture or receipt")
+        if marker.is_file():
+            actual = verify_bundle(root, name, entry, plans)
+            if json.loads(marker.read_text()) != {"inputs": inputs_sha, "profile": actual}:
+                raise ValueError(f"{name}: capture differs from its verification receipt")
+        else:
+            if args.stage_only:
+                raise ValueError(f"{name}: incomplete capture")
+            if root.exists():
+                # Keep the interrupted project for diagnosis. Never merge two attempts.
+                interrupted = tempfile.mkdtemp(dir=args.captures, prefix=".interrupted-")
+                root.rename(Path(interrupted) / name)
+            env = dict(os.environ, PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1")
+            env.pop("PULP_RS_CPP_BINARY", None)  # Keep the installed CLI and its companion together.
+            subprocess.run([sys.executable, capture.__file__, args.vellum, args.export / entry,
+                            root, *flags, "--pulp", args.sdk / "bin/pulp", "--bundle", name + ".js"],
+                           check=True, env=env)
+            actual = verify_bundle(root, name, entry, plans)
+            write_receipt(marker, {"inputs": inputs_sha, "profile": actual})
+        profiles[name] = actual
+        print("Verified", name, flush=True)
+    return profiles
+
+
+def capture_inputs(args):
+    plates = args.pms / "docs/pms-studio/svg_plates"
+    studio = Path(__file__).resolve().parents[2]
+    for checkout in (studio, args.pms, args.vellum):
+        if git(checkout, "status", "--porcelain", "--untracked-files=no"):
+            raise ValueError(f"Modified tracked inputs in {checkout}")
+    sdk = json.loads((args.sdk / "sdk-provenance.json").read_text())
+    if not sdk["distribution_eligible"] or sdk["source_git_dirty"] or sdk["kind"] != "release":
+        raise ValueError("A published Pulp release SDK is required")
+    return {"schema": 2, "studio": git(studio, "rev-parse", "HEAD"),
+            "pulp": sdk["source_git_sha"], "cli": sha(args.sdk / "bin/pulp"),
+            "cpp_cli": sha(args.sdk / "bin/pulp-cpp"),
+            "pms": git(args.pms, "rev-parse", "HEAD"), "plates": sha(plates / "manifest.json"),
+            "vellum": git(args.vellum, "rev-parse", "HEAD"), "authoring": authoring_tools(args.vellum),
+            "export": {str(f.relative_to(args.export)): sha(f) for f in sorted(args.export.rglob("*"))
+                       if f.is_file() and not f.name.startswith(".")}}
+
+
+def import_studio(args):
+    if args.output.exists():
+        raise FileExistsError(args.output)
+    projects = dict(catalog(args.pms / "docs/pms-studio/svg_plates"))
+    inputs = capture_inputs(args)
+    profiles = capture_profiles(args, projects, inputs)
+    # Stage the entire collection atomically. Every run re-materializes all
+    # profiles, including those with a checkpoint from a previous invocation.
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
+        staged = argparse.Namespace(**{**vars(args), "output": Path(work)})
+        for name, profile in profiles.items():
+            rebuild(staged, name, projects[name][2], profile["resources"])
+        if inputs != capture_inputs(args):
+            raise ValueError("Input changed during capture. Start in a fresh captures directory")
+        write_receipt(staged.output / "studio-imports.json", {**inputs, "profiles": profiles})
+        staged.output.rename(args.output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("export", "pms", "vellum", "sdk", "captures", "output"):
         parser.add_argument("--" + arg, type=lambda s: Path(s).resolve(), required=True)
-    parser.add_argument("--stage-only", action="store_true",
-                        help="reuse strict captures from this run, verifying their inputs and reports")
-    args = parser.parse_args()
-    plates = args.pms / "docs/pms-studio/svg_plates"
-    projects = dict(catalog(plates))
-    sdk = json.loads((args.sdk / "sdk-provenance.json").read_text())
-    if not sdk["distribution_eligible"] or sdk["source_git_dirty"] or sdk["kind"] != "release":
-        raise ValueError("A published Pulp release SDK is required")
-    info = {"schema": 1, "profiles": {}, "pulp": sdk["source_git_sha"],
-            "cli": sha(args.sdk / "bin/pulp"), "pms": git(args.pms, "rev-parse", "HEAD"),
-            "vellum": git(args.vellum, "rev-parse", "HEAD"), "plates": sha(plates / "manifest.json"),
-            "export": {str(f.relative_to(args.export)): sha(f) for f in sorted(args.export.rglob("*"))
-                       if f.is_file() and not f.name.startswith(".")}}
-    for checkout in (args.pms, args.vellum):
-        if git(checkout, "status", "--porcelain", "--untracked-files=no"):
-            raise ValueError(f"Modified tracked inputs in {checkout}")
-    if args.output.exists():
-        raise FileExistsError(args.output)
-    for name, (entry, plans, flags) in projects.items():
-        root = args.captures / name
-        if not args.stage_only:
-            subprocess.run([sys.executable, capture.__file__, args.vellum, args.export / entry,
-                            root, *flags, "--pulp", args.sdk / "bin/pulp", "--bundle", name + ".js"],
-                           check=True, env=dict(os.environ, PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1"))
-        info["profiles"][name] = verify_bundle(root, name, entry, plans)
-        print("Verified", name, flush=True)
-    # Copy only purpose-built native editor programs and their state/art data.
-    # Browser sources, maps and capture projects stay outside the shipping tree.
-    args.output.mkdir(parents=True)
-    for name, profile in info["profiles"].items():
-        rebuild(args, name, projects[name][2], profile["resources"])
-    (args.output / "studio-imports.json").write_text(json.dumps(info, indent=2, sort_keys=True) + "\n")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stage-only", action="store_true", help="require verified captures for every profile")
+    mode.add_argument("--resume", action="store_true", help="verify completed profiles and recapture interrupted ones")
+    import_studio(parser.parse_args())
 
 
 if __name__ == "__main__":

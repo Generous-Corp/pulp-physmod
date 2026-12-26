@@ -126,6 +126,15 @@ def verify_runtime(bundle, expected):
         raise ValueError(f"Missing, duplicated or changed Vellum runtime in {bundle}")
 
 
+def verify_capture_identity(imports, head, sdk, pms):
+    if imports.get("schema") != 2 or imports.get("studio") != head:
+        raise ValueError("Editor captures must match the Physical Studio source revision")
+    if imports.get("cpp_cli") != sha(sdk / "bin/pulp-cpp"):
+        raise ValueError("Pulp CLI companion changed after capture")
+    if imports.get("plates") != sha(pms / "docs/pms-studio/svg_plates/manifest.json"):
+        raise ValueError("The PMS plate manifest changed after capture")
+
+
 def verify_release_inputs(build, bundles):
     cache = build_cache(build)
     check_flags(cache)
@@ -150,6 +159,7 @@ def verify_release_inputs(build, bundles):
     inputs = studio / "studio-imports.json"
     imports = json.loads(inputs.read_text())
     pms = Path(cache["PHYSMOD_PMS_SOURCE"]).resolve()
+    verify_capture_identity(imports, head, sdk, pms)
     if (imports["pulp"] != provenance["source_git_sha"] or imports["cli"] != sha(sdk / "bin/pulp")
             or imports["pms"] != git(pms, "rev-parse", "HEAD")
             or git(pms, "status", "--porcelain", "--untracked-files=no")
