@@ -79,6 +79,51 @@ def verify_package_payload(package, expected, expanded):
     return extracted_apps, extracted_plugins
 
 
+def verify_extracted_package(package, expected, expanded, editors, plugins,
+                             destinations, wind_aus, notices, digest):
+    """Validate one concrete package archive, including its native probes.
+
+    This is deliberately callable both before and after notarization.  The
+    first call is the payload gate that protects Apple submission.  The second
+    call proves that stapling did not replace, redirect, or otherwise alter the
+    installed payload that the user will receive.
+    """
+    extracted_apps, extracted_plugins = verify_package_payload(package, expected, expanded)
+    expected_plugins = {(destinations[item['format']], Path(item['bundle']).name)
+                        for item in plugins}
+    if extracted_plugins.keys() != expected_plugins:
+        raise ValueError('The expanded installer does not contain the expected plug-in bundles')
+    if set(extracted_apps) != set(editors):
+        raise ValueError("The expanded installer does not contain the expected standalone apps")
+
+    notice_hashes = {file: digest(notices / file)
+                     for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
+    for target in [*extracted_apps.values(), *extracted_plugins.values()]:
+        for file, expected_hash in notice_hashes.items():
+            notice = target / "Contents/Resources" / file
+            if notice.is_symlink() or digest(notice) != expected_hash:
+                raise ValueError(f"Missing or altered PMS notice in {target.name}: {file}")
+        subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
+
+    extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
+                     if kind == 'Components'}
+    editor_checks = [bowed_au_editor_gate(extracted_aus['BowedString'])]
+    editor_checks.extend(au_editor_gate(f'au-editor-{name}', extracted_aus[name], mode)
+                         for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
+    editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
+                         for name in wind_aus)
+    failed_editors = [gate for gate in editor_checks if gate['status'] != 'pass']
+    if failed_editors:
+        raise ValueError('Extracted AU editor verification failed\n' + '\n'.join(
+            gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_editors))
+    audio_checks = au_audio_gates(extracted_aus)
+    failed_audio = [gate for gate in audio_checks if gate['status'] != 'pass']
+    if failed_audio:
+        raise ValueError('Extracted AU audio verification failed\n' + '\n'.join(
+            gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_audio))
+    return extracted_apps, extracted_plugins, editor_checks, audio_checks
+
+
 def require_verified_plugins(gate, plugins):
     if not gate or gate.get('status') != 'pass':
         raise ValueError('Signing requires a passing plug-in artifact receipt')
@@ -137,8 +182,10 @@ def build_signed_installer(args, root, scratch, version, apps, plugins, destinat
         '--out', str(release), '--keep-symbols',
         '--signed-payload-manifest', str(scratch / 'signed-payload.json'),
     ]
-    if not args.notarize:
-        command.append('--no-notarize')
+    # Always defer notarization until after the package has been expanded and
+    # compared against the verified staging manifest.  Submitting first can
+    # notarize a package whose install destinations or payload are wrong.
+    command.append('--no-notarize')
     for item in plugins:
         kind = item['format']
         bundle = root / 'Library/Audio/Plug-Ins' / destinations[kind] / Path(item['bundle']).name
@@ -149,9 +196,35 @@ def build_signed_installer(args, root, scratch, version, apps, plugins, destinat
     subprocess.run(command, check=True)
     package = release / f'PulpPhysmod-{version}.pkg'
     subprocess.run(['pkgutil', '--check-signature', str(package)], check=True)
-    if args.notarize:
-        subprocess.run(['xcrun', 'stapler', 'validate', str(package)], check=True)
     return package
+
+
+def notarize_and_staple_package(package):
+    """Use Pulp's canonical notarize primitive, then run final Apple gates.
+
+    Credential layering, ASC request polling, and stapling belong to the Pulp
+    CLI. Keeping them there avoids a second parser that can drift from the
+    released SDK. The CLI's `--path` flow submits exactly this package and
+    returns nonzero on a failed or ambiguous submission. We deliberately do
+    not retry it here.
+    """
+    pulp_repo = os.environ.get('PULP_REPO')
+    candidates = []
+    if os.environ.get('PULP_CPP'):
+        candidates.append(Path(os.environ['PULP_CPP']).expanduser())
+    if pulp_repo:
+        candidates.append(Path(pulp_repo).resolve() / 'build/tools/cli/pulp-cpp')
+    cli = next((path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None)
+    if cli is None:
+        raise ValueError('PULP_CPP must point to the released Pulp CLI for notarization')
+    cwd = str(Path(pulp_repo).resolve()) if pulp_repo else None
+    subprocess.run([str(cli), 'ship', 'notarize', '--path', str(package)],
+                   cwd=cwd, check=True)
+    subprocess.run(['xcrun', 'stapler', 'validate', str(package)], check=True)
+    subprocess.run(['pkgutil', '--check-signature', str(package)], check=True)
+    # `stapler validate` proves the ticket is attached.  `spctl` proves the
+    # installer is accepted by the same Gatekeeper policy a user will hit.
+    subprocess.run(['spctl', '--assess', '--type', 'install', '--verbose=4', str(package)], check=True)
 
 
 def main():
@@ -290,36 +363,20 @@ def main():
                             '--identifier', 'com.pulp.physmod', '--version', version,
                             '--install-location', '/', str(package)], check=True)
             expected_payload = payload_manifest(root, omit_finder_metadata=True)
-        extracted_apps, extracted_plugins = verify_package_payload(
-            package, expected_payload, Path(scratch) / "expanded")
-        expected_plugins = {(destinations[item['format']], Path(item['bundle']).name) for item in plugins}
-        if extracted_plugins.keys() != expected_plugins:
-            raise ValueError('The expanded installer does not contain the expected plug-in bundles')
-        if set(extracted_apps) != set(editors):
-            raise ValueError("The expanded installer does not contain the expected standalone apps")
-        notice_hashes = {file: digest(notices / file) for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
-        for target in [*extracted_apps.values(), *extracted_plugins.values()]:
-            for file, expected_hash in notice_hashes.items():
-                notice = target / "Contents/Resources" / file
-                if notice.is_symlink() or digest(notice) != expected_hash:
-                    raise ValueError(f"Missing or altered PMS notice in {target.name}: {file}")
-            subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
-        extracted_aus = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
-                         if kind == 'Components'}
-        editor_checks = [bowed_au_editor_gate(extracted_aus['BowedString'])]
-        editor_checks.extend(au_editor_gate(f'au-editor-{name}', extracted_aus[name], mode)
-                             for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
-        editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
-                             for name in wind_aus)
-        failed_editors = [gate for gate in editor_checks if gate['status'] != 'pass']
-        if failed_editors:
-            raise ValueError('Extracted AU editor verification failed\n' + '\n'.join(
-                gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_editors))
-        audio_checks = au_audio_gates(extracted_aus)
-        failed_audio = [gate for gate in audio_checks if gate['status'] != 'pass']
-        if failed_audio:
-            raise ValueError('Extracted AU audio verification failed\n' + '\n'.join(
-                gate['name'] + ': ' + gate['stdout'] + gate['stderr'] for gate in failed_audio))
+        # This is intentionally before Apple submission.  A package that has
+        # a wrong install destination or stale payload must never be sent to
+        # notarization.  The same full payload/editor/audio gate is repeated
+        # after stapling below against the final archive.
+        extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
+            package, expected_payload, Path(scratch) / "expanded", editors, plugins,
+            destinations, wind_aus, notices, digest)
+        if args.notarize:
+            notarize_and_staple_package(package)
+            extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
+                package, expected_payload, Path(scratch) / "expanded-final", editors,
+                plugins, destinations, wind_aus, notices, digest)
+        notice_hashes = {file: digest(notices / file)
+                         for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
         if args.runtime_evidence:
             evidence = args.runtime_evidence
             evidence.mkdir(parents=True, exist_ok=False)
