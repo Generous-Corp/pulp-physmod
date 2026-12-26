@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from physical_studio_qa import (PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
+from physical_studio_qa import (NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate, au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate, imported_editor_gates,
                                 imported_editors, payload_manifest, standalone_keyboard_evidence,
                                 string_evidence, wind_au_names, native_clap_editor_gates)
 
@@ -62,6 +62,25 @@ def require_verified_plugins(gate, plugins):
         if not manifests.get(bundle) or manifests[bundle] != plugin['bundle_manifest']:
             raise ValueError(f'Plug-in changed after verification or lacks a manifest: {bundle}')
 
+
+def require_native_editors(gates, plugins, wind_aus):
+    """Only accept the exact editor bundles exercised by the native host probes."""
+    for item in plugins:
+        name = item['instrument']
+        kind = item['format']
+        if kind == 'AU' and name == 'BowedString':
+            gate_name = 'bowed-string-au-editor'
+        elif kind == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
+            gate_name = f'au-editor-{name}'
+        elif kind == 'CLAP' and name in NATIVE_CLAP_PROFILES:
+            gate_name = f'native-clap-editor-{name}'
+        elif kind == 'AU' and name in wind_aus:
+            gate_name = f'wind-au-editor-{name}'
+        else:
+            continue
+        gate = gates.get(gate_name, {})
+        if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
+            raise ValueError(f'Missing native {kind} editor verification for {name}')
 
 def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
     pulp = os.environ.get('PULP_REPO')
@@ -139,21 +158,7 @@ def main():
 
     if signing:
         require_verified_plugins(gates.get('plugin-artifacts'), plugins)
-        for item in plugins:
-            name = item['instrument']
-            kind = item['format']
-            if kind == 'AU' and name == 'BowedString':
-                gate_name = 'bowed-string-au-editor'
-            elif kind == 'AU' and name in PERCUSSION_AU_EDITOR_MODES:
-                gate_name = f'au-editor-{name}'
-            elif ((kind == 'CLAP' and name in ('Trumpet', 'Woodwind'))
-                  or (kind == 'AU' and name in wind_aus)):
-                gate_name = f'wind-{kind.lower()}-editor-{name}'
-            else:
-                continue
-            gate = gates.get(gate_name, {})
-            if gate.get('status') != 'pass' or gate.get('bundle_manifest') != item['bundle_manifest']:
-                raise ValueError(f'Missing native {kind} editor verification for {name}')
+        require_native_editors(gates, plugins, wind_aus)
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()

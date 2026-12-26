@@ -89,7 +89,7 @@ def au_editor_gate(name: str, component: pathlib.Path, mode: str | None) -> dict
             return compiled
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_"))}
-        env["PULP_AUDIO_DEVICE"] = "null"
+        env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
         command = [str(probe), str(component)]
         if mode:
             command.append(mode)
@@ -114,9 +114,12 @@ def wind_au_names(build: pathlib.Path) -> tuple[str, ...]:
                  if values.get(option))
 
 
+NATIVE_CLAP_PROFILES = {"Trumpet": 15, "Woodwind": 14, "BowedString": 8}
+
+
 def native_clap_editor_gates(build: pathlib.Path, editors: dict, *,
                              extracted_claps: dict[str, pathlib.Path] | None = None) -> list[dict[str, Any]]:
-    targets = [(name, count) for name, count in (("Trumpet", 15), ("Woodwind", 14), ("BowedString", 8))
+    targets = [(name, count) for name, count in NATIVE_CLAP_PROFILES.items()
                if name in editors]
     if not targets:
         return []
@@ -139,7 +142,7 @@ def native_clap_editor_gates(build: pathlib.Path, editors: dict, *,
             return [compiled]
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_"))}
-        env["PULP_AUDIO_DEVICE"] = "null"
+        env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
         for name, count in targets:
             gate = f"native-clap-editor-{name}"
             bundle = (build / "CLAP" / f"{name}.clap" if extracted_claps is None
@@ -169,6 +172,7 @@ def au_audio_gates(components: dict[str, pathlib.Path]) -> list[dict[str, Any]]:
             return [compiled]
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("DYLD_", "PULP_", "PHYSMOD_AU_"))}
+        env.update(PULP_AUDIO_DEVICE="null", PULP_HEADLESS="1", PULP_TEST_OFFSCREEN="1")
         notes = {"BowedString": "48", "PulpKit": "36", "VaDrum": "36"}
         return [
             run_gate(f"au-audio-{name}", [str(probe), "--component", str(bundle.resolve())],
@@ -554,13 +558,14 @@ def run_design_import(args: argparse.Namespace, root: pathlib.Path, build: pathl
 
 
 def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib.Path,
-                       evidence: pathlib.Path) -> dict[str, Any]:
+                       evidence: pathlib.Path, entry: str = "Instrument.dc.html") -> dict[str, Any]:
     evidence.mkdir(parents=True, exist_ok=True)
     run_path = pathlib.Path(tempfile.mkdtemp(prefix="cello-browser-", dir=evidence))
     output = run_path / "replay"
     script = root / "tools" / "qa" / "verify_cello_browser.mjs"
-    result = run_gate("browser-imported-editor-Cello", [
-        "node", str(script), str(design), str(output), str(chrome),
+    label = "Cello" if entry == "Instrument.dc.html" else "CelloPMS"
+    result = run_gate(f"browser-imported-editor-{label}", [
+        "node", str(script), str(design), str(output), str(chrome), entry,
     ], root, timeout=40)
     result["evidence"] = str(run_path)
     if result["status"] != "pass":
@@ -571,8 +576,11 @@ def cello_browser_gate(root: pathlib.Path, design: pathlib.Path, chrome: pathlib
         result["receipt_sha256"] = hashlib.sha256(receipt).hexdigest()
         result["source_sha256"] = {
             name: hashlib.sha256((design / name).read_bytes()).hexdigest()
-            for name in ("CelloPMS.dc.html", "Instrument.dc.html")
+            for name in result["scenarios"]["servedSha256"]
         }
+        if (result["scenarios"]["entry"] != entry or entry not in result["source_sha256"]
+                or result["source_sha256"] != result["scenarios"]["servedSha256"]):
+            raise ValueError("Browser replay source changed")
     except (OSError, ValueError) as error:
         result.update(status="fail", reason=str(error))
     return result
@@ -703,8 +711,9 @@ def main() -> int:
         gates.extend(imported_editor_gates(build, report_path.parent / "standalone-evidence",
                                           instruments=instruments))
     if args.cello_design_directory:
-        gates.append(cello_browser_gate(root, args.cello_design_directory.resolve(),
-                                        args.chrome.resolve(), report_path.parent / "browser-evidence"))
+        for entry in ("Instrument.dc.html", "CelloPMS.dc.html"):
+            gates.append(cello_browser_gate(root, args.cello_design_directory.resolve(),
+                                            args.chrome.resolve(), report_path.parent / "browser-evidence", entry))
     if args.verify_standalone and not args.standalone_only:
         gates.append(bowed_au_editor_gate(build / "AU/BowedString.component"))
         for name, mode in PERCUSSION_AU_EDITOR_MODES.items():

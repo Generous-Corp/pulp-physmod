@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 // Replay the original Cello design with local-only assets and muted audio.
+import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {mkdir, readFile, realpath, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const [sourceArgument, outputArgument, chromePath] = process.argv.slice(2);
+const [sourceArgument, outputArgument, chromePath, entry='Instrument.dc.html'] = process.argv.slice(2);
+assert(['Instrument.dc.html', 'CelloPMS.dc.html'].includes(entry), 'Unknown Cello design entry');
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const served = new Map();
+const exceptions = [];
 if (!sourceArgument || !outputArgument || !chromePath) {
   throw new Error('Usage: node verify_cello_browser.mjs DESIGN_DIRECTORY NEW_OUTPUT_DIRECTORY CHROME_EXECUTABLE');
 }
@@ -27,12 +32,18 @@ const server = createServer(async (req, res) => {
     const file = await realpath(path.resolve(source, '.' + relativePath));
     if (!file.startsWith(source + path.sep)) throw Error('outside fixture');
     res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : 'text/html');
-    res.end(await readFile(file));
+    const bytes = await readFile(file);
+    const name = path.relative(source, file);
+    const hash = digest(bytes);
+    if (served.has(name) && served.get(name) !== hash)
+      exceptions.push('Served bytes changed for ' + name);
+    served.set(name, hash);
+    res.end(bytes);
   } catch { res.writeHead(404).end(); }
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const chrome = spawn(chromePath, [
-  '--headless','--mute-audio','--no-first-run','--no-default-browser-check',
+  '--headless','--use-mock-keychain','--mute-audio','--no-first-run','--no-default-browser-check',
   '--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
   '--autoplay-policy=no-user-gesture-required','--remote-debugging-port=0',
   '--user-data-dir='+path.join(out,'chrome'),'about:blank',
@@ -60,7 +71,7 @@ try {
   });
   ws.addEventListener('message', ({data}) => {
     const json=JSON.parse(data);
-    if(json.method==='Runtime.exceptionThrown') console.error(JSON.stringify(json.params.exceptionDetails).slice(0,1800));
+    if (json.method==='Runtime.exceptionThrown') exceptions.push(json.params.exceptionDetails);
     const p=pending.get(json.id);
     if (!p) return;
     pending.delete(json.id);
@@ -92,11 +103,20 @@ try {
      window.qaMidi = (...data) => port.onmidimessage?.({data:Uint8Array.from(data)});
      navigator.requestMIDIAccess = async () => ({inputs:new Map([[1,port]])});`});
   await call('Runtime.enable');
-  await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/CelloPMS.dc.html`});
+  await call('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/${entry}`});
   const keyboard='document.querySelector(\'svg[aria-label="Keyboard, click to play"]\')';
   await wait(keyboard+'?.querySelectorAll("g").length');
   const readKeyboard=()=>evaluate(`Array.from(${keyboard}.querySelectorAll('g > rect:first-child'),e=>e.getAttribute('fill'))`);
   const idle=await readKeyboard();
+  assert(idle.length > 0, 'No keyboard keys');
+  const frames = {};
+  const capture = async name => {
+    await evaluate('document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))');
+    const png = Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64');
+    await writeFile(path.join(out,name+'.png'),png);
+    frames[name] = digest(png);
+  };
+  await capture('easy');
   const mouse=(type,x,y,buttons)=>call('Input.dispatchMouseEvent',{
     type,x,y,button:type==='mouseMoved'?'none':'left',buttons,clickCount:1,
   });
@@ -113,6 +133,7 @@ try {
     await down();
     await delay(60);
     assert.notDeepEqual(await readKeyboard(),idle,label+' did not light a key');
+    await capture(label.split(' ')[0].toLowerCase()+'-down');
     await up();
     await delay(500);
     assert.deepEqual(await readKeyboard(),idle,label+' did not release');
@@ -130,6 +151,7 @@ try {
   await drag(start,[start[0],start[1]-35]);
   const changedKnob=await knobValue();
   assert.notEqual(initialKnob,changedKnob);
+  await capture('knob');
   const mode=await coord(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Pro Studio')`);
   await drag(mode,mode);
   const pin=`document.querySelector('button[aria-label="Pin to Easy"]')`;
@@ -144,8 +166,16 @@ try {
   const pinPoint=await coord(pin);
   await drag(pinPoint,pinPoint);
   assert.notEqual(await evaluate(`${pin}.getAttribute('style')`),pinBefore);
+  await capture('pro-pinned');
+  assert.deepEqual(exceptions, [], 'Browser script failed or a source changed');
+  for (const name of new Set([entry, 'Instrument.dc.html', '_runtime/support.js', '_runtime/react.js', '_runtime/react-dom.js'])) {
+    assert(served.has(name), 'Expected browser request for ' + name);
+  }
+  for (const [name, hash] of served)
+    assert.equal(hash, digest(await readFile(path.join(source, name))), 'Served bytes differ for ' + name);
   const version=await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   await writeFile(path.join(out,'browser-scenarios.json'),JSON.stringify({
+    entry,servedSha256:Object.fromEntries(served),frames,
     chrome:version.Browser,viewport:[1280,800],knob:[initialKnob,changedKnob],
     slider:[before,after],button:'Easy to Pro Studio',pin:'changed',
     notes:['QWERTY','pointer','injected MIDI'], muted:true
