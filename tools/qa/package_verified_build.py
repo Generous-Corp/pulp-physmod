@@ -104,8 +104,12 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
             notice = target / "Contents/Resources" / file
             if notice.is_symlink() or digest(notice) != expected_hash:
                 raise ValueError(f"Missing or altered PMS notice in {target.name}: {file}")
+        for file in ("ThirdPartyNotices.txt", "ThirdPartyNotices.json"):
+            notice = target / "Contents/Resources" / file
+            if notice.is_symlink() or not notice.is_file() or not notice.stat().st_size:
+                raise ValueError(f"Missing or empty third-party notice in {target.name}: {file}")
         executable = target / "Contents/MacOS" / target.stem
-        if (not executable.is_file() or not os.access(executable, os.X_OK)):
+        if (executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK)):
             raise ValueError(f"Missing or non-executable bundle binary in {target.name}")
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
 
@@ -116,8 +120,14 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
                          for name, mode in PERCUSSION_AU_EDITOR_MODES.items())
     editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
                          for name in wind_aus)
+    for gate in editor_checks:
+        if not temporary_probe(gate.get("command", [""]), "physmod-au-editor."):
+            raise ValueError(f"Incorrect extracted AU editor probe for {gate.get('name')}")
     check_gate_set(editor_checks, {editor_name("AU", name) for name in extracted_aus})
     audio_checks = au_audio_gates(extracted_aus)
+    for gate in audio_checks:
+        if not temporary_probe(gate.get("command", [""]), "physmod-au-audio."):
+            raise ValueError(f"Incorrect extracted AU audio probe for {gate.get('name')}")
     check_gate_set(audio_checks, {f"au-audio-{name}" for name in extracted_aus})
     return extracted_apps, extracted_plugins, editor_checks, audio_checks
 
@@ -125,6 +135,19 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
 def successful(gate):
     return (gate.get("status") == "pass" and type(gate.get("exit_code")) is int
             and gate["exit_code"] == 0)
+
+
+def temporary_probe(path, prefix):
+    candidate = Path(path)
+    return candidate.name == "probe" and candidate.parent.name.startswith(prefix)
+
+
+def require_python_command(command, expected_args):
+    if (not isinstance(command, list) or len(command) != len(expected_args) + 1
+            or not Path(command[0]).name.startswith("python")
+            or not Path(command[0]).is_file() or not os.access(command[0], os.X_OK)
+            or command[1:] != expected_args):
+        raise ValueError("Incorrect profile schema command")
 
 
 def check_gate_set(rows, expected, *, optional=()):
@@ -196,6 +219,9 @@ def require_native_editors(gates, plugins, wind_aus):
                 or gate["bundle_manifest"] != item["bundle_manifest"]):
             raise ValueError(f"Missing native {kind} editor verification for {name}")
         if "bundle" in item:
+            prefix = "physmod-wind-clap." if kind == "CLAP" else "physmod-au-editor."
+            if not temporary_probe(gate.get("command", [""]), prefix):
+                raise ValueError(f"Incorrect {kind} editor probe for {name}")
             if kind == "CLAP":
                 mode = "--bowed" if name == "BowedString" else "--all"
                 arguments = [mode, str(NATIVE_CLAP_PROFILES[name])]
@@ -222,6 +248,8 @@ def require_runtime_probes(gates, plugins, probe):
         if "bundle" in item:
             command = result.get("command", [])
             if kind == "AU":
+                if not temporary_probe(command[0] if command else "", "physmod-au-audio."):
+                    raise ValueError(f"Incorrect AU audio probe for {key}")
                 correct_target = command[1:] == ["--component", item["bundle"]]
             else:
                 correct_target = command == [str(probe), item["bundle"]]
@@ -247,14 +275,56 @@ def validate_release_qa(receipt, receipt_path, build, editors, inventory, wind_a
         "browser-imported-editor-Cello", "browser-imported-editor-CelloPMS",
     }
     gates = check_gate_set(receipt["gates"], expected, optional=("perfetto", "design-import"))
-    if gates["profile-schema"].get("command", [])[1:] != [
-            str(root / "tools/validate_profiles.py"), str(root / "profiles")]:
-        raise ValueError("Wrong profile schema verification")
+    require_python_command(gates["profile-schema"].get("command", []), [
+        str(root / "tools/validate_profiles.py"), str(root / "profiles")])
     require_verified_plugins(gates["plugin-artifacts"], inventory)
     require_native_editors(gates, plugins, wind_aus)
     require_runtime_probes(gates, plugins, build / "physical-studio-host-probe")
     verify_instrument_gate(gates["instrument-tests"], build, root, receipt_path.parent)
     return gates
+
+
+def extracted_runtime_checks(build, evidence, extracted_apps, extracted_plugins,
+                             editor_checks, audio_checks, editors, plugins, signing):
+    """Run every extracted runtime gate before submission and after stapling."""
+    evidence.mkdir(parents=True, exist_ok=True)
+    try:
+        checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
+                                       require_library_trace=not signing)
+    finally:
+        lsregister = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+                      'LaunchServices.framework/Support/lsregister')
+        for app in extracted_apps.values():
+            subprocess.run([lsregister, '-u', str(app)], check=True)
+    checks.extend([*editor_checks, *audio_checks])
+    extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
+                       if kind == 'CLAP'}
+    clap_checks = native_clap_editor_gates(build, editors, extracted_claps=extracted_claps)
+    for gate in clap_checks:
+        if not temporary_probe(gate.get("command", [""]), "physmod-wind-clap."):
+            raise ValueError(f"Incorrect extracted CLAP editor probe for {gate.get('name')}")
+    checks.extend(clap_checks)
+    hosted_checks = hosted_plugin_gates(build, [
+        {"format": kind, "instrument": bundle.stem, "bundle": str(bundle)}
+        for (kind, _), bundle in sorted(extracted_plugins.items()) if kind in ("CLAP", "VST3")
+    ])
+    expected_probe = str(build / "physical-studio-host-probe")
+    for gate in hosted_checks:
+        command = gate.get("command", [])
+        if not command or command[0] != expected_probe:
+            raise ValueError(f"Incorrect hosted probe for {gate.get('name')}")
+    checks.extend(hosted_checks)
+    check_gate_set(checks, runtime_names(editors, plugins))
+    return checks
+
+
+def write_runtime_receipt(evidence, package, checks, provenance, notices, payload):
+    evidence.mkdir(parents=True, exist_ok=True)
+    evidence.joinpath('receipt.json').write_text(json.dumps({
+        'package_sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
+        'gates': checks, 'provenance': provenance, 'notices': notices,
+        'bundle_count': len(checks), 'payload': payload,
+    }, indent=2) + '\n')
 
 
 def build_signed_installer(args, root, scratch, version, apps, plugins, destinations):
@@ -427,6 +497,10 @@ def main():
                 file = target / 'Contents/Resources' / name
                 if file.is_symlink() or not file.is_file() or digest(file) != digest(notices / name):
                     raise ValueError(f"Missing or altered PMS notice before signing: {file}")
+            for name in ('ThirdPartyNotices.txt', 'ThirdPartyNotices.json'):
+                file = target / 'Contents/Resources' / name
+                if file.is_symlink() or not file.is_file() or not file.stat().st_size:
+                    raise ValueError(f"Missing or empty third-party notice before signing: {file}")
         subprocess.run(['xattr', '-rc', str(root)], check=True)
         if signing:
             before = payload_manifest(root, omit_finder_metadata=True)
@@ -460,36 +534,23 @@ def main():
                 plugins, destinations, wind_aus, notices, digest)
         notice_hashes = {file: digest(notices / file)
                          for file in ("PMS-NOTICE.txt", "PMS-Apache-2.0.txt")}
+        # Complete all 41 extracted checks before Apple submission. A package
+        # with a good payload but a stale or broken hosted editor must never be
+        # notarized.
+        extracted_runtime_checks(build, Path(scratch) / "pre-sign-runtime",
+                                 extracted_apps, extracted_plugins, editor_checks,
+                                 audio_checks, editors, plugins, signing)
+        if args.notarize:
+            notarize_and_staple_package(package)
+            extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
+                package, expected_payload, Path(scratch) / "expanded-final", editors,
+                plugins, destinations, wind_aus, notices, digest)
         if args.runtime_evidence:
             evidence = args.runtime_evidence
             evidence.mkdir(parents=True, exist_ok=False)
-            try:
-                checks = imported_editor_gates(build, evidence, extracted_apps=extracted_apps,
-                                              require_library_trace=not signing)
-            finally:
-                # AppKit can register a bundle even when its verifier never activates.
-                # Remove only the expanded copies, before the scratch directory is deleted.
-                lsregister = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
-                              'LaunchServices.framework/Support/lsregister')
-                for app in extracted_apps.values():
-                    subprocess.run([lsregister, '-u', str(app)], check=True)
-            checks.extend([*editor_checks, *audio_checks])
-            extracted_claps = {Path(name).stem: bundle for (kind, name), bundle in extracted_plugins.items()
-                               if kind == 'CLAP'}
-            checks.extend(native_clap_editor_gates(build, editors, extracted_claps=extracted_claps))
-            checks.extend(hosted_plugin_gates(build, [
-                {"format": kind, "instrument": bundle.stem, "bundle": str(bundle)}
-                for (kind, _), bundle in sorted(extracted_plugins.items()) if kind in ("CLAP", "VST3")
-            ]))
-            check_gate_set(checks, runtime_names(editors, plugins))
-            (evidence / 'receipt.json').write_text(json.dumps({
-                'package_sha256': digest(package), 'gates': checks,
-                'provenance': provenance, 'notices': notice_hashes, 'bundle_count': len(targets),
-                'payload': expected_payload,
-            }, indent=2) + '\n')
-            failed = [gate['name'] for gate in checks if gate['status'] != 'pass']
-            if failed:
-                raise ValueError('Extracted runtime verification failed: ' + ', '.join(failed))
+            checks = extracted_runtime_checks(build, evidence, extracted_apps, extracted_plugins,
+                                              editor_checks, audio_checks, editors, plugins, signing)
+            write_runtime_receipt(evidence, package, checks, provenance, notice_hashes, expected_payload)
         # The temporary directory shares the destination filesystem, so a hard
         # link publishes a complete file atomically without overwriting one.
         os.link(package, output)
