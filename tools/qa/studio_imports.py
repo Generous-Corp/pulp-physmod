@@ -90,6 +90,12 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
 
 
+def require_clean_source(checkout):
+    """Include untracked headers and capture scripts in the clean-checkout gate."""
+    if git(checkout, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError(f"Uncommitted source inputs in {checkout}")
+
+
 def rebuild(args, name, flags, inputs):
     # The compiled program must be reproducible from the reviewed JSX and
     # materialized projects. An interaction audit alone cannot prove that.
@@ -189,8 +195,7 @@ def capture_inputs(args):
     plates = args.pms / "docs/pms-studio/svg_plates"
     studio = Path(__file__).resolve().parents[2]
     for checkout in (studio, args.pms, args.vellum):
-        if git(checkout, "status", "--porcelain", "--untracked-files=no"):
-            raise ValueError(f"Modified tracked inputs in {checkout}")
+        require_clean_source(checkout)
     sdk = json.loads((args.sdk / "sdk-provenance.json").read_text())
     if not sdk["distribution_eligible"] or sdk["source_git_dirty"] or sdk["kind"] != "release":
         raise ValueError("A published Pulp release SDK is required")

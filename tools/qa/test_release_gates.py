@@ -45,6 +45,61 @@ class ReleaseInputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_commands([{**row, "command": row["command"] + extra}], roots)
 
+    def test_compiler_relative_sysroot_and_incomplete_include_options(self):
+        from pathlib import Path
+        from release_inputs import check_commands
+        base = ["c++", "-DPULP_PHYSMOD_VERSION=1", "-O3", "-DNDEBUG"]
+        roots = (Path("/project"), Path("/sdk"))
+        for flag in ("-I", "-isystem", "-iquote", "-idirafter"):
+            row = {"directory": "/project", "file": "main.cpp"}
+            for suffix in ([flag + "=/outside"], [flag, "=/outside"], [flag, "$SYSROOT/other"],
+                           [flag], [flag, ""], [flag, "-O3"]):
+                with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "include"):
+                    check_commands([dict(row, arguments=base + suffix)], roots)
+            for valid in ([flag + "/sdk/some path"], [flag, "relative"]):
+                self.assertEqual(check_commands([dict(row, arguments=base + valid)], roots), 1)
+
+    def test_missing_version_cannot_hide_a_foreign_compile(self):
+        from pathlib import Path
+        from release_inputs import check_commands
+        good = {"directory": "/project/build", "file": "main.cpp",
+                "command": "c++ -DPULP_PHYSMOD_VERSION=1 -O3 -DNDEBUG -I/sdk/include"}
+        roots = (Path("/project"), Path("/sdk"))
+        for row in (dict(good, file="/outside/other.cpp"), dict(good, directory="/outside"),
+                    dict(good, command="c++ -O0 -I/other"), dict(good, command=good["command"] + " -Wp,-I,/other")):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                check_commands([good, row], roots)
+
+    def test_untracked_source_is_not_part_of_the_commit(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        import studio_imports
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            studio_imports.require_clean_source(repo)
+            (repo / "new_header.hpp").write_text("// Missing from source revision")
+            with self.assertRaisesRegex(ValueError, "Uncommitted"):
+                studio_imports.require_clean_source(repo)
+
+    def test_package_eligibility_uses_cache_values_and_rejects_conflicts(self):
+        from pathlib import Path
+        import tempfile
+        from package_verified_build import check_flags, build_cache
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            file = root / "CMakeCache.txt"
+            fields = "CMAKE_BUILD_TYPE:STRING=Release\nPULP_SDK_PROVENANCE_KIND:STRING=release\n"
+            for kind in ("INTERNAL", "BOOL", "STRING"):
+                key = "PULP_SDK_DISTRIBUTION_ELIGIBLE:" + kind + "="
+                file.write_text(fields + key + "TRUE\n")
+                check_flags(build_cache(root))
+                for value in ("FALSE", "FALSE\n" + key + "TRUE", "TRUE\n" + key + "FALSE"):
+                    file.write_text(fields + key + value + "\n")
+                    with self.subTest(kind=kind, value=value), self.assertRaises(ValueError):
+                        check_flags(build_cache(root))
+
     def test_replaced_editor_or_browser_runtime_is_refused(self):
         from pathlib import Path
         import tempfile

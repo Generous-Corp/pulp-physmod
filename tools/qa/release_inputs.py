@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 import shlex
 
-from studio_imports import capture, catalog, git, sha
+from studio_imports import capture, catalog, git, require_clean_source, sha
 
 
 def check_flags(cache):
@@ -24,19 +24,31 @@ def check_commands(commands, roots):
     count = 0
     for row in commands:
         words = row.get("arguments") or shlex.split(row["command"])
+        # The top-level project defines the version for every translation
+        # unit, including the generated format adapters and Catch2 targets.
         if not any(word.startswith("-DPULP_PHYSMOD_VERSION=") for word in words):
-            continue
+            raise ValueError(f"Missing Physical Studio version for {row['file']}")
+        directory = Path(row["directory"]).resolve()
+        for path in (directory, (directory / row["file"]).resolve()):
+            if not any(path.is_relative_to(root) for root in roots):
+                raise ValueError(f"External compile input: {path}")
         count += 1
         optimization = [w for w in words if re.fullmatch(r"-O[0123sgz]|-Ofast", w)]
         if not optimization or optimization[-1] != "-O3" or "-DNDEBUG" not in words or "-UNDEBUG" in words:
             raise ValueError(f"Expected an optimized Release compile of {row['file']}")
         for i, word in enumerate(words):
-            if word.startswith(("-ivfsoverlay", "-imacros", "-include", "@")):
+            if word.startswith(("-ivfsoverlay", "-imacros", "-include", "-Wp,", "-Xpreprocessor",
+                                "-Xclang", "-iprefix", "-iwithprefix", "-iframework", "@")):
                 raise ValueError(f"Unexpected compiler override {word}")
             for flag in ("-I", "-isystem", "-iquote", "-idirafter"):
                 if not word.startswith(flag):
                     continue
-                path = (Path(row["directory"]) / (word[len(flag):] or words[i + 1])).resolve()
+                value = word[len(flag):] or (words[i + 1] if i + 1 < len(words) else "")
+                # GCC and Clang can interpret a leading '=' relative to the
+                # compiler sysroot. A path relative to the build is different.
+                if not value or value.startswith(("=", "$SYSROOT", "-", "@")):
+                    raise ValueError(f"Ambiguous include path after {flag}: {value!r}")
+                path = (directory / value).resolve()
                 if not any(path.is_relative_to(root) for root in roots):
                     raise ValueError(f"External include overlay: {path}")
                 break
@@ -81,9 +93,16 @@ def verify_editor_resources(resources, instrument, profiles):
 
 
 def build_cache(build):
-    return {line.partition(":")[0]: line.partition("=")[2]
-            for line in (build / "CMakeCache.txt").read_text().splitlines()
-            if ":" in line and "=" in line and not line.startswith(("#", "//"))}
+    cache = {}
+    for line in (build / "CMakeCache.txt").read_text().splitlines():
+        field, _, value = line.partition("=")
+        if ":" not in field or "=" not in line or line.startswith(("#", "//")):
+            continue
+        key = field.rpartition(":")[0]
+        if key in cache and cache[key] != value:
+            raise ValueError(f"Conflicting CMake cache entries for {key}")
+        cache[key] = value
+    return cache
 
 
 def authoring_identity(imports):
@@ -169,8 +188,8 @@ def verify_release_inputs(build, bundles):
     cache = build_cache(build)
     check_flags(cache)
     root = Path(__file__).resolve().parents[2]
-    if (Path(cache["CMAKE_HOME_DIRECTORY"]).resolve() != root
-            or git(root, "status", "--porcelain", "--untracked-files=no")):
+    require_clean_source(root)
+    if Path(cache["CMAKE_HOME_DIRECTORY"]).resolve() != root:
         raise ValueError("Expected the clean source checkout used for this build")
     head = git(root, "rev-parse", "HEAD")
     version = (root / "release-version.txt").read_text().strip()
@@ -190,10 +209,10 @@ def verify_release_inputs(build, bundles):
     inputs = studio / "studio-imports.json"
     imports = json.loads(inputs.read_text())
     pms = Path(cache["PHYSMOD_PMS_SOURCE"]).resolve()
+    require_clean_source(pms)
     verify_capture_identity(imports, head, sdk, pms, vellum)
     if (imports["pulp"] != provenance["source_git_sha"] or imports["cli"] != sha(sdk / "bin/pulp")
             or imports["pms"] != git(pms, "rev-parse", "HEAD")
-            or git(pms, "status", "--porcelain", "--untracked-files=no")
             or "Upstream revision: " + imports["pms"] not in (root / "notices/PMS-NOTICE.txt").read_text()):
         raise ValueError("Mismatched SDK, PMS source or notice")
     metadata = json.loads((vellum / "metadata.json").read_text())

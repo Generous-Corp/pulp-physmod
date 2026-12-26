@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from release_inputs import verify_release_inputs, verify_browser_inputs
+from release_inputs import build_cache, check_flags, verify_release_inputs, verify_browser_inputs
 from physical_studio_qa import (
     NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate,
     au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate,
@@ -248,9 +248,7 @@ def main():
     if output.exists():
         raise FileExistsError(output)
     if signing:
-        cache = (build / 'CMakeCache.txt').read_text().splitlines()
-        if 'PULP_SDK_DISTRIBUTION_ELIGIBLE:INTERNAL=TRUE' not in cache:
-            raise ValueError('Signing requires a distribution-eligible Pulp SDK build')
+        check_flags(build_cache(build))
     gates = {gate['name']: gate for gate in receipt['gates']}
     if len(gates) != len(receipt['gates']):
         raise ValueError("Ambiguous QA receipt with duplicate gates")

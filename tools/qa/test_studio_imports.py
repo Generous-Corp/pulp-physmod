@@ -200,12 +200,13 @@ class ImportIdentityTests(unittest.TestCase):
                     return "4a1c47ff7254b8b23a2199b4fa70e8cd893d29ce"
                 return ""
 
-            with patch.object(release, "check_flags"), patch.object(release, "check_commands", return_value=1), \
+            with patch.object(release, "require_clean_source") as clean, patch.object(release, "check_commands", return_value=1), \
                     patch.object(release, "git", side_effect=fake_git), patch.object(release, "catalog", return_value=[]), \
                     patch.object(release, "pinned_runtime", return_value={}), \
                     patch.object(release, "verify_runtime"):
                 result = release.verify_release_inputs(build, [])
             self.assertEqual(result["source"], "studio-head")
+            self.assertEqual([call.args[0] for call in clean.call_args_list], [root, pms.resolve()])
 
 
 class ToolPreflightTests(unittest.TestCase):
