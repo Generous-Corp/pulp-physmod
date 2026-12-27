@@ -1,3 +1,4 @@
+import { segmentPainter } from '../../ui/imported_control_paint.mjs';
 import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
@@ -28,6 +29,7 @@ const dials = [{ field: 'hardness', initial: 0.68, authored: 0.55, sourceText: '
     { field: 'material', initial: 0.3, sourceText: 'Rosewood', label: 'Material' },
     { field: 'tubeLevel', initial: 0, authored: 0.65, sourceText: '65%', label: 'Resonators' }];
 const mallets = { Yarn: 0.2, Rubber: 0.68, Wood: 0.85, Brass: 1.0 };
+const paintMallet = segmentPainter(importedDesign.root, Object.keys(mallets));
 function malletName(hardness) {
     return Object.keys(mallets).reduce((best, name) =>
         Math.abs(mallets[name] - hardness) < Math.abs(mallets[best] - hardness) ? name : best);
@@ -98,10 +100,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
     const dialMatch = /^main\/parameter-c([0-4])$/.exec(node.id);
     if (dialMatch) dial = dials[Number(dialMatch[1])];
     const mallet = buttonMallet(node);
-    if (mallet && malletName(model.parameters.hardness) !== 'Rubber') {
-        const backgroundColor = malletName(model.parameters.hardness) === mallet ? '#7fb2f066' : '#00000000';
-        next = { ...next, properties: { ...next.properties, paint: { ...next.properties.paint, backgroundColor } } };
-    }
+    if (mallet) return paintMallet(node, malletName(model.parameters.hardness) === mallet);
     if (dial) {
         const value = model.parameters[dial.field];
         const angle = -135 + 270 * value;

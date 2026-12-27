@@ -1,3 +1,4 @@
+import { segmentPainter, selectedPin } from '../../ui/imported_control_paint.mjs';
 import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount, useEffect, useMemo, useState } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
@@ -33,6 +34,7 @@ const span = geometry.bridge - geometry.nut;
 const stageMinimumY = geometry.strings[0].bridgeY - 19;
 const stageMaximumY = geometry.strings.at(-1).bridgeY + 19;
 const styles = ['Arco', 'Pizzicato', 'Tremolo', 'Harmonics'];
+const paintStyle = segmentPainter(importedDesign.root, styles);
 const styleButtons = new Map();
 const pinnedStyleButtons = new Map();
 const easyWheelParts = new Map();
@@ -157,7 +159,7 @@ const controlByNode = new Map(Object.entries(controls).map(([slot, definition]) 
     },
 ]));
 
-function updatePaint(node, model, vibration, control = null, keyboard = false, inRangeMap = false, playingStyle = null) {
+function updatePaint(node, model, vibration, control = null, keyboard = false, inRangeMap = false) {
     node = presets.paint(node, model);
     const wheel = model.mode === 'easy' &&
         (model.pins.length ? pinnedWheelParts : easyWheelParts).get(node.id);
@@ -179,15 +181,12 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
         ? proSliderParts.get(model.proGroup)?.get(node.id) : undefined;
     if (proPart) {
         const value = model[proPart.field];
-        const position = value * proPart.trackWidth;
-        if (proPart.part === 'pin' && model.pins.includes(proPart.key)) {
-            return { ...node, properties: { ...node.properties,
-                paint: { ...node.properties.paint, backgroundColor: '#e0915a77' } } };
-        }
+        if (proPart.part === 'pin') return model.pins.includes(proPart.key) ? proPart.selected : node;
         if (proPart.part === 'label') {
             return { ...node, text: proLabel(proPart.field, value) };
         }
         if (proPart.part === 'fill' || proPart.part === 'thumb') {
+            const position = value * proPart.trackWidth;
             const layout = { ...node.properties.layout };
             if (proPart.part === 'fill') layout.width = position;
             else layout.x = position - layout.width / 2;
@@ -197,20 +196,8 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
     if (model.mode === 'pro' && model.pins.length && node.text === '0 of 3 pinned') {
         return { ...node, text: model.pins.length + ' of 3 pinned' };
     }
-    const buttonStyle = (model.pins.length ? pinnedStyleButtons : styleButtons).get(node.id);
-    if (buttonStyle) {
-        playingStyle = buttonStyle;
-        if (model.playingStyle !== 'Arco') {
-            const backgroundColor = buttonStyle === model.playingStyle ? '#e0915a66' : '#00000000';
-            node = { ...node, properties: { ...node.properties,
-                paint: { ...node.properties.paint, backgroundColor } } };
-        }
-    }
-    if (playingStyle && model.playingStyle !== 'Arco' && node.kind === 'text') {
-        const color = playingStyle === model.playingStyle ? '#ffffff' : '#a1a1a6';
-        node = { ...node, properties: { ...node.properties,
-            text: { ...node.properties.text, color } } };
-    }
+    const buttonStyle = model.mode === 'easy' && (model.pins.length ? pinnedStyleButtons : styleButtons).get(node.id);
+    if (buttonStyle) return paintStyle(node, buttonStyle === model.playingStyle);
     const octaveOffset = model.keyboardBase - capturedBase;
     if (octaveOffset && inRangeMap && node.properties?.path?.stroke?.toLowerCase() === '#f5f5f7') {
         const x = octaveOffset * 840 / 87;
@@ -291,7 +278,7 @@ function updatePaint(node, model, vibration, control = null, keyboard = false, i
         const child = node.children[i];
         const omit = pinned && buttonText(child).trim() === 'Pinned Bow position to Easy';
         const next = omit ? null :
-            updatePaint(child, model, vibration, control, keyboard, inRangeMap, playingStyle);
+            updatePaint(child, model, vibration, control, keyboard, inRangeMap);
         if (!children && next !== child) children = node.children.slice(0, i);
         if (children && !omit) children.push(next);
     }
@@ -608,7 +595,7 @@ for (const [group, document] of Object.entries(proDocuments)) {
                 return { ...model, [field]: next };
             };
             actions[`beginPinnedDial:${key}`] = model => ({ ...model, dragging: key });
-            parts.set(pin.id, { field, key, part: 'pin', trackWidth: 0 });
+            parts.set(pin.id, { field, key, part: 'pin', selected: selectedPin(pin, fill) });
             proBindings[group].bindings.push({
                 resolvedNodeId: pin.id, event: 'press', action: pinAction,
             });

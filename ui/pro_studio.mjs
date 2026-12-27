@@ -1,3 +1,5 @@
+import { selectedPin } from './imported_control_paint.mjs';
+
 const addTitle = 'Add a control from Pro Studio';
 const clamp = value => Math.max(0, Math.min(1, value));
 const visible = node => node.children.filter(child => child.properties?.layout?.display !== 'none');
@@ -5,9 +7,6 @@ const labelOf = node => (node.text ?? node.children.map(labelOf).join('')).trim(
 const attributes = node => node.properties?.attributes ?? {};
 const layout = (node, delta) => ({
     ...node, properties: { ...node.properties, layout: { ...node.properties.layout, ...delta } },
-});
-const paint = (node, delta) => ({
-    ...node, properties: { ...node.properties, paint: { ...node.properties.paint, ...delta } },
 });
 
 function point(angle, radius) {
@@ -75,8 +74,9 @@ export function buildProStudio(groups, easy, pinned, actions, {
             const { x: localX = 0, width } = slider.properties.layout;
             const initial = fill.properties.layout.width / width;
             templates.set(name, { initial, label: value.text });
-            for (const [part, child] of [['value', value], ['fill', fill], ['thumb', thumb], ['pin', pin]])
+            for (const [part, child] of [['value', value], ['fill', fill], ['thumb', thumb]])
                 shapes.set(child.id, { part, name, width });
+            shapes.set(pin.id, { part: 'pin', name, selected: selectedPin(pin, fill) });
             const key = group + '|' + name;
             const drag = (model, event) => model.dragging === key && Number.isFinite(event.x)
                 ? updateValue(model, name, clamp((event.x - x - localX) / width)) : model;
@@ -165,7 +165,7 @@ export function buildProStudio(groups, easy, pinned, actions, {
             if (part) {
                 const value = readValue(model, part.name);
                 if (part.part === 'pin')
-                    return model.pins.includes(part.name) ? paint(node, { backgroundColor: '#f2b54477' }) : node;
+                    return model.pins.includes(part.name) ? part.selected : node;
                 if (value === undefined) return node;
                 if (part.part === 'value') return { ...node, text: displayValue(part.name, value) };
                 const position = value * part.width;

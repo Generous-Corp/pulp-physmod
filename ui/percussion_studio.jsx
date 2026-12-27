@@ -1,3 +1,4 @@
+import { segmentPainter } from './imported_control_paint.mjs';
 import { presetStrip } from './preset_strip.mjs';
 import { buildProStudio } from './pro_studio.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
@@ -61,6 +62,7 @@ const dials = drumOnly ? [
 ];
 const initialStick = percussion ? 'Medium' : 'Sticks';
 const sticks = drumOnly ? ['Soft', 'Medium', 'Hard'] : percussion ? ['Soft', 'Medium', 'Hard', 'Choke'] : ['Sticks', 'Brushes', 'Rods', 'Mallets'];
+const paintStick = segmentPainter(importedDesign.root, sticks);
 function stickButton(node) {
     if (node.properties.attributes?.class !== 'seg') return;
     return [...walk(node)].find(child => sticks.includes(child.text))?.text;
@@ -103,7 +105,7 @@ function releaseKey(model, source) {
     return { ...model, held };
 }
 
-function repaint(node, model, notes, wheelParts, keyboard = false, range = false, dial = null, insideStick = false) {
+function repaint(node, model, notes, wheelParts, keyboard = false, range = false, dial = null) {
     node = presets.paint(node, model);
     keyboard ||= node.id === 'main/performance-keyboard';
     range ||= node.properties?.attributes?.['aria-label'] === rangeLabel;
@@ -132,11 +134,8 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
     if (dialMatch) dial = dials[Number(dialMatch[1])];
 
     const stick = stickButton(node);
-    if (stick) {
-        const backgroundColor = stick === model.stick ? '#f08a6e66' : '#00000000';
-        next = { ...next, properties: { ...next.properties, paint: { ...next.properties.paint, backgroundColor } } };
-    }
-    if (!dial && !insideStick && node.text === initialStick) next = { ...next, text: model.stick };
+    if (stick) return paintStick(node, stick === model.stick);
+    if (!dial && node.text === initialStick) next = { ...next, text: model.stick };
     if (dial) {
         const value = model.parameters[dial.field];
         const angle = -135 + 270 * value;
@@ -185,7 +184,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
             model.base + 48 < highestNote ? 'more notes above' : 'whole range in view';
         next = { ...next, text: `C${first}–C${first + 4} · ${description} · Z X octave · A–K play` };
     }
-    return { ...next, children: next.children.map(child => repaint(child, model, notes, wheelParts, keyboard, range, dial, insideStick || Boolean(stick))) };
+    return { ...next, children: next.children.map(child => repaint(child, model, notes, wheelParts, keyboard, range, dial)) };
 }
 
 function configure(document, state) {

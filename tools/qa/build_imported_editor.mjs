@@ -198,7 +198,38 @@ function verifyEditor(runtime, overlays) {
     let rendered = JSON.parse(runtime.renderJSON());
     const nodes = node => [node, ...node.children.flatMap(nodes)];
     const coverage = {};
+    // Compare full selected and resting appearances with the imported controls.
+    // A model-only test misses a stale shadow or label left on the initial option.
+    const selectedSegment = button =>
+        button.properties?.attributes?.class === 'seg' && button.properties.paint?.boxShadow;
+    const accent = nodes(easy.root).find(selectedSegment)?.properties.paint.backgroundColor?.slice(0, 7);
+    assert.match(accent, /^#[0-9a-f]{6}$/i, 'Missing captured segment accent');
+    const verifySegments = design => {
+        const buttons = nodes(design.root).find(row => row.children.some(selectedSegment))?.children
+            .filter(child => child.name === 'button');
+        assert.ok(buttons?.length >= 2, 'Missing captured segmented control');
+        assert.equal(buttons.filter(selectedSegment).length, 1, 'Expected one captured selection');
+        const appearance = ({ backgroundColor, borderRadius, boxShadow }, color) =>
+            ({ backgroundColor, borderRadius, boxShadow, color });
+        const label = button => nodes(button).find(child => child.text?.trim());
+        const captured = button => appearance(button.properties.paint, label(button).properties.text.color);
+        const active = captured(buttons.find(selectedSegment));
+        const inactive = captured(buttons.find(button => !selectedSegment(button)));
+        const snapshot = runtime.snapshotStateJSON();
+        for (const target of buttons) {
+            act(target.id, 'press', null);
+            const tree = new Map(nodes(rendered.tree).map(node => [node.id, node]));
+            for (const button of buttons) {
+                const current = tree.get(button.id);
+                const actual = appearance(current.style, label(current).style.color);
+                assert.deepEqual(actual, button === target ? active : inactive,
+                    'Wrong segment appearance for ' + current.events.press + ' after pressing ' + target.id);
+            }
+        }
+        rendered = JSON.parse(runtime.restoreStateJSON(snapshot));
+    };
     const audit = (name, design) => {
+        if (design === easy || design === pinned) verifySegments(design);
         const bindings = nodes(rendered.tree).flatMap(node => Object.entries(node.events ?? {})
             .map(([event, action]) => ({ resolvedNodeId: node.id, event, action })));
         coverage[name] = collectBrowserInteractionCoverage(design, bindings);
@@ -237,6 +268,13 @@ function verifyEditor(runtime, overlays) {
                 rendered = JSON.parse(runtime.dispatchJSON(JSON.stringify({
                     protocol: runtime.protocol, action, payload,
                 })));
+                if (action.startsWith('named:togglePin:')) {
+                    const current = nodes(rendered.tree).find(child => child.id === nodeId);
+                    const selected = model().pins.includes(action.slice('named:togglePin:'.length));
+                    const glyph = nodes(current).find(child => child.type === 'path');
+                    assert.equal(current.style.backgroundColor, selected ? accent + '77' : '#ffffff14', action);
+                    assert.equal(glyph.fill, selected ? '#ffffff' : '#a1a1a6', action);
+                }
                 return;
             }
             pending.push(...(node.children ?? []));

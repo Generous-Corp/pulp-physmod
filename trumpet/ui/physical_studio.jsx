@@ -1,3 +1,4 @@
+import { segmentPainter } from '../../ui/imported_control_paint.mjs';
 import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount } from '@vellum/ui';
 import { importedDesign, importedBindings } from '@vellum/imported';
@@ -59,6 +60,7 @@ const stage = bounds.get(stageId);
 const tongueShapes = { Soft: 0.15, Natural: 0.5, Firm: 0.75, Hard: 1 };
 const defaultArticulation = woodwind ? 'Natural' : 'Tongued';
 const articulations = new Set(woodwind ? Object.keys(tongueShapes) : ['Legato', 'Tongued', 'Fall', 'Doit']);
+const paintArticulation = segmentPainter(root, articulations);
 const textOf = node => node.text ?? node.children.map(textOf).join('');
 const stagePoint = event => ({
     x: (event.x - stage.x) * 772 / stage.width,
@@ -229,18 +231,7 @@ function configurePerformance(document, suffix) {
         for (const phase of ['release', 'cancel'])
             register(id, phase, phase + 'Knob:' + index, model => ({ ...model, dragging: null }));
     }
-    const articulationStyles = {};
-    const inactiveArticulation = woodwind ? 'Soft' : 'Legato';
-    for (const [id, label] of articulationNodes) {
-        if (label !== defaultArticulation && label !== inactiveArticulation) continue;
-        const button = localNodes.get(id);
-        const text = button.children.flatMap(child => child.children).find(child => child.kind === 'text');
-        articulationStyles[label === defaultArticulation ? 'active' : 'inactive'] = {
-            paint: button.properties.paint,
-            color: text.properties.text.color,
-        };
-    }
-    return { bindings, pedalBounds, pedalFill, pedalThumb, wheelParts, articulationNodes, articulationStyles, rangeMap };
+    return { bindings, pedalBounds, pedalFill, pedalThumb, wheelParts, articulationNodes, rangeMap };
 }
 const easy = configurePerformance(importedDesign, '');
 const pinnedDocument = importedDesign.studioPinnedEasy;
@@ -250,11 +241,6 @@ const pro = buildProStudio(importedDesign.studioProGroups, importedDesign, pinne
 function point(angle, radius) {
     const radians = (angle - 90) * Math.PI / 180;
     return [28 + radius * Math.cos(radians), 28 + radius * Math.sin(radians)].join(' ');
-}
-function colorArticulationText(node, color) {
-    if (node.kind === 'text')
-        return { ...node, properties: { ...node.properties, text: { ...node.properties.text, color } } };
-    return { ...node, children: node.children.map(child => colorArticulationText(child, color)) };
 }
 
 function repaint(node, model, performance, selectedArticulation, knob, inRange = false, inKeyboard = false) {
@@ -274,11 +260,7 @@ function repaint(node, model, performance, selectedArticulation, knob, inRange =
         next = { ...node, properties: { ...node.properties, layout } };
     }
     const articulation = performance?.articulationNodes.get(node.id);
-    if (articulation && selectedArticulation !== defaultArticulation) {
-        const { paint, color } = performance.articulationStyles[
-            articulation === selectedArticulation ? 'active' : 'inactive'];
-        next = colorArticulationText({ ...node, properties: { ...node.properties, paint } }, color);
-    }
+    if (articulation) return paintArticulation(node, articulation === selectedArticulation);
     if (offset && inRange && nodePath?.stroke?.toLowerCase() === '#f5f5f7')
         next = { ...node, properties: { ...node.properties, paint: { ...node.properties.paint,
             transform: `matrix(1, 0, 0, 1, ${offset * 840 / 87}, 0)` } } };

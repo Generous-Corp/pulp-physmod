@@ -1,9 +1,11 @@
+import { segmentPainter, selectedPin } from '../../ui/imported_control_paint.mjs';
 import { presetStrip } from '../../ui/preset_strip.mjs';
 import { createApp, Design, mount, useEffect, useState } from '@vellum/ui';
 import { importedDesign } from '@vellum/imported';
 
 const courses = [36, 38, 41, 43, 45, 48, 50, 53, 55, 57, 60, 62];
 const materials = { Bolt: 0, Rubber: 1, Screw: 2, Felt: 1, None: 3 };
+const paintMaterial = segmentPainter(importedDesign.root, Object.keys(materials));
 const preparations = [
     { course: 1, position: 0.30, material: 'Bolt' }, { course: 3, position: 0.45, material: 'Rubber' },
     { course: 5, position: 0.28, material: 'Screw' }, { course: 6, position: 0.40, material: 'Bolt' },
@@ -189,7 +191,7 @@ for (const [group, rows] of Object.entries(sliderRows)) {
         for (const [event, action] of [['press', down], ['drag', move], ['release', 'releaseDial'], ['cancel', 'releaseDial']])
             bindings.push({ resolvedNodeId: track.id, event, action });
         pinLabels.set(field, label);
-        parts.set(pin.id, { part: 'pin', field });
+        parts.set(pin.id, { part: 'pin', field, selected: selectedPin(pin, fill) });
         const toggle = 'togglePin:' + field;
         actions[toggle] = model => ({ ...model, dial: null, pins: model.pins.includes(field)
             ? model.pins.filter(pin => pin !== field)
@@ -384,9 +386,7 @@ function repaint(node, model, note, artwork, dial = null, keyboard = false, rang
                     : field === 'velocityCurve' && value === 0.5 ? 'Even' : Math.round(value * 100) + '%';
             return { ...node, text: label };
         }
-        if (part === 'pin' && model.pins.includes(field))
-            return { ...node, properties: { ...node.properties,
-                paint: { ...node.properties.paint, backgroundColor: '#e07abf77' } } };
+        if (part === 'pin') return model.pins.includes(field) ? slider.selected : node;
         if (part === 'fill' || part === 'thumb') {
             const layout = { ...node.properties.layout };
             if (part === 'fill') layout.width = value * width;
@@ -396,11 +396,7 @@ function repaint(node, model, note, artwork, dial = null, keyboard = false, rang
     }
     if (node.properties?.tagName === 'button') {
         const material = walk(node).find(child => Object.hasOwn(materials, child.text))?.text;
-        if (material && (model.material !== 'Bolt' || model.armed)) {
-            return { ...node, properties: { ...node.properties,
-                paint: { ...node.properties.paint, backgroundColor: material === model.material
-                    ? '#e07abf66' : '#00000000' } } };
-        }
+        if (material) return paintMaterial(node, material === model.material);
     }
     const firstPrep = node.children.findIndex(child => prepId.test(child.id));
     if (firstPrep >= 0) {
