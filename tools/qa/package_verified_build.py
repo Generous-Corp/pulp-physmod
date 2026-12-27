@@ -121,12 +121,12 @@ def verify_extracted_package(package, expected, expanded, editors, plugins,
     editor_checks.extend(au_editor_gate(f'wind-au-editor-{name}', extracted_aus[name], '--wind-catalog')
                          for name in wind_aus)
     for gate in editor_checks:
-        if not temporary_probe(gate.get("command", [""]), "physmod-au-editor."):
+        if not temporary_probe(gate.get("command"), "physmod-au-editor."):
             raise ValueError(f"Incorrect extracted AU editor probe for {gate.get('name')}")
     check_gate_set(editor_checks, {editor_name("AU", name) for name in extracted_aus})
     audio_checks = au_audio_gates(extracted_aus)
     for gate in audio_checks:
-        if not temporary_probe(gate.get("command", [""]), "physmod-au-audio."):
+        if not temporary_probe(gate.get("command"), "physmod-au-audio."):
             raise ValueError(f"Incorrect extracted AU audio probe for {gate.get('name')}")
     check_gate_set(audio_checks, {f"au-audio-{name}" for name in extracted_aus})
     return extracted_apps, extracted_plugins, editor_checks, audio_checks
@@ -137,13 +137,21 @@ def successful(gate):
             and gate["exit_code"] == 0)
 
 
-def temporary_probe(path, prefix):
-    candidate = Path(path)
+def temporary_probe(command, prefix):
+    """Check the executable recorded by a probe after its temporary directory is gone."""
+    if isinstance(command, list):
+        if not command or not all(isinstance(arg, str) for arg in command):
+            return False
+        command = command[0]
+    if not isinstance(command, str) or not command:
+        return False
+    candidate = Path(command)
     return candidate.name == "probe" and candidate.parent.name.startswith(prefix)
 
 
 def require_python_command(command, expected_args):
     if (not isinstance(command, list) or len(command) != len(expected_args) + 1
+            or not isinstance(command[0], str)
             or not Path(command[0]).name.startswith("python")
             or not Path(command[0]).is_file() or not os.access(command[0], os.X_OK)
             or command[1:] != expected_args):
@@ -220,7 +228,7 @@ def require_native_editors(gates, plugins, wind_aus):
             raise ValueError(f"Missing native {kind} editor verification for {name}")
         if "bundle" in item:
             prefix = "physmod-wind-clap." if kind == "CLAP" else "physmod-au-editor."
-            if not temporary_probe(gate.get("command", [""]), prefix):
+            if not temporary_probe(gate.get("command"), prefix):
                 raise ValueError(f"Incorrect {kind} editor probe for {name}")
             if kind == "CLAP":
                 mode = "--bowed" if name == "BowedString" else "--all"
@@ -248,7 +256,7 @@ def require_runtime_probes(gates, plugins, probe):
         if "bundle" in item:
             command = result.get("command", [])
             if kind == "AU":
-                if not temporary_probe(command[0] if command else "", "physmod-au-audio."):
+                if not temporary_probe(command, "physmod-au-audio."):
                     raise ValueError(f"Incorrect AU audio probe for {key}")
                 correct_target = command[1:] == ["--component", item["bundle"]]
             else:
@@ -301,7 +309,7 @@ def extracted_runtime_checks(build, evidence, extracted_apps, extracted_plugins,
                        if kind == 'CLAP'}
     clap_checks = native_clap_editor_gates(build, editors, extracted_claps=extracted_claps)
     for gate in clap_checks:
-        if not temporary_probe(gate.get("command", [""]), "physmod-wind-clap."):
+        if not temporary_probe(gate.get("command"), "physmod-wind-clap."):
             raise ValueError(f"Incorrect extracted CLAP editor probe for {gate.get('name')}")
     checks.extend(clap_checks)
     hosted_checks = hosted_plugin_gates(build, [
@@ -318,12 +326,12 @@ def extracted_runtime_checks(build, evidence, extracted_apps, extracted_plugins,
     return checks
 
 
-def write_runtime_receipt(evidence, package, checks, provenance, notices, payload):
+def write_runtime_receipt(evidence, package, checks, provenance, notices, payload, *, bundle_count):
     evidence.mkdir(parents=True, exist_ok=True)
     evidence.joinpath('receipt.json').write_text(json.dumps({
         'package_sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
         'gates': checks, 'provenance': provenance, 'notices': notices,
-        'bundle_count': len(checks), 'payload': payload,
+        'bundle_count': bundle_count, 'payload': payload,
     }, indent=2) + '\n')
 
 
@@ -406,6 +414,12 @@ def main():
         raise ValueError('Expected a passing standalone receipt for this build directory')
     if output.exists():
         raise FileExistsError(output)
+    evidence = args.runtime_evidence
+    if evidence is not None:
+        if evidence.exists():
+            raise FileExistsError(evidence)
+        if evidence.is_relative_to(output) or output.is_relative_to(evidence):
+            raise ValueError("The installer and runtime evidence need independent paths")
     if signing:
         check_flags(build_cache(build))
     gates = {gate['name']: gate for gate in receipt['gates']}
@@ -502,6 +516,9 @@ def main():
                 if file.is_symlink() or not file.is_file() or not file.stat().st_size:
                     raise ValueError(f"Missing or empty third-party notice before signing: {file}")
         subprocess.run(['xattr', '-rc', str(root)], check=True)
+        if evidence is not None:
+            # Reserve the directory exclusively before any signing or Apple submission.
+            evidence.mkdir(parents=True, exist_ok=False)
         if signing:
             before = payload_manifest(root, omit_finder_metadata=True)
             package = build_signed_installer(args, root, Path(scratch), version, apps, plugins, destinations)
@@ -532,20 +549,20 @@ def main():
         # Complete all 41 extracted checks before Apple submission. A package
         # with a good payload but a stale or broken hosted editor must never be
         # notarized.
-        extracted_runtime_checks(build, Path(scratch) / "pre-sign-runtime",
-                                 extracted_apps, extracted_plugins, editor_checks,
-                                 audio_checks, editors, plugins, signing)
+        initial_evidence = (evidence if evidence is not None and not args.notarize
+                            else Path(scratch) / "pre-notarization-runtime")
+        checks = extracted_runtime_checks(build, initial_evidence, extracted_apps, extracted_plugins,
+                                          editor_checks, audio_checks, editors, plugins, signing)
         if args.notarize:
             notarize_and_staple_package(package)
             extracted_apps, extracted_plugins, editor_checks, audio_checks = verify_extracted_package(
                 package, expected_payload, Path(scratch) / "expanded-final", editors,
                 plugins, destinations, wind_aus, notices, digest)
-        if args.runtime_evidence:
-            evidence = args.runtime_evidence
-            evidence.mkdir(parents=True, exist_ok=False)
             checks = extracted_runtime_checks(build, evidence, extracted_apps, extracted_plugins,
                                               editor_checks, audio_checks, editors, plugins, signing)
-            write_runtime_receipt(evidence, package, checks, provenance, notice_hashes, expected_payload)
+        if evidence is not None:
+            write_runtime_receipt(evidence, package, checks, provenance, notice_hashes, expected_payload,
+                                  bundle_count=len(extracted_apps) + len(extracted_plugins))
         # The temporary directory shares the destination filesystem, so a hard
         # link publishes a complete file atomically without overwriting one.
         os.link(package, output)
