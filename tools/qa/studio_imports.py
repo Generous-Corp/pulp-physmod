@@ -105,7 +105,12 @@ def rebuild(args, name, flags, inputs):
         key: key == variant for key in ("trumpet", "trumpet_plate", "woodwind_plate",
                                         "prepared_piano", "modal", "kit", "va_drum", "percussion", "gong")
     })
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
+    # Keep the rebuild staging directory at the same depth as the verified
+    # capture's editor-import staging. Vellum source maps encode the relative
+    # path to external project files, so staging under the output parent would
+    # produce a different (yet functionally equivalent) bundle and defeat the
+    # reproducibility check.
+    with tempfile.TemporaryDirectory(dir=args.captures / name) as work:
         staging = Path(work)
         capture.materialize(options, args.captures / name / "strict", staging / f"{name}.js")
         for filename, digest in inputs.items():
