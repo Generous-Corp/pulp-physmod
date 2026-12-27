@@ -141,7 +141,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
         const value = model.parameters[dial.field];
         const angle = -135 + 270 * value;
         const end = Math.max(-134.5, angle);
-        if (node.text === dial.sourceText && value !== dial.initial)
+        if (node.text === dial.sourceText && Math.abs(value - dial.initial) > 0.002)
             next = { ...next, text: Math.round(100 * value) + '%' };
         let d;
         if (/_indicator-arc-c[0-4]$/.test(node.id))
