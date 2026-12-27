@@ -70,7 +70,7 @@ const dialPoint = (angle, radius) => {
     return `${28 + radius * Math.cos(radians)} ${28 + radius * Math.sin(radians)}`;
 };
 const rangeLabel = 'Keyboard range map: click to move the keyboard';
-const lowestNote = drumOnly ? 24 : gongOnly ? 50 : percussion ? 36 : 35, highestNote = drumOnly ? 84 : percussion ? 96 : 59;
+const lowestNote = drumOnly ? 24 : percussion ? 36 : 35, highestNote = drumOnly ? 84 : percussion ? 96 : 59;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const goTo = (model, base) => {
     base = clamp(base, 24, 60);
