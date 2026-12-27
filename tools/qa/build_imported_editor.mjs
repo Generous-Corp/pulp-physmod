@@ -194,7 +194,7 @@ const proValue = key => state => key === 'Bow|Bow position' ? state.position
     : key === 'Space|Output level' ? state.outputLevel
     : key === 'Strings|String damping' ? state.damping : state.proValues[key];
 
-function verifyEditor(runtime, overlays) {
+async function verifyEditor(runtime, overlays, timers) {
     let rendered = JSON.parse(runtime.renderJSON());
     const nodes = node => [node, ...node.children.flatMap(nodes)];
     const coverage = {};
@@ -766,6 +766,40 @@ function verifyEditor(runtime, overlays) {
         return coverage;
     }
     if (piano) {
+        const control = action => nodes(rendered.tree).find(node => node.events?.press === 'named:' + action)?.id;
+        const verifyChord = async () => {
+            const snapshot = runtime.snapshotStateJSON();
+            const settle = async () => {
+                // Vellum queues committed effects on the next microtask.
+                // Expire the strike flash without a wall-clock wait.
+                await Promise.resolve();
+                assert.ok(timers.size, 'Missing piano strike timer');
+                for (const [id, fire] of [...timers]) if (timers.delete(id)) fire();
+                rendered = JSON.parse(runtime.pumpJSON());
+            };
+            const lit = () => nodes(rendered.tree).flatMap(node => {
+                const match = /performance-keyboard:\d+_note-(\d+)(?::shape)?$/.exec(node.id);
+                return match && node.fill === accent.toUpperCase() ? [Number(match[1])] : [];
+            });
+            act(rendered.tree.id, 'keyDown', { key: 'a' });
+            act(rendered.tree.id, 'keyDown', { key: 's' });
+            assert.deepEqual(lit(), [48, 50], 'Both held QWERTY notes must stay lit');
+            await settle();
+            assert.deepEqual(lit(), [48, 50], 'A short flash cannot replace a held note');
+            const c4 = control('playKey:60');
+            act(c4, 'press', null);
+            await settle();
+            assert.deepEqual(lit(), [48, 50, 60], 'Pointer press hid a held QWERTY key');
+            act(rendered.tree.id, 'keyUp', { key: 'a' });
+            assert.deepEqual(lit(), [50, 60], 'Releasing one source cleared another');
+            act(c4, 'cancel', null);
+            act(rendered.tree.id, 'keyUp', { key: 's' });
+            assert.deepEqual(model().keyNotes, {});
+            assert.equal(model().pointerNote, null);
+            assert.deepEqual(lit(), [], 'Cancelled and released keys must return to idle');
+            rendered = JSON.parse(runtime.restoreStateJSON(snapshot));
+        };
+        await verifyChord();
         const verifyWheels = () => {
             const wheel = field => nodes(rendered.tree).find(node =>
                 node.events?.press?.includes(':wheel:' + field + ':begin') ||
@@ -802,7 +836,6 @@ function verifyEditor(runtime, overlays) {
         assert.equal(model().note, 48);
         assert.equal(model().strike, 2);
         act(rendered.tree.id, 'keyUp', { key: 'a' });
-        const control = action => nodes(rendered.tree).find(node => node.events?.press === 'named:' + action)?.id;
         const pedal = control('beginPedal');
         act(pedal, 'press', { y: 680 });
         assert.ok(model().sustain > 0.9);
@@ -915,6 +948,7 @@ function verifyEditor(runtime, overlays) {
         act('main/studio-easy', 'press', null);
         assert.equal(model().inPro, false);
         audit('Easy with pinned Hammer hardness', pinned);
+        await verifyChord();
         verifyWheels();
         const pinnedDial = 'main/parameter-Hammer-Hammer-hardness';
         act(pinnedDial, 'press', null);
@@ -1264,7 +1298,12 @@ try {
     const bundle = join(stage, basename(output));
     const build = resolve(uiPackage, 'scripts/build-project.mjs');
     execFileSync(process.execPath, [build, entry, bundle, stagedDesign], { stdio: 'inherit' });
-    const context = { setTimeout: () => 1, clearTimeout: () => {} };
+    const timers = new Map();
+    let nextTimer = 0;
+    const context = {
+        setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; },
+        clearTimeout(id) { timers.delete(id); },
+    };
     const script = await readFile(bundle, 'utf8');
     assert.ok(Buffer.byteLength(script) <= 16 * 1024 * 1024,
         'The editor bundle exceeds the Vellum native host limit of 16 MiB');
@@ -1273,7 +1312,7 @@ try {
     runtime.renderJSON();
     const snapshot = runtime.snapshotStateJSON();
     const overlays = {};
-    const coverage = verifyEditor(runtime, overlays);
+    const coverage = await verifyEditor(runtime, overlays, timers);
     await writeFile(output + '.interaction-audit.json', JSON.stringify(coverage, null, 2) + '\n');
     if (strictInteractions) {
         const incomplete = Object.entries(coverage)

@@ -309,7 +309,7 @@ function dialPoint(angle, radius) {
         .map(value => value.toFixed(1)).join(' ');
 }
 
-function repaint(node, model, note, artwork, dial = null, keyboard = false, range = false) {
+function repaint(node, model, playing, artwork, dial = null, keyboard = false, range = false) {
     node = presets.paint(node, model);
     keyboard ||= node.id === 'main/performance-keyboard';
     range ||= node.properties?.attributes?.['aria-label'] === rangeLabel;
@@ -418,18 +418,17 @@ function repaint(node, model, note, artwork, dial = null, keyboard = false, rang
                 ...result.properties.paint, transform: `matrix(1, 0, 0, 1, ${x}, ${y})`,
             } } };
         }));
-        return { ...node, children: next.map(child => repaint(child, model, note, artwork, dial, keyboard, range)) };
+        return { ...node, children: next.map(child => repaint(child, model, playing, artwork, dial, keyboard, range)) };
     }
     const course = /^main\/browser-svg-anchor-piano-stage:\d+_course-(\d+)$/.exec(node.id);
     const key = noteIdentity(node);
     if (node.kind === 'path') {
-        const activeKey = model.pointerNote ?? note;
-        const paint = course && courses[Number(course[1])] === note ? { stroke: '#FFFFFF' }
-            : key !== null && key + model.base - base === activeKey ? { fill: '#E07ABF' } : null;
+        const paint = course && courses[Number(course[1])] === playing.flash ? { stroke: '#FFFFFF' }
+            : key !== null && playing.keys.has(key + model.base - base) ? { fill: '#E07ABF' } : null;
         if (paint) return { ...node, properties: { ...node.properties, path: { ...node.properties.path, ...paint } } };
     }
     if (!node.children.length) return node;
-    return { ...node, children: node.children.map(child => repaint(child, model, note, artwork, dial, keyboard, range)) };
+    return { ...node, children: node.children.map(child => repaint(child, model, playing, artwork, dial, keyboard, range)) };
 }
 
 function withLayout(node, delta) {
@@ -511,12 +510,18 @@ function PreparedPiano({ model }) {
     const [ended, setEnded] = useState(0);
     useEffect(() => {
         if (!model.strike) return;
-        const timer = setTimeout(() => setEnded(model.strike), 220);
+        const timer = setTimeout(() => setEnded(model.strike), 350);
         return () => clearTimeout(timer);
     }, [model.strike]);
     const pinned = !model.inPro && model.pins.length > 0;
     const document = model.inPro ? proGroups[model.group] : pinned ? pinnedEasy : importedDesign;
-    const root = repaint(document.root, model, ended === model.strike ? null : model.note, preparationArtwork.get(document));
+    // A brief strike can light a key after release. Held keys stay lit
+    // independently of that flash and of other input sources.
+    const flash = ended === model.strike ? null : model.note;
+    const keys = new Set(Object.values(model.keyNotes));
+    if (model.pointerNote !== null) keys.add(model.pointerNote);
+    if (flash !== null) keys.add(flash);
+    const root = repaint(document.root, model, { keys, flash }, preparationArtwork.get(document));
     const original = generated.get(document);
     const bindings = pinned ? {
         ...original,
