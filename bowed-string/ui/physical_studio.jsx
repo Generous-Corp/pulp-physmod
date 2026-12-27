@@ -407,12 +407,11 @@ function bindKeyboard(node, bindings, inKeyboard = false) {
     if (node.name === 'button' && octaveAction) {
         bindings.push({ resolvedNodeId: node.id, event: 'press', action: octaveAction });
     }
-    // Bind the imported key group so the bevel and highlight route to the
-    // same note as the main path. Browser handlers live on that group too.
+    // The imported key group owns the note. Its bevel, highlight and printed
+    // octave route to it, just as they do in the browser.
     const keyPath = inKeyboard && node.children.find(child => keyIdentity(child) !== null);
-    const label = inKeyboard && typeof node.text === 'string' && /^C[2-6]$/.test(node.text);
-    const note = keyPath ? keyIdentity(keyPath) : label ? 12 * (Number(node.text[1]) + 1) : null;
-    if (note !== null) {
+    if (keyPath) {
+        const note = keyIdentity(keyPath);
         const input = `pointer:${note}`;
         const press = `noteOn:${note}`;
         const release = `noteOff:${note}`;

@@ -228,8 +228,30 @@ function verifyEditor(runtime, overlays) {
         }
         rendered = JSON.parse(runtime.restoreStateJSON(snapshot));
     };
+    // A bound key can still have a dead spot if its printed octave intercepts
+    // the pointer. Check both the imported and rendered text in every family.
+    const verifyKeyboardLabels = (name, design) => {
+        const keyboard = nodes(design.root).find(node => node.id === 'main/performance-keyboard');
+        assert.ok(keyboard, `${name} is missing its imported keyboard`);
+        const labels = nodes(keyboard).filter(node => node.kind === 'text' && /^C\d$/.test(node.text));
+        assert.ok(labels.length, `${name} is missing its printed octave labels`);
+        const tree = new Map(nodes(rendered.tree).map(node => [node.id, node]));
+        for (const label of labels) {
+            const id = `${name} ${label.text} (${label.id})`;
+            assert.equal(label.properties.computedStyles?.['pointer-events'], 'none',
+                `${id} needs a click-through SVG import. Reimport with an updated Vellum SDK.`);
+            const current = tree.get(label.id);
+            assert.equal(current?.style?.pointerEvents, 'none', `${id} blocks its key in the native tree`);
+            for (const event of ['press', 'release', 'cancel']) {
+                assert.ok(!current.events?.[event], `${id} must let its key handle the ${event}`);
+            }
+        }
+    };
     const audit = (name, design) => {
-        if (design === easy || design === pinned) verifySegments(design);
+        if (design === easy || design === pinned) {
+            if (strictInteractions) verifyKeyboardLabels(name, design);
+            verifySegments(design);
+        }
         const bindings = nodes(rendered.tree).flatMap(node => Object.entries(node.events ?? {})
             .map(([event, action]) => ({ resolvedNodeId: node.id, event, action })));
         coverage[name] = collectBrowserInteractionCoverage(design, bindings);
