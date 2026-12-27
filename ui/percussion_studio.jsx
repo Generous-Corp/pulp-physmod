@@ -9,6 +9,7 @@ const actions = {};
 const groups = importedDesign.studioProGroups;
 const drumOnly = Object.hasOwn(groups, 'Circuit');
 const percussion = drumOnly || Object.hasOwn(groups, 'Gong');
+const gongOnly = Object.hasOwn(groups, 'Gong') && !Object.hasOwn(groups, 'Drum');
 const presets = presetStrip(actions, drumOnly ? [
     { name: 'Short Kick', values: { tune: 0.56, decay: 0.26, tone: 0.62 } },
     { name: 'Deep Kick', values: { tune: 0.38, decay: 0.76, tone: 0.35 } },
@@ -23,7 +24,7 @@ const pinned = importedDesign.studioPinnedEasy;
 const documents = { Easy: importedDesign, Pinned: pinned, ...groups };
 
 const names = { hihat: 'Hi-hat', snare: 'Snare', tom1: 'High tom', tom2: 'Mid tom',
-    floortom: 'Floor tom', crash: 'Crash', ride: 'Ride', kick: 'Kick' };
+    floortom: 'Floor tom', crash: 'Crash', ride: 'Ride', kick: 'Kick', gong: 'Gong' };
 
 const bindingsByDocument = new Map();
 const wheelFields = { 'Pitch bend wheel': 'bend', 'Modulation wheel': 'modulation', 'Hi-hat pedal': 'pedal', 'Damping pedal': 'pedal' };
@@ -40,13 +41,18 @@ const dials = drumOnly ? [
     { field: 'decay', initial: 0.5, sourceText: '50%', label: 'Decay' },
     { field: 'tone', initial: 0.5, sourceText: '50%', label: 'Tone' },
     { field: 'level', initial: 0.8, sourceText: '80%', label: 'Level' },
-] : percussion ? [
+] : percussion ? (gongOnly ? [
+    { field: 'beater', initial: 0.5, sourceText: 'Medium', label: 'Beater' },
+    { field: 'strikePoint', initial: 0.5, sourceText: 'Middle', label: 'Strike Point' },
+    { field: 'bloom', initial: 0.58, sourceText: '58%', label: 'Bloom' },
+    { field: 'size', initial: 0.55, sourceText: '80 cm', label: 'Size' },
+] : [
     { field: 'beater', initial: 0.5, sourceText: 'Medium', label: 'Beater' },
     { field: 'strikePoint', initial: 0.5, sourceText: 'Middle', label: 'Strike Point' },
     { field: 'bloom', initial: 0.58, sourceText: '58%', label: 'Bloom' },
     { field: 'tension', initial: 0.45, sourceText: '45%', label: 'Head Tension' },
     { field: 'size', initial: 0.55, sourceText: '80 cm', label: 'Size' },
-] : [
+]) : [
     { field: 'kick', initial: 0.6, sourceText: 'Deep', label: 'Kick' },
     { field: 'snare', initial: 0.55, sourceText: 'Crisp', label: 'Snare' },
     { field: 'toms', initial: 0.5, sourceText: 'Tuned', label: 'Toms' },
@@ -64,7 +70,7 @@ const dialPoint = (angle, radius) => {
     return `${28 + radius * Math.cos(radians)} ${28 + radius * Math.sin(radians)}`;
 };
 const rangeLabel = 'Keyboard range map: click to move the keyboard';
-const lowestNote = drumOnly ? 24 : percussion ? 36 : 35, highestNote = drumOnly ? 84 : percussion ? 96 : 59;
+const lowestNote = drumOnly ? 24 : gongOnly ? 50 : percussion ? 36 : 35, highestNote = drumOnly ? 84 : percussion ? 96 : 59;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const goTo = (model, base) => {
     base = clamp(base, 24, 60);
@@ -84,7 +90,7 @@ const gm = { 35:'kick', 36:'kick', 37:'snare', 38:'snare', 40:'snare', 41:'floor
 function playKey(model, source, note) {
     if (model.held[source] !== undefined) return model;
     if (percussion) return strikePercussion({ ...model, held: { ...model.held, [source]: note } },
-        drumOnly || note < 50 ? 'drum' : 'gong', drumOnly || note < 50 ? 0 : 0.4, note);
+        drumOnly || (!gongOnly && note < 50) ? 'drum' : 'gong', drumOnly || (!gongOnly && note < 50) ? 0 : 0.4, note);
     const pads = importedDesign.kitGeometry.pads;
     const pad = gm[note] ?? pads[note % pads.length].id;
     const radius = note === 53 ? 0.1 : note === 46 ? 0.9 : 0.3;
@@ -150,7 +156,7 @@ function repaint(node, model, notes, wheelParts, keyboard = false, range = false
         const active = (model.contact || notes.size) && model.strike?.pad === pad[1];
         return { ...node, compositing: { ...node.compositing, opacity: active ? 0.28 : 0 } };
     }
-    if ((node.text?.startsWith('Low keys play') || (drumOnly && node.text?.startsWith('Play the keyboard'))) && model.strike) {
+    if ((node.text?.startsWith('Low keys play') || ((drumOnly || gongOnly) && node.text?.startsWith('Play the keyboard'))) && model.strike) {
         const { pad, zone, radius } = model.strike;
         const text = pad === 'drum' ? 'Analog drum · ' + zone + ' hit' :
             'Gong · struck at r ' + radius.toFixed(2) + (zone === 'edge' ? ' (bright, shimmering)' : ' (deep)');

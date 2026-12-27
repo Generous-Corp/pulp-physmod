@@ -216,6 +216,14 @@ PERCUSSION_OVERLAYS = dict.fromkeys(PERCUSSION_PLANS, "Easy")
 PERCUSSION_OVERLAYS.update({name.lower(): "Pro " + name for name in ("Gong", "Drum", "Beater", "Space")})
 PERCUSSION_OVERLAYS["pinned"] = "Easy with pinned Shimmer"
 
+# Gong ships as a single-instrument editor. Keep the historical combined
+# percussion plans for compatibility, but make the product capture explicit.
+GONG_PLANS = {name: steps for name, steps in PERCUSSION_PLANS.items()
+              if not name.startswith("drum") and name != "drum"}
+GONG_OVERLAYS = dict.fromkeys(GONG_PLANS, "Easy")
+GONG_OVERLAYS.update({name.lower(): "Pro " + name for name in ("Gong", "Beater", "Space")})
+GONG_OVERLAYS["pinned"] = "Easy with pinned Shimmer"
+
 
 VA_DRUM_PLANS = {
     "easy": [text("VaDrum")],
@@ -286,6 +294,83 @@ def stage_va_drum(html):
         raise ValueError("Could not identify the original performance wheels and pedal")
     replace_once(performance[0], performance[1])
 
+    return html
+
+
+def stage_gong(html):
+    """Derive the shipped Gong editor from the authored combined percussion scene.
+
+    The source design is intentionally retained as a combined percussion prototype.
+    Product capture must materialize a single Gong surface so its artwork, hit
+    targets, keyboard routing, and controls agree with the instrument name.
+    """
+    def replace_once(old, new, description):
+        nonlocal html
+        if html.count(old) != 1:
+            raise ValueError(f"Expected one Gong source target for {description}")
+        html = html.replace(old, new, 1)
+
+    replace_once('<!-- GONG FRAME + DRUM (static art) -->',
+                 '<!-- GONG FRAME (static art) -->', 'static-art heading')
+    replace_once('<clipPath id="headclip"><ellipse cx="640" cy="244" rx="112" ry="34"></ellipse></clipPath>',
+                 '', 'drum clip')
+
+    # Keep the wooden frame and animated Gong-independent bow marker while
+    # removing the entire red drum shell, head, lugs, and static drum glow.
+    drum_start = '            <g filter="url(#drop)">\n              <line x1="560" y1="330"'
+    drum_finish = '                        <g transform="rotate(-24 210 352)"'
+    start = html.find(drum_start)
+    finish = html.find(drum_finish, start)
+    if start < 0 or finish < 0:
+        raise ValueError('Could not isolate combined percussion drum artwork')
+    html = html[:start] + html[finish:]
+
+    # The moving Gong layer is retained. Mark it as its own stable art node and
+    # leave the live ripple layer below it for the native importer.
+    replace_once('<svg class="lay" viewBox="0 0 772 400" aria-hidden="true" style="pointer-events:none;will-change:transform;',
+                 '<svg data-vellum-static-art="" data-vellum-id="gong-art" class="lay" viewBox="0 0 772 400" aria-hidden="true" style="pointer-events:none;will-change:transform;',
+                 'gong artwork identity')
+
+    replace_once('<g clip-path="url(#headclip)">\n              <sc-for list="{{v.drip}}" as="r" hint-placeholder-count="2"><ellipse cx="{{r.x}}" cy="{{r.y}}" rx="{{r.r}}" ry="{{r.ry}}" fill="none" stroke="{{p.tint}}" stroke-width="2.5" opacity="{{r.o}}"></ellipse></sc-for>\n              <ellipse cx="640" cy="244" rx="112" ry="34" fill="{{p.tint}}" opacity="{{v.headGlow}}"></ellipse>\n            </g>',
+                 '', 'drum live overlay')
+
+    replace_once("if (K === 'perc') { const dg = Math.hypot(p.x - 300, p.y - 215); if (dg < 150) this.strikeGong(p.x, p.y, dg / 150); else if (Math.pow((p.x - 640) / 114, 2) + Math.pow((p.y - 244) / 36, 2) < 1 || (p.x > 528 && p.x < 752 && p.y > 244 && p.y < 350)) this.strikeDrum(p.x, p.y); }",
+                 "if (K === 'perc') { const dg = Math.hypot(p.x - 300, p.y - 215); if (dg < 150) this.strikeGong(p.x, p.y, dg / 150); }",
+                 'Gong pointer routing')
+    replace_once("if (K === 'perc') { if (m < 50) this.strikeDrum(640, 244, hz(m + 12)); else this.strikeGong(300, 215, 0.4, hz(m) / hz(50)); }",
+                 "if (K === 'perc') this.strikeGong(300, 215, 0.4, hz(m) / hz(50));",
+                 'Gong keyboard routing')
+    drum_method = "  strikeDrum(x, y, f) { const e = clamp(Math.hypot((x - 640) / 112, (y - 244) / 34), 0, 1); this.play(this.drum(f || 62, e), 0.9); this.hit({ k: 'drum', i: 0, a: 1, tau: 400, x, y: Math.min(y, 268) }); this.say('Analog drum · ' + (e > 0.6 ? 'edge hit' : 'centre hit')); }\n"
+    replace_once(drum_method, '', 'drum synthesis method')
+
+    # Render only Gong motion. Do not leave a hidden drum state or stale drip
+    # collection in the imported source because those become observable binding
+    # candidates during strict materialization.
+    replace_once("v.gongGlow = f1(Math.min(0.22, this.amp('gong', 0, now) * 0.22)); v.headGlow = f1(Math.min(0.3, this.amp('drum', 0, now) * 0.3));",
+                 "v.gongGlow = f1(Math.min(0.22, this.amp('gong', 0, now) * 0.22));",
+                 'Gong glow')
+    drip = "      v.drip = []; S.hits.filter((q) => q.k === 'drum').slice(-2).forEach((q) => { const t = now - q.t0; [0, 90].forEach((d) => { const tt = t - d; if (tt > 0) v.drip.push({ x: f1(q.x), y: f1(q.y), r: f1(tt * 0.34), ry: f1(tt * 0.105), o: f1(Math.max(0, Math.exp(-tt / 350))) }); }); });\n"
+    replace_once(drip, '', 'drum ripple state')
+
+    # Keep the same control surface shape while removing the Drum group and
+    # drum-specific wording. This is the source of truth for Easy/Pro labels.
+    profile_start = html.find("  perc: { viz: 'perc'")
+    profile_end = html.find("\n};", profile_start)
+    if profile_start < 0 or profile_end < 0:
+        raise ValueError('Could not locate combined percussion profile')
+    profile = """  perc: { viz: 'perc', name: 'Gong', family: 'Percussion', tint: '#F08A6E', preset: 'Wind Gong · Hall', hint: 'Tap anywhere on the gong, centre or edge.', idle: 'Play the keyboard to strike the Gong', range: [50, 96],
+    controls: [{ l: 'Beater', t: 'Medium', v: 0.5 }, { l: 'Bloom', t: '58%', v: 0.58 }, { l: 'Damping', t: '10%', v: 0.1 }, { l: 'Size', t: '80 cm', v: 0.55 }, { l: 'Room', t: 'Hall', v: 0.6 }], articLabel: 'Hit', artic: ['Soft', 'Medium', 'Hard', 'Choke'], ai: 1,
+    pro: [{ n: 'Gong', p: [['Plate thickness', 0.5, '2 mm'], ['Bloom time', 0.6, '1.4 s'], ['Shimmer', 0.55, '55%'], ['Hammered', 0.7, '70%']] },
+      { n: 'Beater', p: [['Beater mass', 0.5, '220 g'], ['Felt hardness', 0.4, '40%'], ['Rebound', 0.3, '30%']] },
+      { n: 'Space', p: [['Room', 0.4, 'Hall'], ['Distance', 0.5, '4 m'], ['Stereo width', 0.7, '70%'], ['Tail', 0.65, '3.2 s']] }] }"""
+    html = html[:profile_start] + profile + html[profile_end:]
+    controls_start = html.find('Object.assign(PROFILES.perc, {')
+    controls_end = html.find('\nObject.assign(PROFILES.kit', controls_start)
+    if controls_start < 0 or controls_end < 0:
+        raise ValueError('Could not locate percussion control override')
+    controls = """Object.assign(PROFILES.perc, { controls: [{ l: 'Beater', t: 'Medium', v: 0.5 }, { l: 'Strike Point', t: 'Middle', v: 0.5 }, { l: 'Bloom', t: '58%', v: 0.58 }, { l: 'Size', t: '80 cm', v: 0.55 }],
+  pedal: { role: 'damp', label: 'Damping', tag: 'CC4', cc: [4, 11], v: 0 }, mod: 0, modLabel: 'Mod', modKnob: null });"""
+    html = html[:controls_start] + controls + html[controls_end:]
     return html
 
 
@@ -983,13 +1068,13 @@ def select_source_profile(args):
         "reed": ("trumpet", "trumpet_plate", "woodwind_plate"),
         "piano": ("prepared_piano",),
         "modal": ("modal",),
-        "perc": ("percussion", "va_drum"),
+        "perc": ("percussion", "gong", "va_drum"),
         "kit": ("kit",),
     }
     requested = next((flag for flags in wrapper_profiles.values() for flag in flags
                       if getattr(args, flag)), None)
     if not source.profiles:
-        if requested in {"prepared_piano", "modal", "percussion", "va_drum", "kit"}:
+        if requested in {"prepared_piano", "modal", "percussion", "gong", "va_drum", "kit"}:
             raise ValueError(f"Expected an Instrument wrapper for --{requested.replace('_', '-')}")
         return None
 
@@ -1017,6 +1102,7 @@ def main():
                          help="capture the authored PreparedPiano.dc.html wrapper")
     variant.add_argument("--modal", action="store_true", help="capture the authored Modal.dc.html wrapper")
     variant.add_argument("--percussion", action="store_true")
+    variant.add_argument("--gong", action="store_true", help="capture the Gong-only variant of Percussion.dc.html")
     variant.add_argument("--va-drum", action="store_true", help="capture the drum-only variant of Percussion.dc.html")
     variant.add_argument("--kit", action="store_true", help="capture the authored KitPMS.dc.html wrapper")
     parser.add_argument("--pulp", type=Path, help="Pulp executable for strict Vellum project imports")
@@ -1052,6 +1138,8 @@ def materialize(args, capture_root, bundle):
         variant, groups = "--kit", ("pro", "pro-snare", "pro-toms", "pro-cymbals")
     elif args.va_drum:
         variant, groups = "--va-drum", ("circuit",)
+    elif args.gong:
+        variant, groups = "--gong", ("gong", "beater", "space")
     elif args.percussion:
         variant, groups = "--percussion", ("gong", "drum", "beater", "space")
     else:
@@ -1119,6 +1207,9 @@ def capture(args, output, overlays):
             html = html.replace(old, new, 1)
     elif args.va_drum:
         html = stage_va_drum(html)
+    elif args.gong:
+        html = stage_gong(html)
+        html = html.replace('data-vellum-id="cello-', 'data-vellum-id="percussion-')
     elif args.percussion:
         html = html.replace('data-vellum-id="cello-', 'data-vellum-id="percussion-')
         # The original drum overlay references a clip defined on another SVG.
@@ -1166,6 +1257,8 @@ def capture(args, output, overlays):
         overlay_states.update(circuit="Pro Circuit", pinned="Easy with pinned Pulse Width")
     elif args.percussion:
         plans, overlay_states = PERCUSSION_PLANS, PERCUSSION_OVERLAYS
+    elif args.gong:
+        plans, overlay_states = GONG_PLANS, GONG_OVERLAYS
     elif args.kit:
         plans, overlay_states = KIT_PLANS, KIT_OVERLAY_STATES
     for name, steps in plans.items():

@@ -14,17 +14,18 @@ const piano = arguments_.at(0) === '--prepared-piano';
 const modal = arguments_.at(0) === '--modal';
 const kit = arguments_.at(0) === '--kit';
 const percussion = arguments_.at(0) === '--percussion';
+const gong = arguments_.at(0) === '--gong';
 const vaDrum = arguments_.at(0) === '--va-drum';
-if (trumpet || piano || modal || kit || percussion || vaDrum) arguments_.shift();
+if (trumpet || piano || modal || kit || percussion || gong || vaDrum) arguments_.shift();
 const [vellum, easyProject, proProject, outputPath, ...extraProProjects] = arguments_;
-const validCounts = vaDrum ? [5] : percussion || kit ? [8] : trumpet ? [8] : modal ? [8] : [4, 7, 8];
+const validCounts = vaDrum ? [5] : gong ? [7] : percussion || kit ? [8] : trumpet ? [8] : modal ? [8] : [4, 7, 8];
 if (!validCounts.includes(arguments_.length)) {
-    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion|--va-drum] VELLUM_CHECKOUT_OR_INSTALLED_SDK_ROOT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
+    console.error('Usage: node build_imported_editor.mjs [--trumpet|--prepared-piano|--modal|--kit|--percussion|--gong|--va-drum] VELLUM_CHECKOUT_OR_INSTALLED_SDK_ROOT EASY_PROJECT FIRST_PRO_PROJECT OUTPUT.js [SECOND_PRO_PROJECT THIRD_PRO_PROJECT PRO_SPACE_PROJECT [PINNED_EASY_PROJECT]] [--strict-interactions]');
     process.exit(2);
 }
 
 const output = resolve(outputPath);
-const entry = fileURLToPath(new URL(percussion || vaDrum ? '../../gong/ui/physical_studio.jsx' : kit ? '../../pulp-kit/ui/physical_studio.jsx' : trumpet ? '../../trumpet/ui/physical_studio.jsx'
+const entry = fileURLToPath(new URL(percussion || gong || vaDrum ? '../../gong/ui/physical_studio.jsx' : kit ? '../../pulp-kit/ui/physical_studio.jsx' : trumpet ? '../../trumpet/ui/physical_studio.jsx'
     : piano ? '../../prepared-piano/ui/physical_studio.jsx'
         : modal ? '../../modal-instrument/ui/physical_studio.jsx'
             : '../../bowed-string/ui/physical_studio.jsx', import.meta.url));
@@ -90,7 +91,7 @@ if (trumpet && !woodwind && easy.trumpetGeometry) {
     }[instrument] ?? 3;
     assert.equal(valves.length, expected, `${instrument} needs ${expected} valve or rotor targets`);
 }
-const groups = vaDrum ? ['Circuit'] : percussion ? ['Gong', 'Drum', 'Beater', 'Space'] : kit ? ['Kick', 'Snare', 'Toms', 'Cymbals'] : trumpet
+const groups = vaDrum ? ['Circuit'] : gong ? ['Gong', 'Beater', 'Space'] : percussion ? ['Gong', 'Drum', 'Beater', 'Space'] : kit ? ['Kick', 'Snare', 'Toms', 'Cymbals'] : trumpet
     ? woodwind ? ['Breath', 'Resonance', 'Performance', 'Space'] : ['Breath', 'Tube', 'Mute', 'Space']
     : piano ? ['Hammer', 'Preparations', 'Strings', 'Space']
         : modal ? ['Mallet', 'Bars', 'Resonators', 'Space'] : ['Bow', 'Strings', 'Body', 'Space'];
@@ -100,7 +101,7 @@ const proDocs = Object.fromEntries(await Promise.all(
 ));
 const pinnedProject = extraProProjects[groups.length - 1];
 const pinned = pinnedProject ? await document(pinnedProject) : null;
-const bowed = !trumpet && !piano && !modal && !kit && !percussion && !vaDrum;
+const bowed = !trumpet && !piano && !modal && !kit && !percussion && !gong && !vaDrum;
 if (bowed) {
     easy.instrumentHeader = bowedHeader(easy);
     for (const design of [...Object.values(proDocs), ...(pinned ? [pinned] : [])]) {
@@ -252,9 +253,9 @@ function verifyEditor(runtime, overlays) {
     assert.equal(back.length, 1);
     const [field, first, second] = trumpet ? ['Room', 0.65, 0.08]
         : piano ? ['hammer', 0.82, 0.21] : modal ? ['malletMass', 0.76, 0.24]
-        : vaDrum ? ['decay', 0.26, 0.76] : kit ? ['kick', 0.75, 0.38] : percussion ? ['bloom', 0.82, 0.22] : ['wood', 0.72, 0.22];
+        : vaDrum ? ['decay', 0.26, 0.76] : kit ? ['kick', 0.75, 0.38] : (percussion || gong) ? ['bloom', 0.82, 0.22] : ['wood', 0.72, 0.22];
     const readPreset = () => (trumpet ? model().proValues
-        : modal || kit || percussion || vaDrum ? model().parameters : model())[field];
+        : modal || kit || percussion || gong || vaDrum ? model().parameters : model())[field];
     const original = model();
     const originalLabel = JSON.stringify(targets[0]);
     act(targets[1].id, 'press', null);
@@ -364,6 +365,83 @@ function verifyEditor(runtime, overlays) {
             assert.equal(model().parameters[field], before + 0.1);
         }
         for (const stick of ['Soft','Medium','Hard','Choke']) {
+            act(control('stick:' + stick), 'press', {});
+            assert.equal(model().stick, stick);
+        }
+        act('main/studio-pro', 'press', {});
+        for (const [group, design] of Object.entries(proDocs)) {
+            act(control('showProGroup:' + group), 'press', {});
+            audit('Pro ' + group, design);
+            const sliders = nodes(rendered.tree).filter(n => n.events?.press?.startsWith('named:sliderBegin:'));
+            assert.equal(sliders.length, group === 'Beater' ? 3 : 4);
+            for (const slider of sliders) {
+                const name = slider.events.press.split('|').at(-1);
+                act(slider.id, 'press', { x: 0 });
+                assert.equal(model().proValues[name], 0);
+                act(slider.id, 'drag', { x: 1280 });
+                act(slider.id, 'release', {});
+                assert.equal(model().proValues[name], 1);
+            }
+        }
+        act(control('showProGroup:Gong'), 'press', {});
+        act(control('togglePin:Shimmer'), 'press', {});
+        act('main/studio-easy', 'press', {});
+        audit('Easy with pinned Shimmer', pinned);
+        const id = control('pinBegin:Shimmer');
+        act(id, 'press', {});
+        act(id, 'drag', { deltaY: 50 });
+        act(id, 'release', {});
+        assert.equal(model().proValues.Shimmer, 0.75);
+        return coverage;
+    }
+    if (gong) {
+        const target = 'main/browser-svg-anchor-percussion-stage:hit-region';
+        const control = action => {
+            const node = nodes(rendered.tree).find(node => node.events?.press === 'named:' + action);
+            assert.ok(node, 'Missing ' + action);
+            return node.id;
+        };
+        const hit = (x, y, zone) => {
+            const serial = model().strike?.serial ?? 0;
+            act(target, 'press', { x, y });
+            assert.equal(model().strike.serial, serial + 1);
+            assert.equal(model().strike.pad, 'gong');
+            assert.equal(model().strike.zone, zone);
+            act(target, 'drag', { x: x + 5, y });
+            act(target, 'release', {});
+            assert.equal(model().contact, null);
+            assert.equal(model().strike.serial, serial + 1);
+        };
+        hit(537, 310, 'centre');
+        hit(687, 310, 'edge');
+        const serial = model().strike.serial;
+        for (const [x, y] of [[945, 345], [1060, 345], [770, 160]]) {
+            act(target, 'press', { x, y });
+            act(target, 'release', {});
+            assert.equal(model().strike.serial, serial);
+        }
+        for (const note of [49, 50, 60]) {
+            const id = control('play:pointer:' + note);
+            act(id, 'press', {});
+            assert.equal(model().strike.pad, 'gong');
+            assert.equal(model().strike.note, note);
+            act(id, 'release', {});
+        }
+        act(rendered.tree.id, 'keyDown', { key: 'a' });
+        assert.equal(model().strike.pad, 'gong');
+        assert.equal(model().strike.note, 60);
+        act(rendered.tree.id, 'keyUp', { key: 'a' });
+        for (const field of ['beater', 'strikePoint', 'bloom', 'size']) {
+            const id = control('dialPress:' + field);
+            const before = model().parameters[field];
+            act(id, 'press', {});
+            act(id, 'drag', { deltaY: -20 });
+            act(id, 'release', {});
+            assert.equal(model().parameters[field], before + 0.1);
+        }
+        assert.equal(nodes(rendered.tree).some(node => node.events?.press === 'named:showProGroup:Drum'), false,
+            'Gong-only editor must not expose a Drum group');
+        for (const stick of ['Soft', 'Medium', 'Hard', 'Choke']) {
             act(control('stick:' + stick), 'press', {});
             assert.equal(model().stick, stick);
         }
@@ -1134,7 +1212,7 @@ try {
         await writeFile(output + '.binding-overlays.json', JSON.stringify(overlays, null, 2) + '\n');
     }
     let seed = snapshot;
-    if (piano || (!percussion && !kit && !trumpet && !modal && !vaDrum)) {
+    if (piano || (!percussion && !gong && !kit && !trumpet && !modal && !vaDrum)) {
         const { protocol, state } = JSON.parse(snapshot);
         seed = JSON.stringify({
             protocol,

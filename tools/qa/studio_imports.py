@@ -28,7 +28,7 @@ def catalog(plates):
         yield variant(name, capture.TRUMPET_PLANS, "--trumpet-plate", plates / f"{plate}.svg")
     for plate in capture.WOODWIND_PLATES:
         yield variant(plate, capture.WOODWIND_PLANS, "--woodwind-plate", plates / f"{plate}.svg")
-    yield variant("gong", capture.PERCUSSION_PLANS, "--percussion", source="Percussion")
+    yield variant("gong", capture.GONG_PLANS, "--gong", source="Percussion")
     yield variant("va-drum", capture.VA_DRUM_PLANS, "--va-drum", source="Percussion")
     yield variant("prepared-piano", capture.PIANO_PLANS, "--prepared-piano", source="PreparedPiano")
     yield variant("kit", capture.KIT_PLANS, "--kit", source="KitPMS")
@@ -75,7 +75,8 @@ def verify_states(root, entry, plans):
 def verify_bundle(root, name, entry, plans):
     audit = json.loads((root / f"{name}.js.interaction-audit.json").read_text())
     overlays = json.loads((root / f"{name}.js.binding-overlays.json").read_text())
-    if (len(audit) != (3 if name == "va-drum" else 6) or audit.keys() != overlays.keys()
+    expected_states = 3 if name == "va-drum" else 5 if name == "gong" else 6
+    if (len(audit) != expected_states or audit.keys() != overlays.keys()
             or any(row["status"] != "bound" or row["missing"] or row["required"] < 1
                    for row in audit.values())):
         raise ValueError(f"{name}: incomplete runtime gesture coverage")
@@ -102,7 +103,7 @@ def rebuild(args, name, flags, inputs):
     variant = flags[0].lstrip("-").replace("-", "_") if flags else ""
     options = argparse.Namespace(vellum_checkout=args.vellum, **{
         key: key == variant for key in ("trumpet", "trumpet_plate", "woodwind_plate",
-                                        "prepared_piano", "modal", "kit", "va_drum", "percussion")
+                                        "prepared_piano", "modal", "kit", "va_drum", "percussion", "gong")
     })
     with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
         staging = Path(work)
