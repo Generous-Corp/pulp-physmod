@@ -111,22 +111,24 @@ def rebuild(args, name, flags, inputs):
     # the profile would produce a different (yet functionally equivalent)
     # bundle and defeat the reproducibility check.
     profile_dir = args.captures / name
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{name}-rebuild-", suffix=".js", dir=profile_dir)
-    os.close(fd)
-    Path(temporary_name).unlink()
-    temporary = Path(temporary_name)
+    backup_dir = Path(tempfile.mkdtemp(prefix=f".{name}-rebuild-backup-", dir=profile_dir))
+    for existing in profile_dir.glob(f"{name}.js*"):
+        existing.rename(backup_dir / existing.name)
+    temporary = profile_dir / f"{name}.js"
     try:
         capture.materialize(options, profile_dir / "strict", temporary)
         for filename, digest in inputs.items():
-            suffix = filename[len(name):]
-            source = temporary.with_name(temporary.name.removesuffix(".js") + suffix)
+            source = profile_dir / filename
             if sha(source) != digest:
                 raise ValueError(f"{name}: strict rebuild differs for {filename}")
             source.rename(args.output / filename)
     finally:
-        for generated in profile_dir.glob(temporary.name.removesuffix(".js") + "*"):
+        for generated in profile_dir.glob(f"{name}.js*"):
             if generated.is_file() or generated.is_symlink():
                 generated.unlink()
+        for backup in backup_dir.iterdir():
+            backup.rename(profile_dir / backup.name)
+        backup_dir.rmdir()
 
 
 def authoring_tools(vellum):
