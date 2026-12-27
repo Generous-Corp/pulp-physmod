@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 from ctest_evidence import verify_instrument_gate
 from release_inputs import build_cache, check_flags, verify_release_inputs, verify_browser_inputs
+from release_sidecars import verify_signing_sidecars
 from physical_studio_qa import (
     INSTRUMENTS, NATIVE_CLAP_PROFILES, PERCUSSION_AU_EDITOR_MODES, artifact_gate,
     au_audio_gates, au_editor_gate, bow_control_evidence, bowed_au_editor_gate,
@@ -402,6 +403,8 @@ def main():
     parser.add_argument('--sign-installer')
     parser.add_argument('--notarize', action='store_true')
     parser.add_argument('--runtime-evidence', type=lambda value: Path(value).resolve())
+    for name in ('live', 'forge', 'reaper'):
+        parser.add_argument(f'--{name}-receipt', type=Path, help='Required for Developer ID signing')
     args = parser.parse_args()
     build, receipt_path, output = args.build, args.receipt, args.output
     signing = bool(args.sign_app and args.sign_installer)
@@ -409,7 +412,8 @@ def main():
         parser.error('Signing and notarization require both signing identities')
     if signing and args.runtime_evidence is None:
         parser.error('Signing requires --runtime-evidence for the extracted installer checks')
-    receipt = json.loads(receipt_path.read_text())
+    qa_bytes = receipt_path.read_bytes()
+    receipt = json.loads(qa_bytes)
     if receipt.get('status') != 'pass' or Path(receipt['build']) != build:
         raise ValueError('Expected a passing standalone receipt for this build directory')
     if output.exists():
@@ -420,6 +424,11 @@ def main():
             raise FileExistsError(evidence)
         if evidence.is_relative_to(output) or output.is_relative_to(evidence):
             raise ValueError("The installer and runtime evidence need independent paths")
+    sidecars = (args.live_receipt, args.forge_receipt, args.reaper_receipt)
+    if signing and not all(sidecars):
+        raise ValueError("Signing requires --live-receipt, --forge-receipt and --reaper-receipt")
+    if not signing and any(sidecars):
+        raise ValueError("Live and host receipts are for Developer ID signing only")
     if signing:
         check_flags(build_cache(build))
     gates = {gate['name']: gate for gate in receipt['gates']}
@@ -516,6 +525,12 @@ def main():
                 if file.is_symlink() or not file.is_file() or not file.stat().st_size:
                     raise ValueError(f"Missing or empty third-party notice before signing: {file}")
         subprocess.run(['xattr', '-rc', str(root)], check=True)
+        if signing:
+            provenance["signing_evidence"] = verify_signing_sidecars(
+                *sidecars, qa_sha256=hashlib.sha256(qa_bytes).hexdigest(),
+                gates=gates, provenance=provenance, version=version)
+            if receipt_path.read_bytes() != qa_bytes:
+                raise ValueError("Full QA receipt changed before signing")
         if evidence is not None:
             # Reserve the directory exclusively before any signing or Apple submission.
             evidence.mkdir(parents=True, exist_ok=False)

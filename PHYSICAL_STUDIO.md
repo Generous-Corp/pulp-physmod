@@ -328,7 +328,8 @@ The standalone receipt includes hashes of resting, vibrating and released
 frames for the four solo strings and their four sections. The native verifier
 compares the string span within those frames. Packaging rechecks the hashes
 and requires the instrument picker resources. Signed releases require the full
-QA receipt with passing instrument tests and the woodwind suite.
+QA receipt with passing instrument tests and the woodwind suite. Developer ID
+signing also requires the live, Forge and REAPER evidence from that candidate.
 
 Build a QA package after the standalone suite passes.
 
@@ -344,11 +345,34 @@ Before exposing the installer, the packager opens the extracted BowedString
 AU through its Cocoa editor factory and checks that a Bow Pressure drag changes
 the AU parameter. This runs against the extracted component without installing it.
 
-Pass `--runtime-evidence "$evidence"` when signing, or add it to an unsigned
-build to run each extracted app's
-`--verify-imported-ui` from `/` before the package is exposed at its output
-path. The evidence directory retains the package digest, verifier logs, and
-native frames. Unsigned builds must show package-local Vellum libraries in
+Keep each external report with its original files. The live directory contains
+the four trace folders, including the raw Metal clocks. In the Forge
+qualification directory keep `consumer.json`, the focused, legacy, full and
+targeted CTest XML files, and `build/hosted.json` with `build/assertions.xml`.
+The host uses the qualified Forge build with Pulp 1.310.0. Its receipt records
+the Studio producer SDK separately. In the REAPER replay directory keep
+`reaper-viewport.json`, the approved unobstructed desktop as `reference.png`,
+the gesture script in `vm-private/paired.py` and the complete `guest/pair` tree.
+Keep the raw evidence private. A rehearsal or an earlier candidate cannot
+authorize signing.
+
+After the release checks and `pulp ship doctor` pass, supply the three reports
+and a fresh runtime evidence directory when signing.
+
+```sh
+tools/package.sh --verified-build "$build" --receipt "$receipt" --out "$package" \
+  --runtime-evidence "$evidence" --live-receipt "$trace_output/receipt.json" \
+  --forge-receipt "$forge_qualification/build/hosted.json" \
+  --reaper-receipt "$reaper_replay/reaper-viewport.json" \
+  --sign-app "$app_identity" --sign-installer "$installer_identity" --notarize
+```
+
+The packager rechecks these files before signing. The runtime receipt records
+the hashes of the full QA report and each external report. It also retains
+the package digest, verifier logs and native frames. Every extracted app runs
+`--verify-imported-ui` from `/` before submission and again after stapling.
+For an unsigned QA package, `--runtime-evidence` is optional. Unsigned builds
+must show package-local Vellum libraries in
 the dyld trace. Hardened signed apps may suppress that trace, in which case
 the receipt records an empty library list alongside the native test result.
 The CLAP host can render directly from the expanded package's
@@ -417,8 +441,10 @@ samples describe the control state. Display timing needs the live check.
 python3 tools/qa/verify_bow_trace.py "$app" "$qa_receipt" "$trace_processor_shell" "$vellum" "$trace_output"
 ```
 
-On a dedicated unlocked display, add `--live-bow` to the same command. This
-opens one silent window after the offscreen checks. Leave it fully visible.
+For signing, add both `--live-bow --live-drag` to the command in a fresh
+directory on a dedicated unlocked display. Keep each silent window fully
+visible during its capture. The live pressure sweep must match all 96 steps
+of the offscreen sweep.
 The live gate checks the editor layer’s Metal presentation times, Perfetto
 intervals, continuous visibility and the first non-silent software audio block.
 An occluded run or a virtual GPU that supplies callbacks without timestamps

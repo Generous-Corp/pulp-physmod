@@ -284,7 +284,9 @@ def verify_release_inputs(build, bundles):
             if file.is_symlink() or not file.is_file() or not file.stat().st_size:
                 raise ValueError(f"Missing or empty third-party attribution: {file}")
         verify_editor_resources(resources, bundle.stem, profiles)
-    return {"source": head, "sdk": imports["pulp"], "sdk_version": provenance["sdk_version"],
+    return {"source": head, "tree": git(root, "rev-parse", "HEAD^{tree}"),
+            "sdk": imports["pulp"], "sdk_version": provenance["sdk_version"],
+            "sdk_provenance_sha256": sha(sdk / "sdk-provenance.json"),
             "pms": imports["pms"], "vellum": imports["vellum"], "editors_sha256": sha(inputs),
             "runtime_sha256": expected_runtime,
             "compile_commands": count, "compile_commands_sha256": sha(build / "compile_commands.json")}

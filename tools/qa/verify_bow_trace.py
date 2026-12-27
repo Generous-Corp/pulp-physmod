@@ -230,23 +230,29 @@ def replay(app, receipt, processor, output, held, *, live=False):
     # Never accept a nonzero exit, even if the recorded timing looks valid.
     if not (live and native.returncode == 1 and trace.is_file() and (output / "drawables.csv").is_file()):
         native.check_returncode()
-    data = json.loads(trace.read_text())
+    csv_path = output / "perfetto.csv"
+    with csv_path.open("wb") as stream, (output / "perfetto.log").open("wb") as log:
+        # Recent Perfetto releases otherwise choose Markdown for agent shells.
+        subprocess.run([processor, "query", "--format", "csv", trace, SQL], stdout=stream, stderr=log, check=True, timeout=45)
+    result = inspect_capture(output, held, live=live)
+    native.check_returncode()
+    return result
+
+
+def inspect_capture(output, held, *, live=False):
+    """Recheck the recorded native files and Perfetto export without opening a window."""
+    data = json.loads((output / "drag.json").read_text())
     runs = [e["args"] for e in data if e["name"] in ("drag", "sustainedBow")]
     if not live and (len(runs) != 1 or runs[0]["live"] is not False or runs[0]["presentations"] != 0):
         raise ValueError("Expected an off-screen trace")
     if not held:
         check_pressure(output / "pressure.csv")
-    csv_path = output / "perfetto.csv"
-    with csv_path.open("wb") as stream, (output / "perfetto.log").open("wb") as log:
-        # Recent Perfetto releases otherwise choose Markdown for agent shells.
-        subprocess.run([processor, "query", "--format", "csv", trace, SQL], stdout=stream, stderr=log, check=True, timeout=45)
-    with csv_path.open() as stream:
+    with (output / "perfetto.csv").open() as stream:
         if live:
             with (output / "drawables.csv").open() as clocks:
                 results = measure_presentations(data, csv.DictReader(clocks), csv.DictReader(stream), held=held)
         else:
             results = measure(csv.DictReader(stream), held)
-    native.check_returncode()
     if held and not live:
         frames = [sha(output / f"hold-{i}.png") for i in range(12)]
         if (len(set(frames)) < 6 or not any(d != sha(output / "before-bow.png") for d in frames)
@@ -313,6 +319,7 @@ def main():
     if missing:
         print("\n".join(missing), file=sys.stderr)
         return 3
+    result["status"] = "pass"
     (args.output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps({k: result[k]["timing"] for k in ("bow", "knob", "live_bow", "live_drag") if k in result}, indent=2))
 

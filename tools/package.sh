@@ -10,7 +10,8 @@
 #   PULP_REPO=/path/to/pulp tools/package.sh --verified-build /path/to/build \
 #       --receipt /path/to/qa.json --out /path/to/PulpPhysmod.pkg \
 #       [--runtime-evidence /path/to/evidence] \
-#       [--sign-app HASH --sign-installer HASH] [--notarize]
+#       [--sign-app HASH --sign-installer HASH --live-receipt /path/to/receipt.json \
+#        --forge-receipt /path/to/hosted.json --reaper-receipt /path/to/reaper-viewport.json] [--notarize]
 #
 # The build is always routed through the Pulp governed-build wrapper. This keeps
 # a release build from claiming every core on a shared host. Signing/notarization
@@ -21,11 +22,15 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$HERE/release-version.txt")"
 SDK=""; SIGN_APP=""; SIGN_INST=""; NOTARIZE=0
 VERIFIED_BUILD=""; RECEIPT=""; PACKAGE_OUT=""; RUNTIME_EVIDENCE=""
+LIVE_RECEIPT=""; FORGE_RECEIPT=""; REAPER_RECEIPT=""
 while [[ $# -gt 0 ]]; do case "$1" in
   --verified-build) VERIFIED_BUILD="$2"; shift 2;;
   --receipt) RECEIPT="$2"; shift 2;;
   --out) PACKAGE_OUT="$2"; shift 2;;
   --runtime-evidence) RUNTIME_EVIDENCE="$2"; shift 2;;
+  --live-receipt) LIVE_RECEIPT="$2"; shift 2;;
+  --forge-receipt) FORGE_RECEIPT="$2"; shift 2;;
+  --reaper-receipt) REAPER_RECEIPT="$2"; shift 2;;
   --sdk) SDK="$2"; shift 2;;
   --sign-app) SIGN_APP="$2"; shift 2;;
   --sign-installer) SIGN_INST="$2"; shift 2;;
@@ -37,6 +42,9 @@ if [[ -n "$VERIFIED_BUILD" ]]; then
   }
   args=("$VERIFIED_BUILD" "$RECEIPT" "$PACKAGE_OUT")
   [[ -z "$RUNTIME_EVIDENCE" ]] || args+=(--runtime-evidence "$RUNTIME_EVIDENCE")
+  [[ -z "$LIVE_RECEIPT" ]] || args+=(--live-receipt "$LIVE_RECEIPT")
+  [[ -z "$FORGE_RECEIPT" ]] || args+=(--forge-receipt "$FORGE_RECEIPT")
+  [[ -z "$REAPER_RECEIPT" ]] || args+=(--reaper-receipt "$REAPER_RECEIPT")
   [[ -z "$SIGN_APP" ]] || args+=(--sign-app "$SIGN_APP")
   [[ -z "$SIGN_INST" ]] || args+=(--sign-installer "$SIGN_INST")
   [[ "$NOTARIZE" == 0 ]] || args+=(--notarize)
@@ -48,6 +56,9 @@ if [[ -n "$SIGN_APP" || -n "$SIGN_INST" || "$NOTARIZE" != 0 ]]; then
   exit 2
 fi
 [[ -z "$RUNTIME_EVIDENCE" ]] || { echo "--runtime-evidence requires --verified-build" >&2; exit 2; }
+[[ -z "$LIVE_RECEIPT$FORGE_RECEIPT$REAPER_RECEIPT" ]] || {
+  echo "Live and host receipts require --verified-build" >&2; exit 2;
+}
 [[ -n "$SDK" ]] || { echo "need --sdk /path/to/pulp-sdk (cmake --install a Pulp build)"; exit 2; }
 PULP_REPO="${PULP_REPO:-}"
 [[ -n "$PULP_REPO" && -x "$PULP_REPO/tools/ci/governed-build.sh" ]] || {
