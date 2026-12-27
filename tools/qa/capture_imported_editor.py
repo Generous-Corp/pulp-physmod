@@ -330,6 +330,8 @@ def stage_gong(html):
     replace_once('<svg class="lay" viewBox="0 0 772 400" aria-hidden="true" style="pointer-events:none;will-change:transform;',
                  '<svg data-vellum-static-art="" data-vellum-id="gong-art" class="lay" viewBox="0 0 772 400" aria-hidden="true" style="pointer-events:none;will-change:transform;',
                  'gong artwork identity')
+    replace_once('opacity="{{v.gongGlow}}"', 'id="gong-glow" opacity="{{v.gongGlow}}"',
+                 'live Gong strike highlight')
 
     replace_once('<g clip-path="url(#headclip)">\n              <sc-for list="{{v.drip}}" as="r" hint-placeholder-count="2"><ellipse cx="{{r.x}}" cy="{{r.y}}" rx="{{r.r}}" ry="{{r.ry}}" fill="none" stroke="{{p.tint}}" stroke-width="2.5" opacity="{{r.o}}"></ellipse></sc-for>\n              <ellipse cx="640" cy="244" rx="112" ry="34" fill="{{p.tint}}" opacity="{{v.headGlow}}"></ellipse>\n            </g>',
                  '', 'drum live overlay')
@@ -358,7 +360,7 @@ def stage_gong(html):
     profile_end = html.find("\n};", profile_start)
     if profile_start < 0 or profile_end < 0:
         raise ValueError('Could not locate combined percussion profile')
-    profile = """  perc: { viz: 'perc', name: 'Gong', family: 'Percussion', tint: '#F08A6E', preset: 'Wind Gong · Hall', hint: 'Tap anywhere on the gong, centre or edge.', idle: 'Play the keyboard to strike the Gong', range: [50, 96],
+    profile = """  perc: { viz: 'perc', name: 'Gong', family: 'Percussion', tint: '#F08A6E', preset: 'Wind Gong · Hall', hint: 'Tap anywhere on the gong, centre or edge.', idle: 'Play the keyboard to strike the Gong', range: [36, 96],
     controls: [{ l: 'Beater', t: 'Medium', v: 0.5 }, { l: 'Bloom', t: '58%', v: 0.58 }, { l: 'Damping', t: '10%', v: 0.1 }, { l: 'Size', t: '80 cm', v: 0.55 }, { l: 'Room', t: 'Hall', v: 0.6 }], articLabel: 'Hit', artic: ['Soft', 'Medium', 'Hard', 'Choke'], ai: 1,
     pro: [{ n: 'Gong', p: [['Plate thickness', 0.5, '2 mm'], ['Bloom time', 0.6, '1.4 s'], ['Shimmer', 0.55, '55%'], ['Hammered', 0.7, '70%']] },
       { n: 'Beater', p: [['Beater mass', 0.5, '220 g'], ['Felt hardness', 0.4, '40%'], ['Rebound', 0.3, '30%']] },

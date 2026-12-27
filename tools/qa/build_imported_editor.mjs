@@ -401,15 +401,24 @@ function verifyEditor(runtime, overlays) {
             assert.ok(node, 'Missing ' + action);
             return node.id;
         };
+        const glow = () => nodes(rendered.tree).find(node => node.id.endsWith('_gong-glow'))?.style.opacity;
+        const pressActions = prefix => nodes(rendered.tree).map(node => node.events?.press)
+            .filter(action => action?.startsWith('named:' + prefix))
+            .map(action => action.slice('named:'.length + prefix.length));
+        const dials = ['beater', 'strikePoint', 'bloom', 'size'];
+        assert.deepEqual(pressActions('dialPress:'), dials);
         const hit = (x, y, zone) => {
+            assert.equal(glow(), 0, 'Missing or stuck Gong highlight');
             const serial = model().strike?.serial ?? 0;
             act(target, 'press', { x, y });
             assert.equal(model().strike.serial, serial + 1);
             assert.equal(model().strike.pad, 'gong');
             assert.equal(model().strike.zone, zone);
+            assert.ok(glow() > 0, 'A Gong strike must light the plate');
             act(target, 'drag', { x: x + 5, y });
             act(target, 'release', {});
             assert.equal(model().contact, null);
+            assert.equal(glow(), 0, 'Gong highlight must clear on release');
             assert.equal(model().strike.serial, serial + 1);
         };
         hit(537, 310, 'centre');
@@ -431,7 +440,7 @@ function verifyEditor(runtime, overlays) {
         assert.equal(model().strike.pad, 'gong');
         assert.equal(model().strike.note, 60);
         act(rendered.tree.id, 'keyUp', { key: 'a' });
-        for (const field of ['beater', 'strikePoint', 'bloom', 'size']) {
+        for (const field of dials) {
             const id = control('dialPress:' + field);
             const before = model().parameters[field];
             act(id, 'press', {});
@@ -439,8 +448,6 @@ function verifyEditor(runtime, overlays) {
             act(id, 'release', {});
             assert.equal(model().parameters[field], before + 0.1);
         }
-        assert.equal(nodes(rendered.tree).some(node => node.events?.press === 'named:showProGroup:Drum'), false,
-            'Gong-only editor must not expose a Drum group');
         for (const stick of ['Soft', 'Medium', 'Hard', 'Choke']) {
             act(control('stick:' + stick), 'press', {});
             assert.equal(model().stick, stick);
@@ -449,6 +456,8 @@ function verifyEditor(runtime, overlays) {
         for (const [group, design] of Object.entries(proDocs)) {
             act(control('showProGroup:' + group), 'press', {});
             audit('Pro ' + group, design);
+            assert.deepEqual(pressActions('showProGroup:'), groups);
+            assert.equal(glow(), 0, 'Missing Gong highlight in Pro ' + group);
             const sliders = nodes(rendered.tree).filter(n => n.events?.press?.startsWith('named:sliderBegin:'));
             assert.equal(sliders.length, group === 'Beater' ? 3 : 4);
             for (const slider of sliders) {
@@ -464,6 +473,8 @@ function verifyEditor(runtime, overlays) {
         act(control('togglePin:Shimmer'), 'press', {});
         act('main/studio-easy', 'press', {});
         audit('Easy with pinned Shimmer', pinned);
+        assert.deepEqual(pressActions('dialPress:'), dials);
+        assert.equal(glow(), 0, 'Missing Gong highlight in pinned view');
         const id = control('pinBegin:Shimmer');
         act(id, 'press', {});
         act(id, 'drag', { deltaY: 50 });

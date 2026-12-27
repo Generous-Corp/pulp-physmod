@@ -178,7 +178,7 @@ public:
         transfer_rate_ = std::clamp(transfer_rate, 0.25, 4.0);
     }
 
-    // Called by the combined percussion processor on the audio thread.
+    // Called by the Gong processor on the audio thread.
     // A damper contact shortens existing rings as well as future strikes.
     void damp_ringing_plate(double decay_scale) {
         for (auto& voice : voices_)

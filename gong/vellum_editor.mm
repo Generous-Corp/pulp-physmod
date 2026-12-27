@@ -1,8 +1,6 @@
 #import <Cocoa/Cocoa.h>
 
 #include "gong_instrument.hpp"
-#include "../va-drum/va_drum.hpp"
-#include "../pulp-kit/voices/snare_voice.hpp"
 #include <pulp/runtime/spsc_queue.hpp>
 #include <pulp/format/contract_editor_session.hpp>
 #include <pulp/format/standalone.hpp>
@@ -30,14 +28,11 @@ namespace {
 using namespace pulp;
 
 
-// The authored Percussion instrument splits its keyboard at MIDI 50.
-// The editor keyboard is split in both formats, while DAW MIDI retains the
-// released Gong AU's full-range note mapping.
-class Percussion : public examples::GongInstrument {
+// Every keyboard source addresses the same pitched plate. A direct strike
+// uses the plate's authored root without transposing played MIDI notes.
+class GongProcessor : public examples::GongInstrument {
 public:
-    Percussion() {
-        drum_.set_state_store(&drum_params);
-        drum_.define_parameters(drum_params);
+    GongProcessor() {
 #ifdef PHYSMOD_HOSTED_VELLUM
         wet.store(0.f);
 #endif
@@ -45,40 +40,31 @@ public:
     format::ViewSize view_size() const override { return {1280,800,1280,800,1280,800}; }
     void prepare(const format::PrepareContext& ctx) override {
         GongInstrument::prepare(ctx);
-        drum_.prepare(ctx);
-        wire_.prepare(ctx.sample_rate);
-        wire_.set_balance(1);
-        wire_.reset();
         bounce_delay_ = std::max(1, int(.036 * ctx.sample_rate));
         for (auto& bounce : bounces_) bounce.remaining = -1;
-        for (auto* events : {&gong_events_, &drum_events_}) {
-            events->reserve(512);
-            events->set_realtime_capacity_limit(true);
-        }
+        gong_events_.reserve(512);
+        gong_events_.set_realtime_capacity_limit(true);
         for (auto& channel : scratch_) channel.resize(ctx.max_buffer_size);
         room_.prepare(ctx.sample_rate, ctx.max_buffer_size);
         room_.set_mode(signal::ClassicReverbT<>::Mode::room);
         room_.snap_parameters();
         last_damping_ = 0;
     }
-    struct Hit { bool drum; uint8_t note, velocity; };
+    struct Hit { uint8_t note, velocity; };
     runtime::SpscQueue<Hit,64> hits;
-    state::StateStore drum_params;
     std::atomic<float> wet{.4f}, width{.7f};
     std::atomic<float> damping{0}, tail{.65f};
-    std::atomic<float> hammered{.7f}, bloom_time{.6f}, snare{0}, rebound{.3f};
+    std::atomic<float> hammered{.7f}, bloom_time{.6f}, rebound{.3f};
     void process(audio::BufferView<float>& output, const audio::BufferView<const float>& input,
                  midi::MidiBuffer& events, midi::MidiBuffer& out, const format::ProcessContext& ctx) override {
         gong_events_.clear();
-        drum_events_.clear();
         if (ctx.should_reset_dsp_state()) {
-            wire_.reset();
             for (auto& bounce : bounces_) bounce.remaining = -1;
         }
         const auto emit = [&](Hit h, int offset) {
-            auto e = midi::MidiEvent::note_on(0, h.drum ? h.note : std::max(0, int(h.note)-17), h.velocity);
+            auto e = midi::MidiEvent::note_on(0, h.note, h.velocity);
             e.sample_offset = offset;
-            (h.drum ? drum_events_ : gong_events_).add(e);
+            gong_events_.add(e);
         };
         const float bounce_gain = .42f * rebound.load();
         const auto route = [&](Hit h, int offset) {
@@ -87,7 +73,7 @@ public:
             if (!velocity) return;
             for (auto& bounce : bounces_) {
                 if (bounce.remaining >= 0) continue;
-                bounce = {{h.drum, h.note, velocity}, offset + bounce_delay_};
+                bounce = {{h.note, velocity}, offset + bounce_delay_};
                 break;
             }
         };
@@ -98,7 +84,7 @@ public:
 #ifdef PHYSMOD_HOSTED_VELLUM
             gong_events_.add(e);
 #else
-            if (e.is_note_on() && e.velocity()) route({e.note()<50,e.note(),e.velocity()}, e.sample_offset);
+            if (e.is_note_on() && e.velocity()) route({e.note(), e.velocity()}, e.sample_offset);
 #endif
         }
         for (auto& bounce : bounces_) {
@@ -109,7 +95,6 @@ public:
             } else bounce.remaining -= ctx.num_samples;
         }
         gong_events_.sort();
-        drum_events_.sort();
         set_plate_response(hammered.load() - .7f, std::exp2(2.0 * (.6f - bloom_time.load())));
         const float damp = damping.load();
         if (damp > 0 && damp != last_damping_) damp_ringing_plate(1.0 / (1 + 39 * damp));
@@ -123,17 +108,6 @@ public:
         auto left = output.channel(0), right = output.channel(1);
         const auto n = std::min(left.size(), scratch_[0].size());
         float* channels[] = {scratch_[0].data(),scratch_[1].data()};
-        audio::BufferView<float> drums(channels, 2, n);
-        drum_.process(drums, input, drum_events_, out, ctx);
-        size_t next = 0;
-        const float wires = snare.load();
-        for (size_t i=0; i<n; ++i) {
-            while (next < drum_events_.size() && drum_events_[next].sample_offset <= int(i))
-                wire_.trigger(drum_events_[next++].velocity() / 127.0);
-            const float noise = wires * wire_.process();
-            left[i] += channels[0][i] + noise;
-            right[i] += channels[1][i] + noise;
-        }
         room_.process_block(left.data(),right.data(),channels[0],channels[1],int(n));
         const float amount = wet.load(), spread = width.load();
         for (size_t i=0; i<n; ++i) {
@@ -152,17 +126,15 @@ private:
     struct Bounce { Hit hit{}; int remaining = -1; };
     std::array<Bounce, 32> bounces_{};
     int bounce_delay_ = 0;
-    examples::SnareVoice wire_;
     float last_damping_ = 0;
-    examples::VaDrum drum_;
-    midi::MidiBuffer drum_events_, gong_events_;
+    midi::MidiBuffer gong_events_;
     std::array<std::vector<float>,2> scratch_;
     signal::ClassicReverbT<> room_;
 };
 
 class GongEditor final : public examples::FixedDesignEditor {
 public:
-    GongEditor(Percussion& processor, format::ParamPort& params)
+    GongEditor(GongProcessor& processor, format::ParamPort& params)
         : processor_(processor), params_(params) {}
     ~GongEditor() override { detach(); }
 
@@ -280,7 +252,6 @@ private:
         set(kGongTune, 1.05f - valueOf(@"size") + .5f * std::log2(thickness));
         processor_.hammered.store(proValue(@"Hammered",.7f));
         processor_.bloom_time.store(proValue(@"Bloom time",.6f));
-        processor_.snare.store(proValue(@"Snare",0));
         processor_.rebound.store(proValue(@"Rebound",.3f));
 
         NSString* stick = model[@"stick"];
@@ -290,34 +261,29 @@ private:
         const float hardness = valueOf(@"beater") + ([stick isEqual:@"Soft"] ? -.25f :
             [stick isEqual:@"Hard"] ? .25f : 0.f) + proValue(@"Felt hardness",.4f) - .4f;
         set(kGongHardness, hardness);
-        auto& drum = processor_.drum_params;
-        drum.set_normalized(kVaDrumTune, std::clamp(valueOf(@"tension") + proValue(@"Head tension",.45f) - .45f, 0.f, 1.f));
-        drum.set_normalized(kVaDrumDecay, proValue(@"Shell depth",.5f));
-        drum.set_normalized(kVaDrumAttackGate, proValue(@"Pitch drop",.6f));
-        drum.set_normalized(kVaDrumPulseWidth, std::clamp(.2f * (1-hardness),0.f,1.f));
         id value = model[@"strike"];
         if ([value isKindOfClass:NSDictionary.class])
             last_radius_ = [value[@"radius"] floatValue];
         const float radius = std::clamp(last_radius_ + valueOf(@"strikePoint") - .5f,0.f,1.f);
         set(kGongTone, .2f + .6f * radius + proValue(@"Shimmer",.55f) - .55f);
-        drum.set_normalized(kVaDrumTone, .25f + .7f * radius);
         if (![value isKindOfClass:NSDictionary.class]) return;
         NSDictionary* strike = value;
         NSNumber* serial = strike[@"serial"];
 
         if (![serial isKindOfClass:NSNumber.class] || serial.unsignedLongLongValue <= serial_) return;
-        const bool is_drum = [strike[@"pad"] isEqual:@"drum"];
+        if (![strike[@"pad"] isEqual:@"gong"]) return;
         const int note = [strike[@"note"] isKindOfClass:NSNumber.class] ?
-            [strike[@"note"] intValue] : (is_drum ? 29 : 50);
+            [strike[@"note"] intValue] : GongInstrument::kRootNote;
+        if (note < 0 || note > 127) return;
         const int velocity = int(70 + 50 * proValue(@"Beater mass",.5f));
-        if (processor_.hits.try_push({is_drum, uint8_t(note), uint8_t(velocity)})) {
+        if (processor_.hits.try_push({uint8_t(note), uint8_t(velocity)})) {
             last_note_ = note;
             serial_ = serial.unsignedLongLongValue;
         }
     }
 
     float last_radius_ = .4f;
-    Percussion& processor_;
+    GongProcessor& processor_;
     format::ParamPort& params_;
 #ifdef PHYSMOD_HOSTED_VELLUM
     std::array<float, examples::kGongBloom + 1> previous_editor_values_{};
@@ -335,11 +301,11 @@ public:
     std::unique_ptr<format::Editor> create(format::Processor& processor, format::EditorContext& context,
                                          format::EditorRole role) override {
         if (!supports(role)) return nullptr;
-        return std::make_unique<GongEditor>(static_cast<Percussion&>(processor), context.params());
+        return std::make_unique<GongEditor>(static_cast<GongProcessor&>(processor), context.params());
     }
 };
 
-class VellumGong final : public Percussion {
+class VellumGong final : public GongProcessor {
 public:
     format::EditorFactory* editor_factory() override { return pulp::examples::gong_editor_factory(); }
 };
@@ -361,7 +327,7 @@ void verify_gong(const std::filesystem::path& evidence) {
     auto* container = [[NSView alloc] initWithFrame:frame];
     window.contentView = container;
     if (!session || !session->attach({format::NativeParentKind::cocoa_view, (__bridge void*)container}))
-        throw std::runtime_error("Could not mount the packaged Gong and Drum editor");
+        throw std::runtime_error("Could not mount the packaged Gong editor");
     auto& editor = static_cast<GongEditor&>(*session->editor());
     std::string error;
     const auto capture = [&] {
@@ -379,7 +345,7 @@ void verify_gong(const std::filesystem::path& evidence) {
     const auto write_frame = [](const std::filesystem::path& file, const auto& png) {
         std::ofstream image(file, std::ios::binary);
         image.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-        if (!image) throw std::runtime_error("Could not write Gong and Drum evidence frame");
+        if (!image) throw std::runtime_error("Could not write Gong evidence frame");
     };
     std::array<float, 512> left{}, right{};
     float* channels[] = {left.data(), right.data()};
@@ -391,6 +357,22 @@ void verify_gong(const std::filesystem::path& evidence) {
     if (!evidence.empty()) write_frame(evidence / "easy.png", idle);
     physmod::qa::verify_preset_strip(pointer, [&] { return params.get_normalized(examples::kGongBloom); },
                                       0.82f, 0.22f);
+    // An on-screen note and a hardware MIDI note must excite the same plate
+    // at the same pitch. Compare the full stereo attack, including low keys.
+    const auto verify_note = [&](int note) {
+        if (processor.active_voice_count() != 1)
+            throw std::runtime_error("Expected one ringing plate for MIDI " + std::to_string(note));
+        const auto expected_left = left, expected_right = right;
+        processor.prepare(prepare);
+        midi::MidiBuffer input, midi_out;
+        // The default Beater mass is 0.5 (velocity 95).
+        input.add(midi::MidiEvent::note_on(0, note, 95));
+        input.add(midi::MidiEvent::note_off(0, note));
+        processor.process(output, {}, input, midi_out, context);
+        if (processor.active_voice_count() != 1 || left != expected_left || right != expected_right)
+            throw std::runtime_error("Gong editor and MIDI disagree on note " + std::to_string(note));
+        processor.prepare(prepare);
+    };
     const auto click = [&](float x, float y, int expected) {
         const auto serial = editor.strike_serial();
         const auto before = capture();
@@ -422,12 +404,12 @@ void verify_gong(const std::filesystem::path& evidence) {
             peak = std::max(peak, std::abs(v));
         }
         if (peak < .001f) throw std::runtime_error("Silent hit");
-        std::cout << expected << " peak " << peak << '\n';
-        processor.prepare(prepare);
+        verify_note(expected);
+        std::cout << "MIDI " << expected << " matched editor attack, peak " << peak << '\n';
     };
 
-    click(537,310,50);
-    click(687,310,50);
+    click(537,310,GongProcessor::kRootNote);
+    click(687,310,GongProcessor::kRootNote);
     const auto stage_serial = editor.strike_serial();
     for (const float x : {945.0f, 1060.0f}) {
         pointer(Phase::down, x, 345);
@@ -447,14 +429,48 @@ void verify_gong(const std::filesystem::path& evidence) {
     const auto down = capture();
     [editor.view() keyUp:key(NSEventTypeKeyUp)];
     if (editor.strike_serial() != serial + 1 || editor.last_note() != 60 || down == capture())
-        throw std::runtime_error("Percussion QWERTY failed");
+        throw std::runtime_error("Gong QWERTY failed");
     midi::MidiBuffer keys, key_out;
     processor.process(output, {}, keys, key_out, context);
-    if (processor.active_voice_count() != 1) throw std::runtime_error("QWERTY did not sound one gong");
+    verify_note(60);
     const auto tap = [&](float x, float y) {
         pointer(Phase::down,x,y);
         pointer(Phase::up,x,y);
     };
+    // The single plate exposes four Easy dials before the first pin.
+    struct Dial { const char* name; int x; state::ParamID id; float delta; };
+    constexpr Dial dials[] = {
+        {"Beater", 89, examples::kGongHardness, .2f},
+        {"Strike Point", 189, examples::kGongTone, .12f},
+        {"Bloom", 289, examples::kGongBloom, .2f},
+        {"Size", 389, examples::kGongTune, -.2f}
+    };
+    for (const auto& dial : dials) {
+        const float initial = params.get_normalized(dial.id);
+        const auto before = capture();
+        const auto drag = [&](float y) {
+            pointer(Phase::down, dial.x, 577);
+            pointer(Phase::move, dial.x, y);
+            pointer(Phase::up, dial.x, y);
+        };
+        drag(537);
+        if (capture() == before || std::abs(params.get_normalized(dial.id) - initial - dial.delta) > .002f)
+            throw std::runtime_error(std::string("Gong dial failed: ") + dial.name);
+        drag(617);
+        if (std::abs(params.get_normalized(dial.id) - initial) > .002f)
+            throw std::runtime_error(std::string("Gong dial did not return: ") + dial.name);
+    }
+    const auto articulation = [&](int x, float hardness, float damping) {
+        const auto before = capture();
+        tap(x, 596);
+        if (capture() == before || std::abs(params.get_normalized(examples::kGongHardness) - hardness) > .002f
+            || std::abs(processor.damping.load() - damping) > .002f)
+            throw std::runtime_error("Gong articulation did not update the plate");
+    };
+    articulation(644, .25f, 0.f);  // Soft
+    articulation(983, .75f, 0.f);  // Hard
+    articulation(1153, .5f, 1.f);  // Choke
+    articulation(814, .5f, 0.f);   // Medium
     tap(1215,26);
     if (!evidence.empty()) write_frame(evidence / "pro.png", capture());
     tap(604,672);
@@ -462,17 +478,16 @@ void verify_gong(const std::filesystem::path& evidence) {
     if (!evidence.empty()) write_frame(evidence / "pinned.png", capture());
     const float tone_before = params.get_value(examples::kGongTone);
     const auto before = capture();
-    pointer(Phase::down,589,577);
-    pointer(Phase::move,589,537);
-    pointer(Phase::up,589,537);
+    pointer(Phase::down,489,577);
+    pointer(Phase::move,489,537);
+    pointer(Phase::up,489,537);
     if (capture() == before || params.get_value(examples::kGongTone) <= tone_before) throw std::runtime_error("Pinned Shimmer did not move");
     tap(1215,26);
     struct Probe { const char* label; int tab, column, row; };
     constexpr Probe probes[] = {
         {"Plate thickness",75,0,0}, {"Bloom time",75,1,0}, {"Shimmer",75,0,1}, {"Hammered",75,1,1},
-        {"Head tension",137,0,0}, {"Pitch drop",137,1,0}, {"Snare",137,0,1}, {"Shell depth",137,1,1},
-        {"Beater mass",205,0,0}, {"Felt hardness",205,1,0}, {"Rebound",205,0,1},
-        {"Room",270,0,0}, {"Distance",270,1,0}, {"Stereo width",270,0,1}, {"Tail",270,1,1}
+        {"Beater mass",143,0,0}, {"Felt hardness",143,1,0}, {"Rebound",143,0,1},
+        {"Room",213,0,0}, {"Distance",213,1,0}, {"Stereo width",213,0,1}, {"Tail",213,1,1}
     };
     int failures = 0;
     for (const auto& probe : probes) {
@@ -483,14 +498,7 @@ void verify_gong(const std::filesystem::path& evidence) {
             tap(x,y);
             processor.prepare(prepare);
             const auto previous = editor.strike_serial();
-            if (probe.tab == 137) {
-                tap(1140, 26);
-                tap(157, 742);
-                tap(1215, 26);
-                tap(probe.tab, 578);
-            } else {
-                tap(537, 310);
-            }
+            tap(537, 310);
             if (editor.strike_serial() != previous + 1)
                 throw std::runtime_error("Missing probe hit");
             std::vector<float> samples;
@@ -531,7 +539,7 @@ void verify_gong(const std::filesystem::path& evidence) {
         tap(346 + 621 * probe.column,626 + 46 * probe.row);
     }
     if (failures) throw std::runtime_error("Pro control audio verification failed");
-    std::cout << "Keyboard split, QWERTY, Pro and pinned Shimmer passed\n";
+    std::cout << "Gong keyboard, MIDI, QWERTY, Pro and pinned Shimmer passed\n";
 }
 } // namespace
 
