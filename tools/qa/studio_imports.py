@@ -105,19 +105,28 @@ def rebuild(args, name, flags, inputs):
         key: key == variant for key in ("trumpet", "trumpet_plate", "woodwind_plate",
                                         "prepared_piano", "modal", "kit", "va_drum", "percussion", "gong")
     })
-    # Keep the rebuild staging directory at the same depth as the verified
+    # Keep the rebuild bundle's parent at the same depth as the verified
     # capture's editor-import staging. Vellum source maps encode the relative
-    # path to external project files, so staging under the output parent would
-    # produce a different (yet functionally equivalent) bundle and defeat the
-    # reproducibility check.
-    with tempfile.TemporaryDirectory(dir=args.captures / name) as work:
-        staging = Path(work)
-        capture.materialize(options, args.captures / name / "strict", staging / f"{name}.js")
+    # path to external project files, so a temporary directory nested below
+    # the profile would produce a different (yet functionally equivalent)
+    # bundle and defeat the reproducibility check.
+    profile_dir = args.captures / name
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{name}-rebuild-", suffix=".js", dir=profile_dir)
+    os.close(fd)
+    Path(temporary_name).unlink()
+    temporary = Path(temporary_name)
+    try:
+        capture.materialize(options, profile_dir / "strict", temporary)
         for filename, digest in inputs.items():
-            source = staging / filename
+            suffix = filename[len(name):]
+            source = temporary.with_name(temporary.name.removesuffix(".js") + suffix)
             if sha(source) != digest:
                 raise ValueError(f"{name}: strict rebuild differs for {filename}")
             source.rename(args.output / filename)
+    finally:
+        for generated in profile_dir.glob(temporary.name.removesuffix(".js") + "*"):
+            if generated.is_file() or generated.is_symlink():
+                generated.unlink()
 
 
 def authoring_tools(vellum):
