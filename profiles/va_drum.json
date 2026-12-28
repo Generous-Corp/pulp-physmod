@@ -1,0 +1,166 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.va_drum",
+    "name": "VaDrum",
+    "family": "percussion",
+    "engine": "va-drum"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "tune",
+      "hostId": 0,
+      "name": "Tune",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kVaDrumTune",
+      "status": "implemented"
+    },
+    {
+      "id": "decay",
+      "hostId": 1,
+      "name": "Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kVaDrumDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "tone",
+      "hostId": 2,
+      "name": "Tone",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kVaDrumTone",
+      "status": "implemented"
+    },
+    {
+      "id": "level",
+      "hostId": 3,
+      "name": "Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 80,
+        "unit": "%"
+      },
+      "binding": "kVaDrumLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "pulse_width",
+      "hostId": 4,
+      "name": "Pulse Width",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0.1,
+        "max": 10,
+        "default": 1,
+        "unit": "ms"
+      },
+      "binding": "kVaDrumPulseWidth",
+      "status": "implemented"
+    },
+    {
+      "id": "attack_gate",
+      "hostId": 5,
+      "name": "Attack Gate",
+      "group": "Excitation",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 20,
+        "default": 5.4,
+        "unit": "ms"
+      },
+      "binding": "kVaDrumAttackGate",
+      "status": "implemented"
+    },
+    {
+      "id": "pitch_sigh",
+      "hostId": 6,
+      "name": "Pitch Sigh",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 1,
+        "unit": ""
+      },
+      "binding": "kVaDrumSigh",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "tune",
+      "decay",
+      "tone",
+      "level",
+      "pulse_width"
+    ]
+  },
+  "stage": {
+    "kind": "membrane",
+    "gestures": [
+      {
+        "type": "strike",
+        "region": "membrane",
+        "velocity": "note.velocity",
+        "shape": "pulse_width"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "C1",
+      "C6"
+    ]
+  }
+}

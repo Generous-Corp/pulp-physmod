@@ -1,0 +1,166 @@
+{
+  "schema": "pulp.physical.profile/1",
+  "meta": {
+    "author": "Pulp",
+    "license": "MIT",
+    "ui": "physical-studio",
+    "id": "pulp.prepared_piano",
+    "name": "PreparedPiano",
+    "family": "pitched-strings",
+    "engine": "prepared-piano"
+  },
+  "performance": {
+    "pedal": {
+      "status": "unavailable",
+      "reason": "No pedal mapping is exposed by this processor."
+    }
+  },
+  "qualification": [
+    "finite",
+    "non-silent",
+    "bounded",
+    "host-matrix",
+    "plugin-load"
+  ],
+  "params": [
+    {
+      "id": "level",
+      "hostId": 0,
+      "name": "Level",
+      "group": "Space",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 80,
+        "unit": "%"
+      },
+      "binding": "kPrepLevel",
+      "status": "implemented"
+    },
+    {
+      "id": "tune",
+      "hostId": 1,
+      "name": "Tune",
+      "group": "Pitch",
+      "kind": "continuous",
+      "range": {
+        "min": 0.5,
+        "max": 2,
+        "default": 1,
+        "unit": "x"
+      },
+      "binding": "kPrepTune",
+      "status": "implemented"
+    },
+    {
+      "id": "decay",
+      "hostId": 2,
+      "name": "Decay",
+      "group": "Resonator",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 50,
+        "unit": "%"
+      },
+      "binding": "kPrepDecay",
+      "status": "implemented"
+    },
+    {
+      "id": "tone",
+      "hostId": 3,
+      "name": "Tone",
+      "group": "Timbre",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 60,
+        "unit": "%"
+      },
+      "binding": "kPrepTone",
+      "status": "implemented"
+    },
+    {
+      "id": "prep_type",
+      "hostId": 4,
+      "name": "Prep Type",
+      "group": "Mechanics",
+      "kind": "enum",
+      "range": {
+        "min": 0,
+        "max": 2,
+        "default": 0,
+        "unit": ""
+      },
+      "binding": "kPrepType",
+      "status": "implemented"
+    },
+    {
+      "id": "prep_position",
+      "hostId": 5,
+      "name": "Prep Position",
+      "group": "Mechanics",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 1,
+        "default": 0.28,
+        "unit": ""
+      },
+      "binding": "kPrepPosition",
+      "status": "implemented"
+    },
+    {
+      "id": "prep_strength",
+      "hostId": 6,
+      "name": "Prep Strength",
+      "group": "Mechanics",
+      "kind": "continuous",
+      "range": {
+        "min": 0,
+        "max": 100,
+        "default": 0,
+        "unit": "%"
+      },
+      "binding": "kPrepStrength",
+      "status": "implemented"
+    }
+  ],
+  "layout": {
+    "controls": [
+      "level",
+      "tune",
+      "decay",
+      "tone",
+      "prep_type"
+    ],
+    "style": "prep_type"
+  },
+  "stage": {
+    "kind": "strings.piano",
+    "gestures": [
+      {
+        "type": "strike",
+        "region": "keyboard",
+        "velocity": "note.velocity"
+      }
+    ],
+    "telemetry": {
+      "status": "unavailable",
+      "reason": "The processor exposes no telemetry stream yet."
+    },
+    "bind": {
+      "status": "unavailable",
+      "reason": "The processor exposes no native stage binding yet."
+    }
+  },
+  "keymap": {
+    "range": [
+      "E2",
+      "C7"
+    ]
+  }
+}

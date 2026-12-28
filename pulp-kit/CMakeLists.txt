@@ -10,7 +10,7 @@
 # derives from this target's name — renaming the target without renaming the
 # class breaks the factory symbol at load time, not at build time.
 
-set(PULP_KIT_FORMATS CLAP)
+set(PULP_KIT_FORMATS CLAP Standalone)
 if(PULP_HAS_VST3)
     list(APPEND PULP_KIT_FORMATS VST3)
 endif()
@@ -18,7 +18,9 @@ if(APPLE AND PULP_HAS_AUSDK)
     list(APPEND PULP_KIT_FORMATS AU)   # aumu (instrument), via CATEGORY Instrument below
 endif()
 
+physmod_editor_package(PulpKit "${PHYSMOD_KIT_VELLUM_BUNDLE}" pulp_kit)
 pulp_add_plugin(PulpKit
+    ${physmod_ui_args}
     FORMATS           ${PULP_KIT_FORMATS}
     PLUGIN_NAME       "PulpKit"
     BUNDLE_ID         "com.pulp.pulp-kit"
@@ -33,7 +35,7 @@ pulp_add_plugin(PulpKit
 # bank, biquad/svf), so the shared Core target carries that dependency. The
 # membrane voice includes VaDrum's voice header, so the sibling example dir is
 # on the interface include path too.
-target_link_libraries(PulpKit_Core INTERFACE pulp::signal pulp::view)
+target_link_libraries(PulpKit_Core INTERFACE ${PHYSMOD_SIGNAL_TARGET} ${PHYSMOD_VIEW_TARGET})
 target_include_directories(PulpKit_Core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/../va-drum)
 
 if(PULP_HAS_CLAP AND APPLE)
@@ -43,3 +45,6 @@ if(PULP_HAS_CLAP AND APPLE)
     )
     set_tests_properties(clap-dlopen-PulpKit PROPERTIES LABELS "validation;clap" TIMEOUT 10)
 endif()
+
+physmod_attach_editor(PulpKit "${PHYSMOD_KIT_VELLUM_BUNDLE}" kit-studio PHYSMOD_KIT_USE_VELLUM)
+physmod_attach_notices(PulpKit)

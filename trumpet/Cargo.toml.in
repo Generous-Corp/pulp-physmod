@@ -1,0 +1,15 @@
+[package]
+name = "physmod-trumpet"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "@CMAKE_CURRENT_SOURCE_DIR@/engine.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+pms-education = { path = "@PHYSMOD_PMS_SOURCE@" }
+
+[profile.release]
+panic = "abort"
+lto = "thin"

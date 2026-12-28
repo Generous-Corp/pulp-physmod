@@ -93,8 +93,10 @@ public:
         cv_.resize(padded_);
         rc_.resize(padded_);
         rs_.resize(padded_);
+        // Re-preparing at the same size must not preserve a previous ring.
         u_.resize(padded_);
         v_.resize(padded_);
+        reset();
         w_out_.resize(padded_);
         freq_.resize(padded_);
         omega_.resize(padded_);
@@ -169,7 +171,7 @@ public:
     /// so retuning a ringing plate changes its pitch without stepping amplitude
     /// (the coupled-form amplitude-safe property). This is the RT-safe note-on /
     /// Tune path; use set_modes() only to change the mode set itself.
-    void retune(double ratio) noexcept {
+    void retune(double ratio, double irregularity = 0) noexcept {
         if (ratio <= 0.0) return;
         const double fs = sample_rate_;
         constexpr double two_pi = 6.28318530717958647692;
@@ -179,7 +181,10 @@ public:
             const double w = two_pi * freq / fs;
             const double cos_w = std::cos(w);
             const double sin_w = std::sin(w);
-            const double r = r_[i], gain = gain_[i];
+            // Vary the strike coupling of neighboring modes without changing
+            // their frequencies or the precomputed resonance triples.
+            const double pattern = double((i * 73u + 17u) % 101u) / 50.0 - 1.0;
+            const double r = r_[i], gain = gain_[i] * (1.0 + irregularity * pattern);
             rc_[i] = static_cast<float>(r * cos_w);
             rs_[i] = static_cast<float>(r * sin_w);
             cu_[i] = static_cast<float>(gain * cos_w);

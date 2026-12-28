@@ -56,6 +56,22 @@ calibration) live with the DSP primitives in the Pulp core.
 ctest --test-dir build --output-on-failure
 ```
 
+## Previewing a verified BowedString build
+
+Use the exact app path from the build and its passing Physical Studio QA receipt.
+The command checks the full bundle before opening the editor. It prints the
+executable path, process ID, and SHA-256 so the preview can be traced to the
+tested bundle.
+
+```sh
+python3 tools/qa/physical_studio_qa.py \
+  --preview-verified-bowedstring /path/to/BowedString.app \
+  --verified-receipt /path/to/physical-studio-qa.json
+```
+
+For silent, off-screen QA, use `--replay-verified-bowedstring` in place of
+`--preview-verified-bowedstring` and supply a separate `--report` destination.
+
 ## Packaging an installer
 
 `tools/package.sh` builds every instrument and assembles a single
@@ -65,10 +81,11 @@ checkout are supplied:
 
 ```bash
 # unsigned, local install:
-tools/package.sh --sdk /path/to/pulp-sdk
+PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk
 
 # signed + notarized (installs on any Mac):
-PULP_REPO=/path/to/pulp tools/package.sh --sdk /path/to/pulp-sdk \
+PULP_REPO=/path/to/pulp tools/package.sh --verified-build "$build" \
+  --receipt "$receipt" --out "$package" \
   --sign-app <Developer ID Application hash> \
   --sign-installer <Developer ID Installer hash> --notarize
 ```
